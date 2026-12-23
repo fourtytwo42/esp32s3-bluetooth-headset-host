@@ -373,6 +373,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     unsigned map_n=0,map_split=0,heard_n=0;
     uint8_t heard[40];      // percent of voice replies in each window
     channel_start(&channels);
+    unsigned scan_n=0,scan_busy=0,scan_used=79;     // heard while connecting, before the first map
     unsigned sco_init=0,accepted_tick=0,first_tick=0,last_tick=0,gaps=0;
     unsigned ack_tx=0,ack_rx=0,first_ack=0,longest=0,run=0;
     unsigned first_null=0,first_other=0,first_empty=0;
@@ -510,6 +511,11 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                         lm.user_llid=0;
                         if(++finish_polls<6 || lm.sco_pending){
                         }else if(afh_peer && !switch_tick){
+                            uint8_t first_map[10];
+                            memcpy(first_map,channels.used,10);
+                            channel_quiet(&channels,first_map);
+                            channel_use(&channels,first_map);
+                            for(unsigned x=scan_used=0;x<79;x++)scan_used+=channel_used(first_map,x);
                             out=sco_afh(clk,channels.used);
                             switch_tick=tick+2*AFH_DELAY;
                         }else if(!switch_tick || adapted){
@@ -557,6 +563,11 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                                 sd.verified_resume && !sd.pending && !sd.rf.used && finish_polls>=6){
                             // Stop ACL-U at a frame boundary. Reserve 300 ms for
                             // the switch at the default poll interval.
+                            uint8_t first_map[10];
+                            memcpy(first_map,channels.used,10);
+                            channel_quiet(&channels,first_map);
+                            channel_use(&channels,first_map);
+                            for(unsigned x=scan_used=0;x<79;x++)scan_used+=channel_used(first_map,x);
                             out=sco_afh(clk,channels.used);
                             switch_tick=tick+2*AFH_DELAY;
                             lm.user_llid=0;
@@ -749,7 +760,9 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         unsigned width=ev_slot?(stats_sco.short_ev?302:382):366;
         unsigned target=ev_slot?VOICE_ADDR:1;
         bool diagnostic=lm.sco_active;
-        rc=esp_sdr_rx_capture_at(ESP_SDR_RATE_16MSPS,diagnostic?(long_trial && !talk_trial && h.type==voice_type?14400:8960):(width+22)*16,&b,
+        // Listen on past the reply while connecting, to start the call on quiet channels.
+        bool scan=talk_trial && !diagnostic && !switch_tick;
+        rc=esp_sdr_rx_capture_at(ESP_SDR_RATE_16MSPS,diagnostic?(long_trial && !talk_trial && h.type==voice_type?14400:8960):scan?8960:(width+22)*16,&b,
                                  at+(diagnostic?569:615)*240,650,&armed);
         esp_sdr_share_give();
         if(rc)break;
@@ -763,6 +776,10 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             if(!checked && ev_slot)ev_bad++;
         }
         else empty++;
+        if(scan){
+            channel_seen(&channels,freq-2402,checked && hdr.lt_addr==target);
+            scan_n++;scan_busy+=channel_heard(&channels,freq-2402,br_magnitude(b.words,480));
+        }
         if(diagnostic)br_measure(&windows[ack_slot?0:ev_poll?1:2],b.words,b.count,hit,sample,checked);
         if(diagnostic){
             struct sco_event event={
@@ -776,8 +793,10 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             if(event.kind==SCO_EV_VOICE && !talk_trial)trace_window(&event,b.words,b.count);
             sco_trace_add(&trace,&event);
             // Before voice, silence is often the headset's choice, but it hits all channels alike.
-            if(adapted && !ack_slot && h.type==voice_type)
+            if(adapted && !ack_slot && h.type==voice_type){
                 channel_seen(&channels,freq-2402,checked && hdr.lt_addr==target);
+                channel_heard(&channels,freq-2402,event.noise);
+            }
         }
         if(adapted){adapted_tx++;adapted_rx+=checked && hdr.lt_addr==target;}
         if(scotest && diagnostic){
@@ -912,6 +931,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     if(air)P("RAW AIR frames=%u clean=%u wrong_bits=%u filler=%u fixed_step=%d\n",
         stats_sco.air_frames,stats_sco.air_clean,stats_sco.air_bits,stats_sco.air_filler,air_fixed);
     bool stored=persist && proof->phase==AUTH_FINISHED && lm.issue!=7 && bond_commit(s);
+    P("RAW SCAN heard=%u busy=%u first_map=%u\n",scan_n,scan_busy,scan_used);
     P("RAW MAP changes=%u split=%u waiting=%d heard",map_n,map_split,plan.waiting);
     for(unsigned i=0;i<heard_n;i++)P(" %u%%",heard[i]);
     P("\n");

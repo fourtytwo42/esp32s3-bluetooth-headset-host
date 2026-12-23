@@ -72,6 +72,36 @@ int main(void){
         for(unsigned c=0;c<79;c++)if(c<28)assert(channel_used(next,c)==!weak);
         else if(c>36)assert(channel_used(next,c));
     }
+    // Bursts on part of the band go before any reply arrives. The idle level may differ.
+    for(unsigned idle=4;idle<=12;idle+=8){
+        channel_start(&m);
+        uint32_t r=idle;
+        for(unsigned i=0;i<400;i++){
+            unsigned c=bt_hop_connection(0xa96ef25,12*i&~3u);
+            r=r*1103515245u+12345u;
+            channel_seen(&m,c,false);
+            assert(channel_heard(&m,c,(r>>16)%100<(c<40?3:35)?60:idle+(r>>25)%3)==((r>>16)%100<(c<40?3:35)) || i<8);
+        }
+        memcpy(next,m.used,10);
+        assert(channel_quiet(&m,next)>=30);
+        for(unsigned c=0;c<34;c++)assert(channel_used(next,c));
+    }
+    // The same share everywhere is no reason to hop over fewer channels.
+    for(unsigned share=0;share<=45;share+=15){
+        unsigned lost=0;
+        uint32_t r=share+1;
+        for(unsigned t=0;t<200;t++){
+            channel_start(&m);
+            for(unsigned i=0;i<400;i++){
+                unsigned c=bt_hop_connection(0xa96ef25,12*(i+400*t)&~3u);
+                r=r*1103515245u+12345u;
+                channel_seen(&m,c,false);channel_heard(&m,c,(r>>16)%100<share?60:6);
+            }
+            memcpy(next,m.used,10);
+            lost+=channel_quiet(&m,next);
+        }
+        assert(lost<=200*2);
+    }
     // Never fewer than the specification's 20 channels, with some margin.
     channel_start(&m);
     for(unsigned t=0;t<6;t++){

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Which of the 79 channels a call should use, from the replies it gets.
+// Which of the 79 channels a call should use, from the replies it gets and
+// from bursts of other transmitters heard after each reply.
 // Hopping over a busy or faded band loses voice that HV3 cannot repair.
 #pragma once
 #include <stdbool.h>
@@ -10,18 +11,21 @@ enum {
     CHANNEL_WINDOW=200,     // voice frames per decision, 0.75 s of HV3
     CHANNEL_SETUP=800,      // before voice, when many headsets answer part of the time
     CHANNEL_LEAST=24,       // the specification's minimum is 20
+    CHANNEL_CLEAR=32,       // bursts alone never leave fewer than this
     CHANNEL_REST=12,        // decisions before a dropped channel is tried again
     CHANNEL_SPAN=4          // neighbours on each side share their counts
 };
 struct channel_map {
     uint8_t used[10],rest[79];
-    uint16_t n[79],ok[79];
+    uint16_t n[79],ok[79],busy[79];
+    unsigned level;         // typical level of an idle channel, times 16
     unsigned seen;
     unsigned percent;       // replies in the last complete window
 };
 static inline bool channel_used(const uint8_t *map,unsigned c){return map[c/8]>>(c%8)&1;}
 static inline void channel_clear(struct channel_map *m){
-    memset(m->n,0,sizeof m->n);memset(m->ok,0,sizeof m->ok);m->seen=0;
+    memset(m->n,0,sizeof m->n);memset(m->ok,0,sizeof m->ok);
+    memset(m->busy,0,sizeof m->busy);m->seen=0;
 }
 static inline void channel_start(struct channel_map *m){
     memset(m,0,sizeof *m);
@@ -32,9 +36,48 @@ static inline void channel_seen(struct channel_map *m,unsigned c,bool ok){
     if(c>78)return;
     m->n[c]++;m->ok[c]+=ok;m->seen++;
 }
+// Level in the part of a slot where neither side of this link sends. A slow
+// median follows the receiver's own noise, so rare strong bursts don't move it.
+static inline bool channel_heard(struct channel_map *m,unsigned c,unsigned level){
+    if(c>78)return false;
+    if(!m->level)m->level=16*(level<16?level:16);
+    else if(16*level>m->level)m->level++;
+    else if(16*level<m->level)m->level--;
+    bool busy=16*level>2*m->level+16*6;
+    m->busy[c]+=busy;
+    return busy;
+}
 static inline void channel_use(struct channel_map *m,const uint8_t *map){
     memcpy(m->used,map,10);
     channel_clear(m);
+}
+// Drop the channels with clearly more bursts than the quietest eighth. This
+// needs no replies, so it also works before a headset opens its audio.
+static inline unsigned channel_quiet(struct channel_map *m,uint8_t *next){
+    unsigned rate[79],size[79],order[79],known=0,used=0,dropped=0;
+    for(unsigned c=0;c<79;c++){
+        unsigned n=0,busy=0;
+        for(unsigned x=c<CHANNEL_SPAN?0:c-CHANNEL_SPAN;x<79 && x<=c+CHANNEL_SPAN;x++){n+=m->n[x];busy+=m->busy[x];}
+        used+=channel_used(next,c);
+        size[c]=n;rate[c]=n?256*busy/n:0;
+        if(!channel_used(next,c) || n<8)continue;
+        unsigned i=known++;
+        for(;i && rate[order[i-1]]<rate[c];i--)order[i]=order[i-1];
+        order[i]=c;
+    }
+    if(known<CHANNEL_LEAST)return 0;
+    unsigned quiet=rate[order[known-1-known/8]];
+    if(quiet<10)quiet=10;       // 4%: beacons and chance
+    for(unsigned i=0;i<known && used>CHANNEL_CLEAR;i++){
+        unsigned c=order[i];
+        if(rate[c]<=2*quiet+26)break;       // twice as bad and 10 points more
+        unsigned gap=rate[c]-quiet;
+        if(gap*gap*size[c]<=9*quiet*(256-quiet))continue;
+        next[c/8]&=~(1u<<(c%8));
+        m->rest[c]=CHANNEL_REST;
+        used--;dropped++;
+    }
+    return dropped;
 }
 // True if 'next' differs enough from the current map to be worth a switch.
 // Call it after CHANNEL_WINDOW results, or CHANNEL_SETUP before voice arrives.
@@ -57,15 +100,20 @@ static inline bool channel_next(struct channel_map *m,uint8_t *next){
     }
     m->percent=100*total/m->seen;
     unsigned good=known?rate[order[known*3/4]]:0;
-    if(known<CHANNEL_LEAST || good<77){channel_clear(m);return false;}
+    if(known<CHANNEL_LEAST){channel_clear(m);return false;}
+    bool answered=good>=77;
     for(unsigned c=0;c<79;c++){
         if(channel_used(m->used,c) || !m->rest[c] || --m->rest[c])continue;
         next[c/8]|=1u<<(c%8);used++;changed++;
     }
-    // Worst first. Ignore a gap that chance could explain.
-    for(unsigned i=0;i<known && used>CHANNEL_LEAST;i++){
+    // Bursts first: they say why replies are missing, and replies alone can mislead
+    // while the headset is still starting. Then the worst replies. Ignore a gap
+    // that chance could explain.
+    unsigned bursts=channel_quiet(m,next);
+    used-=bursts;changed+=bursts;
+    for(unsigned i=0;answered && i<known && used>CHANNEL_LEAST;i++){
         unsigned c=order[i],gap=good-rate[c];
-        if(10*rate[c]>=7*good || gap*gap*size[c]<=9*good*(256-good))continue;
+        if(!channel_used(next,c) || 10*rate[c]>=7*good || gap*gap*size[c]<=9*good*(256-good))continue;
         next[c/8]&=~(1u<<(c%8));
         m->rest[c]=CHANNEL_REST;
         used--;changed++;
