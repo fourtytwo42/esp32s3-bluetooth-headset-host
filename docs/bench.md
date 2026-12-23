@@ -574,7 +574,36 @@ Other early messages wait to be sent again. A host test
 reproduces the drop with the old code. The eight bench calls since all
 connected.
 
-**No headset has been tried with the changes of these last two sections.**
+### Fifteenth call: better again, and clipped speech
+
+The `echo` trial with both earbuds, Wi-Fi and the changes of the last two
+sections. The first search found the headset and the first page connected. The
+wearer: "sounds a lot better than before but it still has static and a slight
+reverb".
+
+- 5,227 whole frames were received and 5,187 of them used. With 182 partly read
+  frames, 96% of the 5,601 were usable.
+- In the first recording 970 of 1,067 frames were clean, against 753 before.
+- 8 transmissions were late, 4 of them inside a sound.
+
+A recording made with the same headset on the wearer's phone had no reverb.
+
+The echo test cut every sample off at -12 dBFS before storing it. Speech in this
+call reached a mean of 5,400 over 300 ms. At that level, a simulation with a
+speech clip cut off 18% of the samples above the noise floor. The spectral
+distance to the clean decode rose from 2.7 to 5.3 dB. Turning the clip down to
+the same limit gave 2.2 dB.
+
+The recording now keeps its full range and is turned down as a whole when it is
+played, so its loudest 1% of frames sets the level. Nothing is played louder than
+before. `RAW ECHO` prints the gain in 1/4096.
+
+Two bench calls with speech at the wearer's level played at a gain of 0.29 to
+0.33. One matched the spoken clip at 87% or more in most eighths of a second,
+like the control call at the old level. The other had several windows between 43 and 75%.
+
+**No headset has tried this change. Whether clipping caused the reverb or the
+static is not known.**
 
 Before its audio opens, the headset answers about ten polls in a row and then
 misses about six, every 60 ms. This happens on all channels, with Wi-Fi on or
