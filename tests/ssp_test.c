@@ -255,6 +255,27 @@ static void link_replay(void){
     h.arqn=1;h.seqn=1;
     lm_rx(&m,&h,(uint8_t[]){6,61},2);
     assert(trial.phase==SSP_TX1 && m.ack && lm_request(&m,data)==17);
+    // The acknowledgement of the start of encryption is lost, and the peer's answer follows.
+    // It proves the request arrived. Anything else has to wait for the acknowledgement.
+    const enum auth_phase proved=auth_session()->phase;
+    trial.phase=SSP_KEY_READY;auth_session()->phase=AUTH_FINISHED;
+    lm_start(&m,false,1);
+    m.step=LM_ACCEPTED;m.security.phase=ENC_START;
+    out=(struct lmp_packet){17,{34}};
+    lm_queue(&m,&out);
+    h.arqn=0;h.seqn=0;
+    const unsigned seq=m.seq;
+    lm_rx(&m,&h,(uint8_t[]){6,16},2);
+    assert(m.step==LM_ACCEPTED && !m.ack && !m.delivered && m.security.phase==ENC_START);
+    lm_rx(&m,&h,(uint8_t[]){6,17},2);
+    assert(m.step==LM_ACCEPTED && m.ack && m.delivered && !m.length && m.seq==(seq^1) && m.security.phase==ENC_ACTIVE);
+    lm_queue(&m,&(struct lmp_packet){6,{74,4,255,255,1,0}});
+    h.seqn=1;
+    lm_rx(&m,&h,(uint8_t[]){126,1},2);
+    assert(m.step==LM_ACCEPTED && !m.ack && m.length==6);       // held, not a reason to hang up
+    lm_rx(&m,&h,(uint8_t[]){14,0x13},2);
+    assert(m.step==LM_STOP && m.reason==0x13);                  // but a detach is
+    auth_session()->phase=proved;
     ssp_clear(&trial,sizeof trial);
 }
 

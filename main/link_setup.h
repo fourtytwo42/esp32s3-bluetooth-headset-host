@@ -79,7 +79,12 @@ static inline size_t lm_request(const struct lm_setup *l,uint8_t *data) {
 static inline void lm_rx(struct lm_setup *l,const struct bt_header *h,
                          const uint8_t *p,size_t n) {
     if(l->step>=LM_STOP || h->lt_addr!=1)return;
-    if(h->arqn && !l->delivered){
+    // LMP_accepted for our pending request proves that it arrived, even if its acknowledgement
+    // was lost. After the start of encryption nothing else could: the peer can no longer read
+    // our request, so sending it again never gets an answer.
+    const bool implied=!l->delivered && !l->user_llid && l->length && n==2 && p && p[0]==6 &&
+                       h->type==BT_TYPE_DM1 && l->last!=h->seqn && p[1]==l->queued[0]>>1;
+    if((h->arqn || implied) && !l->delivered){
         if(!l->user_llid && l->length==1 && l->queued[0]==(49<<1))l->local_complete=true;
 #ifdef BRLAB_SSP_TRIAL
         if(!l->user_llid && l->length==2 && l->queued[0]==6 && l->queued[1]==65)l->final_ack=true;
@@ -207,6 +212,8 @@ static inline void lm_rx(struct lm_setup *l,const struct bt_header *h,
         lm_queue(l,&out);
 #endif
     }else{
+        // Most messages wait until ours is acknowledged. Without an answer the peer sends them again.
+        if(!l->delivered && (p[0]>>1)!=7)return;
         l->issue=p[0]>>1;
         if(l->issue==127 && n>=2)l->ext_issue=p[1];
         if(l->issue==127 && n==5 && p[1]==2)l->reason=p[4];
