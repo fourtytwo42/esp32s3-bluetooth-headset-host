@@ -290,6 +290,7 @@ static struct br_iq rx_iq;
 // Compare receive filter settings within one call, 64 voice frames at a time.
 // 63 is the narrowest and the default. A wide filter lets transmitters on far channels in.
 static bool lpf_trial;
+static bool lpf_wide;           // connect with the widest filter, then narrow it for voice
 static const uint8_t lpf_codes[]={0,8,16,24,32,48,63};
 enum { LPF_CODES=sizeof lpf_codes };
 static struct {unsigned n,valid,clean,wrong,busy,head,idle;} lpf_stats[LPF_CODES];
@@ -870,6 +871,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             else if(event.kind==SCO_EV_VOICE && trace.count<SCO_TRACE_MAX)trace_strong(&event,b.words,b.count,usual);
             if(checked && hdr.type==voice_type)usual=usual?(15*usual+16*event.head)/16:16*event.head;
             sco_trace_add(&trace,&event);
+            if(lpf_wide && event.kind==SCO_EV_VOICE){esp_sdr_rx_set_lpf(ESP_SDR_RX_LPF_MAX);lpf_wide=false;}
             if(lpf_trial && event.kind==SCO_EV_VOICE && stats_sco.received){
                 const unsigned at=stats_sco.sent/64%LPF_CODES;
                 if(stats_sco.sent%64>=2){
@@ -1238,6 +1240,11 @@ static void connect_trial(void) {
 }
 
 static bool command(char **w,int n){
+    if(n==1 && !strcmp(w[0],"wide") && ready && !used){
+        lpf_wide=true;
+        P("RAW wide rc=%d\n",esp_sdr_rx_set_lpf(0));
+        return true;
+    }
     if(n==1 && !strcmp(w[0],"filters") && ready && !used){lpf_trial=true;P("RAW filters\n");return true;}
     if(n==1 && !strcmp(w[0],"echo") && !used && !mix_trial && !echo.ready){
         const bool ok=echo_begin();
