@@ -374,8 +374,23 @@ Wi-Fi delayed the capture by more than 56 us. Frames with every bit right are
 89% of those sent with Wi-Fi traffic and 95% without.
 
 Only voice slots use the filter. Other slots leave too little time before the
-next transmission, so connecting is unchanged. **No headset has been called
-with this yet**, and its signal arrives weaker than the bench peer's.
+next transmission, so connecting is unchanged.
+
+### Eleventh call: filtered microphone direction, 82% arrived
+
+`mix` with Wi-Fi traffic at step 12, the USB receiver plugged in. The listener
+said it sounded good. **4,582 of 5,601 voice frames arrived (82%)**, against
+2,962 (53%) in the tenth call. In the first 8 s, 17 to 35% of the windows held
+a burst. Of the voice windows there, 88% brought a frame without a burst and
+49% with one. The channel map left the upper half of the band during the call,
+and later stretches reached 90%.
+
+The received level rose and fell between about 7 and 1,670, as speech does. The
+lab does not record it, so **intelligible microphone speech is not shown yet**.
+Nine transmissions were late. The two calls also differ in signal strength, so
+the gain is not all due to the filter.
+
+One attempt just before dropped as encryption started. The cause is unknown.
 
 Before its audio opens, the headset answers about ten polls in a row and then
 misses about six, every 60 ms. This happens on all channels, with Wi-Fi on or
