@@ -1159,6 +1159,7 @@ static bool command(char **w,int n){
         uint64_t peer=strtoull(w[1],NULL,16);
         air_fixed=atoi(w[2]);
         air=voice=calltest=scotest=long_trial=talk_trial=true;
+        sco_step=air_fixed?air_fixed:8;     // the peer may sit behind a desk
         if(!select_sco_power())return false;
         audio=(struct bt_fhs){.nap=peer>>32,.uap=peer>>24,.lap=peer&0xffffff,.sr=1};
         used=paged=true;

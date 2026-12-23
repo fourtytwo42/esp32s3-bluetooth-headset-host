@@ -62,11 +62,8 @@ def match(stream, limit=9000):
 class Adapter:
     def __init__(self):
         ctl = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_RAW, socket.BTPROTO_HCI)
-        try:
-            fcntl.ioctl(ctl.fileno(), 0x400448C9, 0)
-        except OSError as e:
-            if e.errno != 114:
-                raise
+        for request in (0x400448CA, 0x400448C9):      # down, then up: start from a clean adapter
+            fcntl.ioctl(ctl.fileno(), request, 0)
         self.s = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_RAW, socket.BTPROTO_HCI)
         self.s.setsockopt(socket.SOL_HCI, socket.HCI_FILTER,
                           struct.pack('<IIIH2x', 1 << 4 | 1 << 3, 0xFFFFFFFF, 0xFFFFFFFF, 0))
