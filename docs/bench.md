@@ -673,7 +673,39 @@ playback. `RAW PACE` and `RAW LATE` show the timing.
   of the thirteen before them, 103 and 168. Wi-Fi traffic was slow in both. The cause is not known.
 
 The headset calls had only 2 to 8 late frames, so this is not likely to be
-all of the popping. **No headset has tried `replay` or these changes.**
+all of the popping.
+
+### Eighteenth call: the pops arise on the way to the headset
+
+`echo,replay` with the faster frames. One attempt before it did not connect. The
+wearer heard pops at different places in the two plays, and one in
+the first beep, which the board makes itself. No transmission was late inside a sound.
+The trace shows no skipped frame during that beep. So the headset missed or garbled frames that
+were sent on time.
+
+### Nineteenth call: how often does the headset hear us?
+
+A headset sends its HV3 frames whether or not it heard ours, but answers a POLL only if it
+did. `hear` sends one POLL after every two voice frames, at transmit steps 12, 10 and 8.
+Nobody listened to this call.
+
+| | Polls | Answered | Voice slots | Replied |
+| --- | --- | --- | --- | --- |
+| Headset, step 12 | 928 | 88.6% | 1,742 | 93.9% |
+| Headset, step 10 | 942 | 87.3% | 1,770 | 94.1% |
+| Headset, step 8 | 930 | 87.7% | 1,743 | 93.9% |
+| Bench peer, all steps | 2,800 | 93.7% | 5,295 | 99.4% |
+
+- **More transmit power would not help** at this distance. Four steps down changed nothing measurable.
+- The bench peer also leaves about 6% of the polls unanswered, while 99.7% of the voice
+  frames reach it. The reason is not known, so the rates are not a loss rate.
+- Relative to its voice replies, the headset answered 93.5% and the bench peer 94.3%. Its
+  extra loss is therefore small, in the order of 1%, and uncertain. 1% is already about
+  three frames per second, and HV3 cannot repeat any of them. Damage to the payload alone does not show here.
+
+An eSCO link repeats lost packets. The EV3 trials below ended within seconds,
+before the headset opens its audio, so they do not show that it fails. That is the next
+thing to try, first with the bench peer.
 
 Before its audio opens, the headset answers about ten polls in a row and then
 misses about six, every 60 ms. This happens on all channels, with Wi-Fi on or

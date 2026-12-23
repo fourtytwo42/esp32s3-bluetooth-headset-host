@@ -13,7 +13,7 @@ leave the main goal unfinished.
 > `scotalk`, `freshtalk` or `repairtalk` for the two-way check. The
 > "First engineering task" below is complete. Open work is static
 > on weak links, late transmit slots, intelligible speech, connection reliability, EV3 and
-> A2DP. Seventeen calls have completed with Wi-Fi connected, four
+> A2DP. Nineteen calls have completed with Wi-Fi connected, four
 > without static. Static follows the quality of the radio link. See
 > [Wi-Fi and Bluetooth](wifi-sharing.md). Statements below that Wi-Fi is
 > disabled describe the earlier trials.
