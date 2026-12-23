@@ -7,6 +7,13 @@ Build a portable controller and a reproducible standalone example. The
 first test headset is a generic T10. A fix specific to that headset would
 leave the main goal unfinished.
 
+> **Update.** The missing T10 audio was a slow start, not a transport
+> fault. The headset sends HV3 four to six seconds after accepting the
+> link. See [bench notes](bench.md#two-way-hv3-audio-on-the-t10). Use
+> `scotalk`, `freshtalk` or `repairtalk` for the two-way check. The
+> "First engineering task" below is complete. Open work is concurrent
+> Wi-Fi, intelligible speech, connection reliability, EV3 and A2DP.
+
 ## Define success by device capabilities
 
 | Peer | Required behavior |

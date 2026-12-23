@@ -4,7 +4,39 @@ One T10 headset was tested with the original ESP32-S3 development build.
 The numbers describe short trials with Wi-Fi off. They do not establish
 compatibility with other devices.
 
-## What worked
+## Two-way HV3 audio on the T10
+
+**The headset opens its audio path seconds after it accepts the link.**
+Earlier trials stopped after 2.4 s or less and played their tones at 1.3
+to 2.0 s, so they ended before the headset sent or played anything.
+Wi-Fi was off in every run below. Distance was about one foot.
+
+| Trial | Result |
+| --- | --- |
+| `freshlong`, first trace | 1,014 HV3 sent over 3.8 s. 515 NULL replies, no HV3. |
+| `freshlong`, 2,560 frames | First inbound HV3 at 4.37 s, 518 in total, all in the agreed slot. None at the two other even slots. |
+| `scotalk` | First inbound HV3 at 6.06 s. 4,417 of 5,601 intervals (79%) over 21 s. Orderly removal. |
+
+Runs of four equal CVSD bits numbered 94 in the 518 frames. Wrongly
+decrypted random bits would give about 15,000. In the 21 s trial the mean
+decoded microphone level stayed between 1 and 25 for ten seconds and then
+rose to between 89 and 151 for the last three. The listener reported
+hearing beeps through the headset. Their count and pitch have not been
+matched to the generated pattern yet, and nobody has judged speech
+intelligibility.
+
+Three faults in the central also ended connections early:
+
+* `LMP_INCR_POWER_REQ` during the feature exchange was treated as an error.
+* Twelve missed replies (45 ms) ended the link. The limit is now 1.5 s.
+* One late transmit slot ended the call. It now costs one frame.
+
+Before its audio opens, the headset answers only about half the windows
+and can repeat a DH1 that the voice schedule has no room to acknowledge.
+Some pages and inquiries still time out. `scolong` prints a private
+per-window trace that includes hop channels. Publish only its tables.
+
+## What worked before the long trials
 
 Moving the central's LMP setup-complete exchange ahead of pairing let the
 headset complete both key checks. Dedicated bonding and a fresh challenge
@@ -18,7 +50,10 @@ The gateway negotiated credit-based RFCOMM and handled 14 AT command lines
 in a representative session. A one-bank test received 49 valid encrypted
 control packets and no invalid ones.
 
-## What remains open
+## Short trials without voice
+
+These results predate the finding above. Their zero voice counts do not
+show a transport failure.
 
 | Trial | Observed return |
 | --- | --- |
