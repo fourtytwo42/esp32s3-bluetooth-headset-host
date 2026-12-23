@@ -314,6 +314,13 @@ static void print_trace(unsigned anchor){
         if(i%64==63)sdr_sleep_ms(20);
     }
 }
+// Wi-Fi on the other core sometimes delays transmit setup. Start earlier then.
+static unsigned tx_lead(unsigned alone){ return alone+(esp_sdr_share_active()?50:0); }
+// Setup ran past the start time and nothing went out. The transmitter is off again.
+static bool tx_skipped(int rc,const struct bt_tx_report *t){
+    return rc==-ETIME && t->rc_fire==-ETIME && !t->rc_end && !t->watchdog_fired &&
+           !t->session_over_limit && t->t_front_off>=t->t_front_on;
+}
 static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac) {
     unsigned sent=0,ok=0,miss=0,worst=0,firstData=0,detach=0,peak=0;
     const uint32_t addr=((c->local.uap&15u)<<24)|c->local.lap;
@@ -340,7 +347,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     unsigned acl_acks=0,post_data=0,remove_wait=0,remove_ack=0;
     unsigned ev_polls=0,ev_poll_rx=0,ev_packets=0,ev_bad=0,first_ev=0;
     bool ev=!scotest && (c->remote_features[3]&128)!=0;
-    unsigned anchor=0,off_slot=0,shift=0,next_poll=128,late_tx=0;
+    unsigned anchor=0,off_slot=0,shift=0,next_poll=128,late_tx=0,late_run=0,slowest_begin=0;
     bool afh_peer=(c->remote_features[4]&8)!=0,afh_ack=false,adapted=false;
     unsigned switch_tick=0,adapted_tx=0,adapted_rx=0;
     unsigned sco_init=0,accepted_tick=0,first_tick=0,last_tick=0,gaps=0;
@@ -620,19 +627,29 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
            t.power_step!=expected_step() || t.air_cycles>400*240){rc=-50;break;}
         uint32_t freq=2402+bt_hop_connection(addr,reply_hop_clock(clk,adapted));
         if(esp_sdr_share_active()){
-            while(sdr_cycles64()+(180+ESP_SDR_SHARE_GUARD_US)*240<at){}
+            while(sdr_cycles64()+(tx_lead(180)+ESP_SDR_SHARE_GUARD_US)*240<at){}
             esp_sdr_share_take();
         }
-        while(sdr_cycles64()+180*240<at){}
-        if(sdr_cycles64()+110*240>=at){
+        while(sdr_cycles64()+tx_lead(180)*240<at){}
+        rc=sdr_cycles64()+110*240>=at?-ETIME:bt_tx_send((uint32_t)at,freq,&t);
+        unsigned begin=(unsigned)((t.t_begin_done-t.t_begin_start)/240);
+        if(begin>slowest_begin)slowest_begin=begin;
+        // A late slot costs one exchange. The peer saw nothing, and control PDUs stay queued.
+        if(rc==-ETIME && (!t.t_begin_start || tx_skipped(rc,&t))){
             esp_sdr_share_give();
-            // A late voice slot costs one frame. Control PDUs stay queued.
-            if(lm.sco_active && !close && ++late_tx<=64)continue;
+            late_tx++;
+            if(k==voice_start)voice_start=0;    // the first voice exchange must carry the ACK
+            if(++late_run<=64){rc=0;continue;}
             rc=-51;break;
         }
-        rc=bt_tx_send((uint32_t)at,freq,&t);
+        late_run=0;
+        // A slow finish only spoils the reply slot. The RF limit stays 3 ms.
         if(rc || t.watchdog_fired || t.session_over_limit || !t.t_front_off ||
-           t.t_front_off<t.t_front_on || t.session_us>630){rc=-52;break;}
+           t.t_front_off<t.t_front_on || (t.session_us>630 && !esp_sdr_share_active())){
+            P("RAW stop rc=%d begin=%d fire=%d end=%d wd=%d session=%u\n",
+              rc,t.rc_begin,t.rc_fire,t.rc_end,t.watchdog_fired,(unsigned)t.session_us);
+            rc=-52;break;
+        }
         if(t.session_us>peak)peak=t.session_us;
         if(close){detach=1;break;}
         if(scotest && lm.sco_active){
@@ -792,6 +809,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     esp_sdr_share_give();
     wifi_mark(1);
     print_trace(anchor);
+    P("RAW late_tx=%u slowest_begin_us=%u\n",late_tx,slowest_begin);
     if(talk_trial){
         P("RAW TALK late_tx=%u started_ms=%u rx=%u of %u\n",late_tx,stats_sco.first_rx*15/4,stats_sco.received,
           stats_sco.received?stats_sco.sent-stats_sco.first_rx+1:0);
@@ -922,25 +940,24 @@ static void connect_trial(void) {
         const uint8_t *expect=id_only?peer_id:my_id;
         int lead=(int32_t)(at-sdr_cycles64())/240;
         if(lead<min_lead)min_lead=lead;
-        while(sdr_cycles64()+200*240<at){}
+        while(sdr_cycles64()+tx_lead(200)*240<at){}
         if(sdr_cycles64()+95*240>=at){
             late++;
             br_finish(&c,false,NULL);
-            if(!page){rc=-42;break;}
+            if(!page && !esp_sdr_share_active()){rc=-42;break;}
             continue;
         }
         rc=bt_tx_send((uint32_t)at,2402+plan.rx[half],&t);
         if(t.session_us>peak)peak=t.session_us;
         unsigned begin=(unsigned)((t.t_begin_done-t.t_begin_start)/240);
         if(begin>setup)setup=begin;
-        if(page && rc==-ETIME && !t.watchdog_fired && !t.session_over_limit &&
-           t.rc_fire==-ETIME && !t.rc_end && t.t_front_off>=t.t_front_on &&
-           t.session_us<500 && ++missed<=3){
+        if((page || esp_sdr_share_active()) && tx_skipped(rc,&t) && t.session_us<1500 &&
+           ++missed<=(esp_sdr_share_active()?64:3)){
             br_finish(&c,false,NULL);
             continue;
         }
         if(rc || t.watchdog_fired || t.session_over_limit || !t.t_front_off ||
-            t.t_front_off<t.t_front_on || t.session_us>650){
+            t.t_front_off<t.t_front_on || (t.session_us>650 && !esp_sdr_share_active())){
             P("RAW stop rc=%d begin=%d fire=%d end=%d wd=%d session=%u\n",
               rc,t.rc_begin,t.rc_fire,t.rc_end,t.watchdog_fired,(unsigned)t.session_us);
             rc=-43;break;
