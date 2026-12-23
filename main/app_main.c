@@ -319,24 +319,24 @@ static void trace_window(struct sco_event *e,const uint32_t *iq,unsigned words){
 }
 // A transmitter much stronger than the headset: when it starts and stops in this
 // window, and how far from the tuned channel it is. usual is 16 times the headset's level.
-static void trace_strong(struct sco_event *e,const uint32_t *iq,unsigned words,unsigned usual){
+__attribute__((optimize("O2"))) static void trace_strong(struct sco_event *e,const uint32_t *iq,unsigned words,unsigned usual){
     uint16_t bin[70];
     if(words<sizeof bin/sizeof *bin*128 || !usual)return;
     for(unsigned i=0;i<70;i++){
         unsigned sum=0;
-        for(unsigned j=0;j<8;j++){
+        for(unsigned j=0;j<8;j+=2){
             const uint32_t v=iq[i*128+j*16+5];
             const int x=bt_rx_word_i(v),y=bt_rx_word_q(v);
             sum+=(x<0?-x:x)+(y<0?-y:y);
         }
-        bin[i]=sum/8;
+        bin[i]=sum/4;
     }
     sco_edges(bin,70,usual*5/32,&e->begin,&e->end);
     if(e->end<=e->begin+2)return;
     // Mean phase step at 16 MS/s, over the middle of the burst.
     int64_t re=0,im=0;
     const uint32_t *p=iq+(e->begin+1)*128;
-    for(unsigned n=1;n<256;n++){
+    for(unsigned n=1;n<128;n++){
         const int a=bt_rx_word_i(p[n-1]),b=bt_rx_word_q(p[n-1]),c=bt_rx_word_i(p[n]),d=bt_rx_word_q(p[n]);
         re+=a*c+b*d;im+=a*d-b*c;
     }

@@ -6,6 +6,9 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
+
+#pragma GCC push_options
+#pragma GCC optimize("O2")
 enum { PLC_FRAME=30, PLC_HISTORY=280, PLC_MATCH=80, PLC_SHORT=20, PLC_LONG=160, PLC_BLEND=16, PLC_FADE=8 };
 struct conceal {
     int16_t past[PLC_HISTORY];      // what was played, newest last
@@ -18,21 +21,29 @@ static inline int conceal_next(const struct conceal *c,unsigned i){
     const int v=c->period[at%(int)c->lag];
     return at>=full?0:v*(full-at)/full;
 }
+static inline float conceal_score(const struct conceal *c,unsigned lag,unsigned step){
+    const int16_t *end=c->past+PLC_HISTORY-PLC_MATCH,*old=end-lag;
+    int32_t dot=0,energy=1;
+    for(unsigned i=0;i<PLC_MATCH;i+=step){
+        const int x=end[i]>>3,y=old[i]>>3;      // 40 products of 12-bit samples fit
+        dot+=x*y;energy+=y*y;
+    }
+    return dot>0?(float)dot*(float)dot/(float)energy:0;
+}
 // pcm holds a good frame, or is filled in when !good.
 static inline void conceal_frame(struct conceal *c,bool good,int16_t *pcm){
     if(!good){
         if(!c->lost){
-            // Lag whose waveform best matches the newest 10 ms, compared on every second sample.
-            const int16_t *end=c->past+PLC_HISTORY-PLC_MATCH;
+            // Lag whose waveform best matches the newest 10 ms: every second lag, then its neighbours.
             float best=-1;
-            c->lag=PLC_LONG;
-            for(unsigned lag=PLC_SHORT;lag<=PLC_LONG;lag++){
-                int64_t dot=0,energy=1;
-                for(unsigned i=0;i<PLC_MATCH;i+=2){
-                    dot+=(int32_t)end[i]*end[(int)i-(int)lag];
-                    energy+=(int32_t)end[(int)i-(int)lag]*end[(int)i-(int)lag];
-                }
-                const float score=dot>0?(float)dot*(float)dot/(float)energy:0;
+            unsigned found=PLC_LONG;
+            for(unsigned lag=PLC_SHORT;lag<=PLC_LONG;lag+=2){
+                const float score=conceal_score(c,lag,4);
+                if(score>best){best=score;found=lag;}
+            }
+            best=-1;
+            for(unsigned lag=found-1;lag<=found+1;lag++){
+                const float score=lag<=PLC_LONG?conceal_score(c,lag,2):-1;
                 if(score>best){best=score;c->lag=lag;}
             }
             memcpy(c->period,c->past+PLC_HISTORY-c->lag,c->lag*sizeof *c->period);
@@ -48,3 +59,4 @@ static inline void conceal_frame(struct conceal *c,bool good,int16_t *pcm){
     memmove(c->past,c->past+PLC_FRAME,(PLC_HISTORY-PLC_FRAME)*sizeof *c->past);
     memcpy(c->past+PLC_HISTORY-PLC_FRAME,pcm,PLC_FRAME*sizeof *pcm);
 }
+#pragma GCC pop_options
