@@ -335,8 +335,8 @@ enum { LPF_CODES=sizeof lpf_codes };
 // The same for the receive gain.
 static bool gain_trial;
 static bool gain_fixed;          // `fixgain`: keep the setup gain for the whole call
-static const uint8_t gain_codes[LPF_CODES]={24,32,40,48,56,64,72};
-static struct {unsigned n,valid,clean,wrong,busy,head,idle,weak;} lpf_stats[LPF_CODES];
+static const uint8_t gain_codes[LPF_CODES]={40,44,48,52,56,60,64};
+static struct {unsigned n,valid,clean,wrong,busy,head,idle,weak,kept,missed;} lpf_stats[LPF_CODES];
 static struct echo echo;            // holds speech: echo_wipe() before the command returns
 static void echo_wipe(void){
     for(unsigned i=0;i<ECHO_BLOCKS;i++)if(echo.block[i]){
@@ -1083,12 +1083,15 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             if(lm.sco_active && hdr.type==voice_type){
                 if(lm.extended_voice && !ev_slot)done=true;
                 else{
+                    const unsigned kept=stats_sco.kept_samples[0],missed=stats_sco.kept_wrong[0];
                     const unsigned clean=stats_sco.air_clean,frames=stats_sco.air_frames,bits=stats_sco.air_bits;
                     stats_sco.bad=talk_trial?repair_mask(read.doubt):0;
                     if(!sco_level(&stats_sco,sec,(clk+2)&0xfffffff,c->local.uap,reply+126))done=true;
                     if((lpf_trial || gain_trial) && stats_sco.sent%64>=2){
                         lpf_stats[stats_sco.sent/64%LPF_CODES].clean+=stats_sco.air_clean-clean;
                         lpf_stats[stats_sco.sent/64%LPF_CODES].wrong+=stats_sco.air_bits-bits;
+                        lpf_stats[stats_sco.sent/64%LPF_CODES].kept+=stats_sco.kept_samples[0]-kept;
+                        lpf_stats[stats_sco.sent/64%LPF_CODES].missed+=stats_sco.kept_wrong[0]-missed;
                     }
                     unsigned g=0;
                     while(g<9 && read.weak>>g)g++;
@@ -1192,9 +1195,9 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         filtered,filter_us/filtered,filter_peak,delayed,too_late,start_min,start_max,astray);
     P("RAW GAIN setup=%d call=%d changes=%u level=%u\n",gain,call_gain,gain_changes,usual/16);
     if(lpf_trial || gain_trial)for(unsigned i=0;i<LPF_CODES;i++)if(lpf_stats[i].n && lpf_stats[i].valid)
-        P("RAW LPF %s=%u n=%u valid=%u clean=%u weak=%u wrong_bits=%u busy=%u level=%u idle=%u\n",
+        P("RAW LPF %s=%u n=%u valid=%u clean=%u weak=%u wrong_bits=%u kept=%u missed=%u busy=%u level=%u idle=%u\n",
           gain_trial?"gain":"code",gain_trial?gain_codes[i]:lpf_codes[i],lpf_stats[i].n,
-          lpf_stats[i].valid,lpf_stats[i].clean,lpf_stats[i].weak,lpf_stats[i].wrong,lpf_stats[i].busy,
+          lpf_stats[i].valid,lpf_stats[i].clean,lpf_stats[i].weak,lpf_stats[i].wrong,lpf_stats[i].kept,lpf_stats[i].missed,lpf_stats[i].busy,
           lpf_stats[i].head/lpf_stats[i].valid,lpf_stats[i].idle/lpf_stats[i].n);
     if(talk_trial){
         static const char *const names[]={"whole","no_header","no_sync"};
