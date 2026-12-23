@@ -7,7 +7,7 @@
 #include "echo.h"
 static uint8_t store[ECHO_BLOCKS][ECHO_BLOCK][30];
 // Speak a different tone in each round and return how well the reply matches it.
-static double round_trip(unsigned lose,int level,unsigned *beeps){
+static double round_trip(unsigned lose,int level,unsigned spikes,double *loud,unsigned *beeps){
     struct echo e={.ready=true};
     for(unsigned i=0;i<ECHO_BLOCKS;i++)e.block[i]=&store[i];
     double worst=1;
@@ -23,6 +23,7 @@ static double round_trip(unsigned lose,int level,unsigned *beeps){
         if(round<ECHO_ROUNDS && at-ECHO_PLAY<ECHO_FRAMES)memcpy(heard+(at-ECHO_PLAY)*30,out,sizeof out);
         // The microphone hears silence outside the time to speak.
         for(int i=0;i<30;i++)in[i]=at-ECHO_RECORD<ECHO_FRAMES?(int16_t)(level*sin((round+2)*0.2*((at-ECHO_RECORD)*30+i))):0;
+        if(spikes && f%spikes==0)in[7]=32000;         // what a wrong bit can do
         if(!lose || f*7919%100>=lose)echo_store(&e,f,in);
         if(round<ECHO_ROUNDS && at==ECHO_PLAY+ECHO_FRAMES-1){
             double xx=0,yy=0,c=0,s=0;
@@ -32,6 +33,7 @@ static double round_trip(unsigned lose,int level,unsigned *beeps){
             }
             const double match=sqrt((c*c+s*s)/(xx*yy));
             if(match<worst)worst=match;
+            *loud=sqrt(2*yy/(ECHO_FRAMES*30-900));          // peak of the sine that came back
         }
     }
     assert(e.stored[0]==e.played[0] && e.stored[1]==e.played[1] && (lose || e.stored[1]==ECHO_FRAMES));
@@ -40,13 +42,18 @@ static double round_trip(unsigned lose,int level,unsigned *beeps){
 int main(void){
     assert(ECHO_ROUND*ECHO_ROUNDS<=TALK_FRAMES && ECHO_RECORD+ECHO_FRAMES<ECHO_REPLY && ECHO_PLAY+ECHO_FRAMES<ECHO_ROUND);
     for(int x=-32768;x<32768;x++){
-        const int want=x>ECHO_PEAK?ECHO_PEAK:x<-ECHO_PEAK?-ECHO_PEAK:x,got=echo_unpack(echo_pack(x));
-        assert(abs(got-want)<=4+abs(want)/28 && abs(got)<=ECHO_PEAK+ECHO_PEAK/28);
+        const int want=x>ECHO_FULL?ECHO_FULL:x<-ECHO_FULL?-ECHO_FULL:x,got=echo_unpack(echo_pack(x));
+        assert(abs(got-want)<=4+abs(want)/28 && abs(got)<=32767);
     }
     unsigned beeps;
-    double clean=round_trip(0,3000,&beeps),lossy=round_trip(18,3000,&beeps);
+    double loud;
+    double clean=round_trip(0,3000,0,&loud,&beeps),lossy=round_trip(18,3000,0,&loud,&beeps);
     assert(beeps==2*(ECHO_BEEP+2*ECHO_SHORT) && clean>.99 && lossy>.85);
-    round_trip(0,32000,&beeps);         // a shout is limited
+    // A shout comes back turned down to the limit, not cut off at it.
+    const double shout=round_trip(0,30000,0,&loud,&beeps);
+    assert(shout>.995 && loud>ECHO_PEAK*.9);
+    // Rare spikes from bit errors are limited and do not turn quiet speech down.
+    assert(round_trip(0,3000,150,&loud,&beeps)>.98 && loud>2900 && loud<3200);
     // Polls find room in every gap and stay out of speech, whatever frame the headset starts on.
     for(unsigned first=0;first<POLL_GAP;first++){
         unsigned last=0,forced=0,polls=0;
@@ -62,5 +69,5 @@ int main(void){
     memset(pcm,0,sizeof pcm);
     echo_store(&none,ECHO_RECORD,pcm);echo_generate(&none,ECHO_CUE,pcm);
     assert(!pcm[3] && !none.stored[0]);
-    printf("Echo checks passed, match %.3f, with 18%% of the frames lost %.3f\n",clean,lossy);
+    printf("Echo checks passed, match %.3f, shouted %.3f, with 18%% of the frames lost %.3f\n",clean,shout,lossy);
 }

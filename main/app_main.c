@@ -1168,8 +1168,8 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             P("RAW LEVEL ms=%u frames=%u mean=%u tone=%u\n",i*TALK_BLOCK*15/4,stats_sco.heard[i],
               stats_sco.level[i]/(30*stats_sco.heard[i]),mix_trial || echo.ready?0:talk_tone(i*TALK_BLOCK+TALK_BLOCK/2));
     }
-    if(echo.ready)P("RAW ECHO stored=%u/%u played=%u/%u of %u\n",echo.stored[0],echo.stored[1],
-        echo.played[0],echo.played[1],ECHO_FRAMES);
+    if(echo.ready)P("RAW ECHO stored=%u/%u played=%u/%u of %u gain=%d/%d\n",echo.stored[0],echo.stored[1],
+        echo.played[0],echo.played[1],ECHO_FRAMES,echo.gain[0],echo.gain[1]);
     if(filtered)P("RAW FILTER decodes=%u avg_us=%u peak_us=%u delayed=%u too_late=%u start_us=%d..%d astray=%u\n",
         filtered,filter_us/filtered,filter_peak,delayed,too_late,start_min,start_max,astray);
     if(lpf_trial)for(unsigned i=0;i<LPF_CODES;i++)if(lpf_stats[i].n && lpf_stats[i].valid)
