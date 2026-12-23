@@ -176,7 +176,7 @@ static inline void sco_kept(struct sco_stats *a,unsigned how,const uint8_t *octe
 // still be read. how: 1 without the header, 2 without the access code. All bad: nothing was read.
 static inline bool sco_partial(struct sco_stats *a,const struct acl_security *sec,uint32_t clk,
                                uint8_t *bits,uint32_t bad,unsigned how){
-    if(sec->phase!=ENC_VERIFIED || !a->talk || a->ev || a->hv2 || !a->received || how<1 || how>2)return false;
+    if(sec->phase!=ENC_VERIFIED || !a->talk || a->short_ev || a->hv2 || !a->received || how<1 || how>2)return false;
     uint8_t octets[30]={0};
     // Nothing vouches for this frame but its own signal. Measured with the bench peer, a fifth of
     // the bits are wrong in what is left once 8 samples are damaged, and 1 to 2% with less than 4.
@@ -207,9 +207,10 @@ static inline bool sco_level(struct sco_stats *a,const struct acl_security *sec,
     acl_whiten(bits,width,clk);
     if(!br_crypt_payload(sec->key,sec->addr,clk,bits,width))return false;
     if(a->ev && !bt_crc16_check(bits,samples*8,bits+samples*8,uap)){
-        a->crc_errors++;ssp_clear(bits,width);return true;
-    }
-    a->ack=true;
+        a->crc_errors++;
+        // Damaged, but not lost: a call uses what is left of it, like an HV3 frame.
+        if(!a->talk || !a->received || samples!=30){ssp_clear(bits,width);return true;}
+    }else a->ack=true;
     uint8_t octets[30]={0};
     int16_t pcm[30];
     for(unsigned i=0;i<samples*8;i++){

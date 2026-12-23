@@ -337,6 +337,7 @@ static bool gain_trial;
 // How often does the headset hear us? It answers a POLL only then, but sends its voice frames
 // regardless. Two voice frames, then a POLL, at three transmit steps up to the cap.
 static bool hear_trial;
+static bool esco_trial;         // `esco`: use EV3 frames, which carry a CRC and are acknowledged
 enum { HEAR_STEPS=3 };
 static const uint8_t hear_steps[HEAR_STEPS]={SCO_RF_STEP_MAX,SCO_RF_STEP_MAX-2,SCO_RF_STEP_MAX-4};
 static struct {uint16_t polls,answers,frames,replies;} hear[HEAR_STEPS][79];
@@ -509,7 +510,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     bool echo_sent=false;
     unsigned acl_acks=0,post_data=0,remove_wait=0,remove_ack=0;
     unsigned ev_polls=0,ev_poll_rx=0,ev_packets=0,ev_bad=0,first_ev=0;
-    bool ev=!scotest && (c->remote_features[3]&128)!=0;
+    bool ev=(!scotest || esco_trial) && (c->remote_features[3]&128)!=0;
     unsigned anchor=0,off_slot=0,shift=0,last_poll=0,polls_in_sound=0,late_tx=0,late_begin=0,late_entry=0,late_sound=0,late_run=0,slowest_begin=0;
     bool afh_peer=(c->remote_features[4]&8)!=0,afh_ack=false,adapted=false;
     unsigned switch_tick=0,adapted_tx=0,adapted_rx=0;
@@ -603,7 +604,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             if((!air && (sd.rf.ag.hangup || sd.failed || sd.rf.ag.stage!=AG_READY)) ||
                stats_sco.sent>=(talk_trial?(stats_sco.received?stats_sco.first_rx+TALK_FRAMES:TALK_WAIT):
                                long_trial?SCO_LONG_FRAMES:640) || (!long_trial && stats_sco.sent>=96 && no_audio))lm.removing=true;
-            bool probe=!lm.removing && lm.extended_voice && !stats_sco.short_ev && pos>=48 && pos<144 &&
+            bool probe=!esco_trial && !lm.removing && lm.extended_voice && !stats_sco.short_ev && pos>=48 && pos<144 &&
                        !stats_sco.received && !voice_ack;
             observe=probe && (pos%4!=0);
             bool poll=probe?!observe:(pos<(scotest?1u:16u) || voice_miss>=3 || lm.removing || lm.length || sd.pending || sd.rf.used);
@@ -688,12 +689,13 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                             switch_tick=tick+2*AFH_DELAY;
                         }else if(!switch_tick || adapted){
                             uint32_t first=(clk+2*SCO_TURN)&0xfffffff;
-                            out=sco_setup(first);
+                            const unsigned at=ev?4:2;       // where the flags and the offset are
+                            out=ev?esco_setup(first):sco_setup(first);
                             sco_init=clk>>27?2:0;
-                            out.p[2]=sco_init;
-                            out.p[3]=sco_slot(first,sco_init);
-                            if(air_raw())out.p[6]=3;   // transparent: the peer hands over the bits as received
-                            anchor=out.p[3];
+                            out.p[at]=sco_init;
+                            out.p[at+1]=sco_slot(first,sco_init);
+                            if(air_raw())out.p[ev?14:6]=3;   // transparent: the peer hands over the bits as received
+                            anchor=out.p[at+1];
                             lm.sco_pending=true;
                         }
                     }else if(sec->phase==ENC_VERIFIED){
@@ -753,10 +755,10 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                                 if(hv2_trial)out=hv2_setup(clk);
                                 else if(scotest){
                                     sco_init=clk>>27?2:0;
-                                    out.p[2]=sco_init;
-                                    out.p[3]=sco_slot(first,sco_init);
+                                    out.p[ev?4:2]=sco_init;
+                                    out.p[ev?5:3]=sco_slot(first,sco_init);
                                 }
-                                if(ev && calltest)out.p[5]=2;
+                                if(ev && calltest && !esco_trial)out.p[5]=2;
                                 anchor=out.p[ev?5:3];
                                 lm.sco_pending=true;
                             }else done=true;
@@ -866,7 +868,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             if(!ev_packets)first_ev=tick;
             stats_sco.sequence=(tick-first_ev)/(stats_sco.short_ev?8:12);
         }
-        bool ev_poll=lm.sco_active && lm.extended_voice && !ack_slot && !close && !n &&
+        bool ev_poll=!esco_trial && lm.sco_active && lm.extended_voice && !ack_slot && !close && !n &&
             !stats_sco.received && ev_polls<24 && (ev_packets%3==0) && (!calltest || ev_packets>=18);
         if(ev_poll){
             h.lt_addr=VOICE_ADDR;h.type=BT_TYPE_POLL;h.seqn=stats_sco.sequence&1;h.arqn=stats_sco.ack;
@@ -1092,7 +1094,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             if(checked && hdr.lt_addr!=target)other_header++;
         }
         // A voice frame without a valid header still holds sound.
-        if(talk_trial && lm.sco_active && !ack_slot && !lm.extended_voice && h.type==voice_type &&
+        if(talk_trial && lm.sco_active && !ack_slot && (!lm.extended_voice || esco_trial) && h.type==voice_type &&
            stats_sco.received && !(checked && hdr.lt_addr==target && hdr.type==voice_type)){
             const uint64_t begin=sdr_cycles64();
             const uint32_t bad=!checked && (hit || blind)?repair_mask(read.doubt):REPAIR_ALL;
@@ -1504,6 +1506,7 @@ static bool command(char **w,int n){
         return true;
     }
     if(n==1 && !strcmp(w[0],"filters") && ready && !used){lpf_trial=true;gain_trial=false;P("RAW filters\n");return true;}
+    if(n==1 && !strcmp(w[0],"esco") && ready && !used){esco_trial=true;P("RAW esco\n");return true;}
     if(n==1 && !strcmp(w[0],"hear") && ready && !used){hear_trial=true;P("RAW hear\n");return true;}
     if(n==1 && !strcmp(w[0],"fixgain") && ready && !used){gain_fixed=true;P("RAW fixgain\n");return true;}
     if(n==1 && !strcmp(w[0],"gains") && ready && !used){gain_trial=true;lpf_trial=false;P("RAW gains\n");return true;}
