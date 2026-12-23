@@ -155,7 +155,7 @@ static void probe(uint32_t wanted_class,const char *wanted) {
     }
 }
 
-// Only the voice command can request a bounded encrypted HV3/EV3 test.
+// Only the voice diagnostics can request a bounded encrypted HV3/EV3 test.
 static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac) {
     unsigned sent=0,ok=0,miss=0,worst=0,firstData=0,detach=0,peak=0;
     const uint32_t addr=((c->local.uap&15u)<<24)|c->local.lap;
@@ -182,6 +182,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     unsigned ev_polls=0,ev_poll_rx=0,ev_packets=0,ev_bad=0,first_ev=0;
     bool ev=!scotest && (c->remote_features[3]&128)!=0;
     unsigned anchor=0,off_slot=0;
+    unsigned data_llid[4]={0},first_control=0,first_cid=0;
     bool can_voice=voice && resume && (ev || (c->remote_features[1]&0x28)==0x28) && (c->remote_features[2]&1);
     lm.extended_voice=stats_sco.ev=can_voice && ev;
     sd.assistant=can_voice && !calltest;
@@ -214,11 +215,15 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             // After three unanswered voice packets, sample the ACL again.
             // Allow at least 3.75 ms for radio turnaround on each path.
             unsigned pos=k-voice_start;
-            if(sd.rf.ag.hangup || stats_sco.sent>=640 || (stats_sco.sent>=96 && !stats_sco.received && !voice_ack))lm.removing=true;
+            // HV3 has no payload acknowledgement. Keep a responsive SCO
+            // link alive for the two quiet bursts even if it returns NULL.
+            bool no_audio=!stats_sco.received && !voice_ack && (ev || !scotest || voice_types[0]<16);
+            if(sd.rf.ag.hangup || sd.failed || sd.rf.ag.stage!=AG_READY ||
+               stats_sco.sent>=640 || (stats_sco.sent>=96 && no_audio))lm.removing=true;
             bool probe=!lm.removing && lm.extended_voice && !stats_sco.short_ev && pos>=48 && pos<144 &&
                        !stats_sco.received && !voice_ack;
             observe=probe && (pos%4!=0);
-            bool poll=probe?!observe:(pos<16 || voice_miss>=3 || lm.removing || lm.length);
+            bool poll=probe?!observe:(pos<16 || voice_miss>=3 || lm.removing || lm.length || sd.pending || sd.rf.used);
             offset=observe?(pos%4-1)*4:(poll?0:4);
             if(stats_sco.short_ev){
                 // Reserve slot zero modulo four. Keep ACL on slot two.
@@ -302,6 +307,13 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                     }
                 }else if(proof->phase==AUTH_FAILED)done=true;
             }else if(s->phase==SSP_FAILED)done=true;
+            lm_queue(&lm,&out);
+        }
+        if(lm.sco_active && ack_slot && !lm.removing && lm.delivered && !lm.length && !done &&
+           (sd.pending || sd.rf.used)){
+            struct lmp_packet out={0};
+            if(!sdp_poll(&sd))sd.failed=true;
+            lm.user_llid=sdp_next(&sd,&out);
             lm_queue(&lm,&out);
         }
         if(lm.sco_active && ack_slot && !echo_sent && lm.delivered && !lm.length && !done){
@@ -460,6 +472,13 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             if(s->phase==SSP_CHECK_ACK || s->phase==SSP_CHECK)
                 pair_observe(&stats,k,n!=0,lm.delivered,&hdr,lm.last,size,
                     size?data[0]>>1:0,size>1?data[1]:0);
+            if(crc && lm.sco_active && !ack_slot && llid<4){
+                data_llid[llid]++;
+                if(!first_control){
+                    first_control=stats_sco.sent;
+                    if(llid==2 && size>=4)first_cid=data[2]|(data[3]<<8);
+                }
+            }
             if(crc && llid!=3 && !done){
                 struct bt_header base=hdr;
                 base.type=BT_TYPE_NULL;
@@ -512,6 +531,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             i,n,m->head/n,m->tail/n,m->noise/n,m->strong,m->long_signal,m->sync,m->valid,m->early,m->late,m->first,m->last);
     }
     P("RAW SCO anchor=%u off_slot=%u call_events=%u ctl=%u/%u %u/%u %u/%u %u/%u\n",anchor,off_slot,call_events,ctrl_ok[0],ctrl_n[0],ctrl_ok[1],ctrl_n[1],ctrl_ok[2],ctrl_n[2],ctrl_ok[3],ctrl_n[3]);
+    P("RAW SCO control=%u cid=%u llid=%u/%u/%u/%u\n",first_control,first_cid,data_llid[0],data_llid[1],data_llid[2],data_llid[3]);
     P("RAW SCO negotiate=%d cvsd=%d selecting=%d selected=%d\n",sd.rf.ag.negotiate,sd.rf.ag.cvsd,sd.rf.ag.selecting,sd.rf.ag.selected);
     P("RAW SCO echo=%d passive=%u/%u/%u voice=%u/%u/%u\n",sd.echo,listen_hits[0],listen_hits[1],listen_hits[2],listen_voice[0],listen_voice[1],listen_voice[2]);
     P("RAW SCO polls=%u/%u header_errors=%u acl_ack=%u data=%u removed=%u wait=%u\n",ev_poll_rx,ev_polls,ev_bad,acl_acks,post_data,lm.removed,remove_wait);

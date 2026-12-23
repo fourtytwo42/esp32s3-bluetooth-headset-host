@@ -51,6 +51,19 @@ was accepted on both runs. These comparisons used eSCO address 5 and
 offset 0. The next build uses address 2 and tests offset 2 for the local
 call and offset 0 for voice recognition.
 
+With address 2 and offset 2, the local call produced 60 valid control
+headers and still no EV3 returns. In a separate HV3 local call the
+central sent 640 frames including both tone bursts. Of 409 valid headers
+in those return windows, 408 were NULL and one carried traffic on the
+RFCOMM channel. None carried HV3 audio. The radio saw that control packet
+at frame 45. Its contents were not logged. A valid header in group 2
+does not demonstrate microphone audio or speaker playback.
+
+For `scotest`, the central now drains pending control replies during
+the test. A responsive HV3 link can continue through both quiet tones
+even without inbound audio. HV3 has no voice payload acknowledgement.
+Keep the headset off your ears. The test ends after at most 640 frames.
+
 The `RAW RF` groups cover control (0), eSCO polls (1), audio attempts
 (2) and passive observation (3). The `ctl` counters cover warmup, the
 observation interval, other active exchanges and teardown. The
