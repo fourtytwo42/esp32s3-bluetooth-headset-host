@@ -259,6 +259,18 @@ static void partial_test(void){
             for(unsigned j=8*i;j<8*i+8;j++)kept_wrong+=blind[j]!=bits[126+j];
         }
     }
+    // A capture that began during the reply still holds the sound.
+    for(unsigned cut=4;cut<124;cut+=8){
+        for(unsigned k=0;k<8960;k++){
+            const unsigned at=k+cut*16;
+            int i=(int)(next_byte()%5)-2,q=(int)(next_byte()%5)-2;
+            if(at<366*16){const unsigned j=at*5/2;i+=sample(dac[j])/16;q+=sample(dac[j]>>10)/16;}
+            adc[k]=((unsigned)i&1023)<<10|((unsigned)q&1023);
+        }
+        struct br_read read;
+        assert(br_average(adc,8960,2112,&d) && br_blind_rx(&d,-4*(int)cut,ratio,blind,&read));
+        assert(!repair_mask(read.doubt) && !memcmp(blind,bits+126,240));
+    }
     for(unsigned trial=0;trial<32;trial++){
         for(unsigned k=0;k<8960;k++)adc[k]=((unsigned)((next_byte()%21)-10)&1023)<<10|((unsigned)((next_byte()%21)-10)&1023);
         struct br_read read;

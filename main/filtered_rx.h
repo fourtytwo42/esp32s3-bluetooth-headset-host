@@ -116,11 +116,12 @@ static inline bool br_filtered_rx(const struct br_iq *d,unsigned slack,
     return true;
 }
 // Read the 240 payload bits of a reply whose access code was hidden, given where it should start.
+// match is negative if the capture began during the access code or the header.
 // The peer's frequency offset fixes mean/swing (in 1/256), and the payload itself shows the swing.
 static inline bool br_blind_rx(const struct br_iq *d,int match,int ratio,uint8_t *out,struct br_read *read){
     static int32_t v[240];
     int size[15];
-    if(!d || !out || !read || match<0 || (unsigned)match+4*366+4>d->groups)return false;
+    if(!d || !out || !read || match<2-4*126 || match+4*366+4>(int)d->groups)return false;
     *read=(struct br_read){.match=match};
     for(unsigned k=0;k<15;k++){
         int sum=0;

@@ -547,6 +547,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     int32_t extra=0;
     unsigned reached[18]={0};
     struct pair_stats stats={0};
+    unsigned late_by[5]={0},late_read=0;
     int32_t reply_at=0;             // where voice replies start after our slot, in cycles
     int reply_ratio=0;              // and the peer's frequency offset, as mean/swing in 1/256
     unsigned repaired=0,repair_us=0,repair_peak=0,predicted[2][9]={{0}};
@@ -914,7 +915,18 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         unsigned sample=0;
         struct br_read read={0};
         bool hit=false,blind=false;
-        if(diagnostic && h.type==voice_type && armed>at+625*240)too_late++;
+        if(diagnostic && h.type==voice_type && armed>at+625*240){
+            // Too late for the access code, but the sound starts 126 us after it.
+            too_late++;
+            const int32_t from=(int32_t)(armed-at);
+            const unsigned us=(unsigned)(from/240)-625;
+            late_by[us<20?0:us<40?1:us<80?2:us<120?3:4]++;
+            if(!ack_slot && reply_at && from<740*240){
+                blind=br_average(b.words,b.count,4*(20+width)+4,&rx_iq) &&
+                      br_blind_rx(&rx_iq,(reply_at-from)/60,reply_ratio,reply+126,&read);
+                late_read+=blind && repair_mask(read.doubt)!=REPAIR_ALL;
+            }
+        }
         if(armed<=at+625*240){
             // Only a voice slot leaves time for the channel filter before the next transmission.
             if(diagnostic && !ack_slot && h.type==voice_type){
@@ -1171,6 +1183,8 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         P("RAW KEPT lost=%u repairs=%u avg_us=%u peak_us=%u ratio=%d\n",stats_sco.lost_frames,repaired,
           repaired?repair_us/repaired:0,repair_peak,reply_ratio);
         P("RAW SOUND dropped=%u deepest=%u\n",sound.dropped,sound.deepest);
+        P("RAW KEPT late=%u read=%u by_us 0:%u 20:%u 40:%u 80:%u 120:%u\n",too_late,late_read,
+          late_by[0],late_by[1],late_by[2],late_by[3],late_by[4]);
         for(unsigned i=0;i<3;i++)for(unsigned g=0;g<8;g++)if(stats_sco.trust[i][g][0])
             P("RAW TRUST %s replaced=%u.. kept=%u wrong_bits=%u\n",names[i],4*g,stats_sco.trust[i][g][0],stats_sco.trust[i][g][1]);
         for(unsigned i=0;i<2;i++){
