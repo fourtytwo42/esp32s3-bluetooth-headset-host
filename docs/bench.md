@@ -315,7 +315,25 @@ recordings only cover channels that were in use, so read this as a guide:
 It can't help when an episode covers every channel or starts after the map was
 chosen. Two calls to the bench peer with Wi-Fi traffic still delivered 99.9%
 and, at step 12, 100% of the frames. Few bursts occurred while connecting, so
-the first map kept all 79 channels. **No headset call has used this yet.**
+the first map kept all 79 channels.
+
+### Tenth call: quiet channels, receiver back in, sounded good
+
+`mix` with Wi-Fi traffic at step 12, the USB receiver plugged in again. Seven
+earlier attempts found no headset. It connected on the next try, after it was
+placed closer. **The listener said it sounded good** and reported no static.
+They were not asked for the digits.
+
+This was a noisy call. Between the voice link opening and the first inbound
+voice, 3 to 4% of the windows on channels 0 to 19 held a burst, and 18 to 29% on the
+rest. The board left the upper half of the band before the sounds began. After
+that 11 to 20% of the windows still held a burst, against 20 to 31% in the
+eighth call. The scan while connecting covered 188 exchanges with 9 bursts and
+kept all 79 channels, so the later check, on silent voice slots, did the work.
+
+It is one call, and the headset was also placed again, so the gain is not
+separated from position. The microphone direction stayed poor: 2,962 of 5,601
+frames arrived (53%).
 
 Before its audio opens, the headset answers about ten polls in a row and then
 misses about six, every 60 ms. This happens on all channels, with Wi-Fi on or

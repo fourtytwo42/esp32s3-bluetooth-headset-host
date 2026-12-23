@@ -7,15 +7,15 @@ USB carries console commands and counters. No PC Bluetooth stack, phone,
 cloud service, or companion application is required.
 
 **Status.** Two-way voice packets flow between the board and one test
-headset, with Wi-Fi off and, in nine calls so far, with Wi-Fi connected. The
-listener heard all five test tones **without static in one call and with
+headset, with Wi-Fi off and, in ten calls so far, with Wi-Fi connected. The
+listener heard all five test tones **without static in one early call and with
 static in others**. Static follows the quality of the radio link, and the lab
 now drops bad channels before and during a call. Steady tones had a dip in
 two calls, which is unexplained. **In one call the listener understood
 a short spoken clip and repeated its four random digits correctly, with some
 static.** A [bench peer](docs/bench.md#a-bench-peer-that-counts-wrong-bits)
 shows that weak signal alone causes such static, and that the audio arrives clean at the top power step with Wi-Fi busy.
-Headset calls now start at that step. The first such call still had static. The next had none, with far fewer bursts from other 2.4 GHz transmitters. The lab now looks for quiet channels while it connects, which no headset call has tested yet. Nobody has judged the microphone direction yet. This is a radio development project for a dedicated bench board.
+Headset calls now start at that step. The first such call still had static. The next had none, with far fewer bursts from other 2.4 GHz transmitters. The lab now looks for quiet channels before the audio starts. The first headset call with that sounded good to the listener, with interference present. Nobody has judged the microphone direction yet. This is a radio development project for a dedicated bench board.
 
 | Layer | Bench observation |
 | --- | --- |
