@@ -233,7 +233,7 @@ Calls used to start at step 3 and go up one step per request from the headset.
 During voice it can ask only in a control slot, about twice a second. **The
 seventh call may therefore have spent much of its time at low steps**, so it
 does not show that power makes no difference. Calls now start at the cap, and
-`RAW POWER` lists each change. No headset call has tested this yet.
+`RAW POWER` lists each change. The next section has the first headset call.
 
 The other direction is weaker. In those two calls 90% and 79% of the peer's
 frames arrived, and 85% and 75% of those had no wrong bit.
@@ -241,6 +241,25 @@ frames arrived, and 85% and 75% of those had no wrong bit.
 The peer also exposed a setup fault: it asked for our features before it
 accepted the connection, and the board hung up. The board now answers.
 One Wi-Fi call failed while encryption started. That is unexplained.
+
+### Eighth call: full power throughout, static differs per ear
+
+`mix` with Wi-Fi traffic, at step 12 from the first frame. The listener still
+heard static, **less in the left ear than in the right**. The board sends one
+mono stream, so the difference arises after transmission. That points to
+reception at the earbuds. The headset asked for more power seven times.
+
+3,117 of 5,601 intervals arrived (56%). In the first 7 s, 20 to 31% of the
+listening windows held a burst from another transmitter, at about twice the
+headset's level. A window with a burst gave a voice frame 19% of the time, a
+window without one 51%. The bursts then stopped and replies rose to about 90%.
+
+Calls to the bench peer show the same bursts, in episodes of 3 to 5 s that
+filled up to half of the windows, **also with the board's Wi-Fi off and the
+headset not in use**. The source is unknown. A smaller, constant share repeats
+about every 100 ms, which fits access point beacons. At step 12 the peer still
+received every frame through such an episode, so bursts may only cause static
+where the signal is weak. Whether they do so in the headset is untested.
 
 A Realtek 8922A adapter needs its firmware loaded. Linux 6.8 does not know the
 chip and leaves it nearly deaf.
