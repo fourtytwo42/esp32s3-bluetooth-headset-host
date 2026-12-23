@@ -29,7 +29,7 @@ struct lm_setup {
     uint8_t ext_issue;
 #ifdef BRLAB_SSP_TRIAL
     uint8_t last_ssp,io_mode,auth,failed_at;
-    bool final_ack;
+    bool final_ack,raw_voice;      // raw_voice: offer transparent SCO data
     bool sco_pending,sco_active,extended_voice,removing,removed;
     uint8_t voice_offer,voice_window;
     struct acl_security security;
@@ -72,7 +72,7 @@ static inline size_t lm_request(const struct lm_setup *l,uint8_t *data) {
     memset(data,0,12);
     data[0]=127<<1;data[1]=3;data[2]=l->step;
 #ifdef BRLAB_SSP_TRIAL
-    lm_trial_features(data,l->step);
+    lm_trial_features(data,l->step);            // extended pages only, never page 0
 #endif
     return 12;
 }
@@ -132,6 +132,7 @@ static inline void lm_rx(struct lm_setup *l,const struct bt_header *h,
         l->queued[0]=255;l->queued[1]=4;l->queued[2]=p[2];
 #ifdef BRLAB_SSP_TRIAL
         lm_trial_features(l->queued,p[2]);
+        if(!p[2] && l->raw_voice)l->queued[6]|=8;
 #else
         if(!p[2])l->queued[11]=128;
 #endif
@@ -142,6 +143,7 @@ static inline void lm_rx(struct lm_setup *l,const struct bt_header *h,
         l->queued[0]=81;l->queued[8]=128;l->length=9;
 #ifdef BRLAB_SSP_TRIAL
         l->queued[1]=4;l->queued[2]=0x38;l->queued[3]=1;l->queued[4]=128;l->queued[6]=8;l->queued[7]=8;
+        if(l->raw_voice)l->queued[3]|=8;
 #endif
     }else if(l->delivered && n==6 && p[0]==75){
         // Experimental host, no assigned manufacturer number.

@@ -340,6 +340,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     uint8_t bits[400],reply[382],data[27];
     struct lm_setup lm;
     lm_start(&lm,c->remote_features[7]&128,c->remote_seq);
+    lm.raw_voice=air;
     lm.power=expected_step();
     lm.power_min=lm.power_max=lm.power;
     if(scotest)lm.power_max=SCO_RF_STEP_MAX;
@@ -1004,6 +1005,7 @@ static void connect_trial(void) {
     uint64_t start=sdr_cycles64()+1200*240;
     uint32_t estimated=air || (resume && !refresh)?0:((audio.clk27_2<<2)+(start-observed)/75000)&0xfffffff;
     if(!br_page(&c,&local,&audio,(start/300000*4)&0xfffffff,estimated,8192))return;
+    c.raw_voice=air;
     unsigned sends=0,first=0,second=0,replies=0,peak=0,late=0,setup=0;
     int missed=0,min_lead=1250;
     unsigned nulls=0,requests=0,types=0;

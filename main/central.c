@@ -86,11 +86,14 @@ bool br_plan(const struct br_central *c,struct br_round *r) {
     h.type=BT_TYPE_POLL;
     h.arqn=c->response_ok;
     // No unsupported capabilities advertised in this lab build.
-    const uint8_t pdu[9]={FEATURES_REQ<<1,
+    uint8_t pdu[9]={FEATURES_REQ<<1,
 #ifdef BRLAB_SSP_TRIAL
         [1]=4,[2]=0x38,[3]=1,[4]=128,[6]=8,[7]=8,
 #endif
         [8]=0x80};
+#ifdef BRLAB_SSP_TRIAL
+    if(c->raw_voice)pdu[3]|=8;
+#endif
     if(c->state==BR_FEATURES && !c->request_acked) {
         h.type=BT_TYPE_DM1;
         h.seqn=1;
