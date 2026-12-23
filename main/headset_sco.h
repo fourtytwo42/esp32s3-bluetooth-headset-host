@@ -7,6 +7,9 @@
 #include "air_pattern.h"
 #include "echo.h"
 enum { VOICE_ADDR=2 };
+// With this many uncertain bits, about a tenth of an HV3 frame is wrong. Up to there CVSD
+// sounds better with the errors than with the frame replaced.
+enum { VOICE_DAMAGED=32 };
 // Core Vol 2 Part C 4.1.4. Basic hopping until the agreed instant.
 // AHS(79) preserves the central's hop. Only the response frequency changes.
 // During a call, channel_map.h then drops the channels that lose replies.
@@ -46,6 +49,7 @@ struct sco_stats {
     struct cvsd tx,rx;
     unsigned sent,received,peak,sum[4],frames[4],runs;
     unsigned bins[8];
+    unsigned weak,damaged;      // uncertain bits in the frame at hand, and frames dropped for it
     bool ev,ack,short_ev,hv2;
     unsigned fec_bad,fec_fixed;
     unsigned crc_errors,sequence;
@@ -150,8 +154,13 @@ static inline bool sco_level(struct sco_stats *a,const struct acl_security *sec,
         if(wrong>60)a->air_filler++;
         else{a->air_frames++;a->air_clean+=!wrong;a->air_bits+=wrong;}
     }
-    cvsd_decode(&a->rx,octets,pcm,samples);
     if(!a->received)a->first_rx=a->sent;
+    if(a->weak>=VOICE_DAMAGED){     // noise at any volume: treat the sound as lost
+        a->damaged++;a->received++;
+        ssp_clear(octets,sizeof octets);ssp_clear(bits,width);
+        return true;
+    }
+    cvsd_decode(&a->rx,octets,pcm,samples);
     if(a->echo && samples==30)echo_store(a->echo,a->sent-a->first_rx,pcm);
     unsigned slot=(a->sent-a->first_rx)/TALK_BLOCK;
     unsigned block=a->sent?(a->sent-1)/160:0;

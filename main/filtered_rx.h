@@ -48,7 +48,8 @@ static inline void br_filter(const int32_t *x,int32_t *y,unsigned n){
     }
 }
 // Same contract as br_timed_rx, on averaged samples. HV3 has no error check, so
-// weak counts the bits after the access code that were close to the threshold.
+// weak counts the bits after the access code that were close to the threshold, or
+// far too strong because another transmitter came on during the reply.
 static inline bool br_filtered_rx(const struct br_iq *d,unsigned slack,
             const uint8_t *expected,unsigned n,uint8_t *out,size_t capacity,unsigned *sample,unsigned *weak){
     enum {SPAN=(68+144+1)*4+4};
@@ -94,7 +95,8 @@ static inline bool br_filtered_rx(const struct br_iq *d,unsigned slack,
         const int x=(i[0]+i[4]+3*(i[1]+i[3])+4*i[2])>>3,y=(q[0]+q[4]+3*(q[1]+q[3])+4*q[2])>>3;
         const int v=a*y-b*x-mean;
         out[j]=v>0;
-        near+=(v<0?-v:v)<swing/3;
+        const int size=v<0?-v:v;
+        near+=size<swing/3 || size/3>swing;
     }
     if(weak)*weak=near;
     return true;

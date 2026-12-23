@@ -911,6 +911,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                 if(lm.extended_voice && !ev_slot)done=true;
                 else{
                     const unsigned clean=stats_sco.air_clean,frames=stats_sco.air_frames,bits=stats_sco.air_bits;
+                    stats_sco.weak=weak;
                     if(!sco_level(&stats_sco,sec,(clk+2)&0xfffffff,c->local.uap,reply+126))done=true;
                     unsigned g=0;
                     while(g<9 && weak>>g)g++;
@@ -1011,6 +1012,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         echo.played[0],echo.played[1],ECHO_FRAMES);
     if(filtered)P("RAW FILTER decodes=%u avg_us=%u peak_us=%u delayed=%u too_late=%u start_us=%d..%d astray=%u\n",
         filtered,filter_us/filtered,filter_peak,delayed,too_late,start_min,start_max,astray);
+    P("RAW DAMAGED frames=%u of %u\n",stats_sco.damaged,stats_sco.received);
     if(filtered)for(unsigned g=0;g<10;g++)if(weak_n[g])
         P("RAW WEAK below=%u n=%u known=%u clean=%u wrong_bits=%u\n",1u<<g,weak_n[g],weak_found[g],weak_clean[g],weak_bits[g]);
     if(air)P("RAW AIR frames=%u clean=%u wrong_bits=%u filler=%u fixed_step=%d\n",

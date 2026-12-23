@@ -195,6 +195,36 @@ static void filtered_test(void){
         assert(filtered==145 && !wrong_bits && !plain);
     }
 }
+// Another transmitter coming on during the reply leaves many uncertain bits. Noise does not.
+static void collision_test(void){
+    static struct br_iq d;
+    uint8_t id[68],bits[400],decoded[400];
+    bt_id_packet(0x6b11cd,id);
+    struct bt_fhs fhs={.lap=0x486bed,.nap=0x1234,.uap=0x29,.lt_addr=1,.clk27_2=0x1778};
+    struct bt_header h={.type=BT_TYPE_FHS,.flow=1};
+    const unsigned n=bt_encode_packet(0x6b11cd,0x13,0x39,&h,&fhs,0,NULL,0,bits);
+    render_test(bits,n,dac);
+    unsigned most=0,least=400;
+    for(int level=0;level<=100;level+=10)for(int offset=-1;offset<=1;offset++){
+        double phase=0;
+        for(unsigned k=0;k<8960;k++){
+            double i=0,q=0;
+            if(k>=640 && k<640+n*16){unsigned j=(k-640)*5/2;i=sample(dac[j])/16.;q=sample(dac[j]>>10)/16.;}
+            if(level && k>=640+200*16){
+                phase+=6.283185307179586*(offset*.3+0.16*((k/16*7)%3-1.))/16;
+                i+=2*level*cos(phase);q+=2*level*sin(phase);
+            }
+            adc[k]=((unsigned)lrint(i+(next_byte()%5)-2)&1023)<<10|((unsigned)lrint(q+(next_byte()%5)-2)&1023);
+        }
+        unsigned pos=0,weak=0;
+        assert(br_average(adc,8960,4*(144+n)+4,&d));
+        if(!br_filtered_rx(&d,144,id,n,decoded,sizeof decoded,&pos,&weak)){assert(0);}
+        if(!level){if(weak>most)most=weak;}
+        else if(level>=40 && weak<least)least=weak;
+    }
+    printf("Uncertain bits: %u without a collision, at least %u with a strong one\n",most,least);
+    assert(most<8 && least>=32);
+}
 static void detector_test(void){
     uint8_t id[68];
     unsigned trials=0;
@@ -280,6 +310,7 @@ int main(void){
     stage_test();
     scheduled_test();
     filtered_test();
+    collision_test();
     detector_test();
     unsigned packets=0, rejected=0, correct[2]={0};
     for(int kind=0;kind<=1;kind++){
