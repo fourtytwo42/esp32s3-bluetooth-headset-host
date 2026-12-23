@@ -148,6 +148,29 @@ call setup could stay silent that long, because the long trials allowed 10,000
 exchanges at 15 ms. The cause is not confirmed. Setup now ends after 1,600
 exchanges and prints a `RAW stall` line. Five working calls needed 430 to 705.
 
+### Sixth call: speech understood, with static
+
+`mix`, then `freshtalk`, with a private synthetic speech clip. **The listener
+heard every part and correctly repeated four random digits that they had not
+been told. All parts had some static.** This is one short clip and one
+listener, on the outgoing direction only. Nobody has listened to the headset's
+microphone audio.
+
+* 4,019 of 5,601 intervals arrived (72%), at power step 8 after 14 requests.
+  Reception was mostly 40 to 62% between 6.6 and 10 s, and 51 to 95% during
+  the clip.
+* The channel choice before voice worked for the first time on a headset: it
+  dropped 24 channels. Five more changes followed, as the bad band moved.
+* No control poll and one late transmit slot fell inside a sound.
+* The listener did not mention the dip from earlier calls. They were not asked
+  about it separately, so it is still open.
+* Wi-Fi stayed connected and returned 555 of 569 pings. One TCP echo again
+  took 7 s.
+
+The headset asks for more power in every call and the central is at its own
+limit, step 8 of 17. The vendor table lists that step as -4 dBm. A weak
+outgoing signal is the leading explanation for the static that remains.
+
 Before its audio opens, the headset answers about ten polls in a row and then
 misses about six, every 60 ms. This happens on all channels, with Wi-Fi on or
 off. It looks like the headset's own schedule and is not a measure of loss.
