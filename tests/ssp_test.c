@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "ssp.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <assert.h>
 #include <string.h>
 #include "tinycrypt/hmac.h"
@@ -81,6 +82,33 @@ static void sco_trial(void){
     }
     assert(a.received==640 && !a.crc_errors && a.peak>350 && a.peak<1200);
     puts("Encrypted HV3 tone loopback, clock boundaries and gating passed");
+    // Frames read without a header, partly damaged, or never seen must not move or spoil the rest.
+    static struct sco_stats whole,holed;
+    whole=(struct sco_stats){.talk=true};holed=whole;
+    uint8_t copy[400];
+    unsigned kept=0;
+    for(unsigned i=0;i<900;i++){
+        uint32_t clk=i*12;
+        assert(sco_generate(&whole,&sec,0x123456,42,clk,&h,bits)==366);
+        holed.sent=whole.sent;
+        memcpy(copy,bits,sizeof copy);
+        assert(sco_level(&whole,&sec,clk,42,bits+126));
+        if(i%10==4){                                    // no header, samples 5 to 9 hit
+            for(unsigned j=126+40;j<126+80;j++)copy[j]^=j&1;
+            assert(sco_partial(&holed,&sec,clk,copy+126,0x3e0,1));kept++;
+        }else if(i%10==7)assert(sco_partial(&holed,&sec,clk,copy+126,REPAIR_ALL,2));
+        else if(i%10!=9)assert(sco_level(&holed,&sec,clk,42,copy+126));
+    }
+    assert(holed.kept_frames[1]==kept && holed.kept_samples[1]==25*kept && holed.lost_frames==90);
+    assert(whole.next==900 && holed.next==899);
+    unsigned total=0,loudest=0;
+    for(unsigned i=0;i<TALK_FRAMES/TALK_BLOCK;i++)if(whole.heard[i] && holed.heard[i]){
+        const int x=whole.level[i]/(30*whole.heard[i]),y=holed.level[i]/(30*holed.heard[i]);
+        assert(abs(x-y)<=60+x/8);
+        total++;if((unsigned)x>loudest)loudest=x;
+    }
+    assert(total>=8 && loudest>500 && holed.peak<=2*whole.peak);   // CVSD overshoots after a gap
+    puts("Partly read voice frames keep their place and level");
 }
 static void rf_trial(void){
     struct sdp_client c={.rf_cid=72,.rf_req=true,.rf_conf=true,.service=4};

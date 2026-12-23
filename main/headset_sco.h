@@ -178,6 +178,9 @@ static inline bool sco_partial(struct sco_stats *a,const struct acl_security *se
                                uint8_t *bits,uint32_t bad,unsigned how){
     if(sec->phase!=ENC_VERIFIED || !a->talk || a->ev || a->hv2 || !a->received || how<1 || how>2)return false;
     uint8_t octets[30]={0};
+    // Nothing vouches for this frame but its own signal. Measured with the bench peer, a tenth of
+    // the bits are wrong in what is left once a third of it is damaged, and 1% or less before.
+    if(__builtin_popcount(bad)>=12)bad=REPAIR_ALL;
     if(bad!=REPAIR_ALL){
         acl_whiten(bits,240,clk);
         if(!br_crypt_payload(sec->key,sec->addr,clk,bits,240))return false;
