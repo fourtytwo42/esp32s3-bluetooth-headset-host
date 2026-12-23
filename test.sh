@@ -16,6 +16,8 @@ bb=components/bt_br/src
 "$work/hfp"
 "${CC:-cc}" "${flags[@]}" tests/trace_test.c -o "$work/hfp"
 "$work/hfp"
+"${CC:-cc}" "${flags[@]}" tests/echo_test.c main/cvsd.c -lm -o "$work/hfp"
+"$work/hfp"
 "${CC:-cc}" "${flags[@]}" tests/air_test.c -o "$work/hfp"
 "$work/hfp"
 "${CC:-cc}" "${flags[@]}" tests/channel_map_test.c "$bb/bt_bb.c" -o "$work/hfp"

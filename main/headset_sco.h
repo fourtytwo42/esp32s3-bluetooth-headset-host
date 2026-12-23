@@ -5,6 +5,7 @@
 #include "sco_trace.h"
 #include "talk_mix.h"
 #include "air_pattern.h"
+#include "echo.h"
 enum { VOICE_ADDR=2 };
 // Core Vol 2 Part C 4.1.4. Basic hopping until the agreed instant.
 // AHS(79) preserves the central's hop. Only the response frequency changes.
@@ -51,6 +52,7 @@ struct sco_stats {
     // Two-way check: frame clock since the first inbound HV3, block levels only.
     bool talk,mix,air;
     unsigned air_frames,air_clean,air_bits,air_filler;   // compared, perfect, wrong bits, no pattern at all
+    struct echo *echo;          // plays the microphone back instead of the test sounds
     const int16_t *clip;
     size_t clip_length;
     unsigned first_rx,level[TALK_FRAMES/TALK_BLOCK],heard[TALK_FRAMES/TALK_BLOCK];
@@ -73,6 +75,7 @@ static inline struct lmp_packet esco_short_setup(uint32_t clk){
 static inline bool sco_quiet(const struct sco_stats *a){
     if(!a->received || a->air)return true;
     unsigned frame=a->sent-a->first_rx;
+    if(a->echo)return echo_quiet(frame);
     return a->mix?mix_quiet(frame,a->clip,a->clip_length):talk_quiet(frame);
 }
 static inline size_t sco_generate(struct sco_stats *a,const struct acl_security *sec,
@@ -85,11 +88,13 @@ static inline size_t sco_generate(struct sco_stats *a,const struct acl_security 
     unsigned samples=a->hv2 || (a->ev && a->short_ev)?20:30;
     // Two short, quiet 1 kHz bursts at -36 dBFS. No microphone loopback.
     static const int16_t tone[8]={0,362,512,362,0,-362,-512,-362};
-    if(a->talk && a->mix){
+    if(a->talk && a->echo){
+        if(a->received && samples==30)echo_generate(a->echo,a->sent-a->first_rx,pcm);
+    }else if(a->talk && a->mix){
         for(unsigned i=0;a->received && i<samples;i++)
             pcm[i]=mix_sample((a->sent-a->first_rx)*samples+i,a->clip,a->clip_length);
     }
-    unsigned period=a->talk && !a->mix && a->received?talk_tone(a->sent-a->first_rx):0;
+    unsigned period=a->talk && !a->mix && !a->echo && a->received?talk_tone(a->sent-a->first_rx):0;
     if(a->talk){
         // -24 dBFS triangle. Keep the headset off your ears.
         for(unsigned i=0;period && i<samples;i++){
@@ -147,6 +152,7 @@ static inline bool sco_level(struct sco_stats *a,const struct acl_security *sec,
     }
     cvsd_decode(&a->rx,octets,pcm,samples);
     if(!a->received)a->first_rx=a->sent;
+    if(a->echo && samples==30)echo_store(a->echo,a->sent-a->first_rx,octets);
     unsigned slot=(a->sent-a->first_rx)/TALK_BLOCK;
     unsigned block=a->sent?(a->sent-1)/160:0;
     if(a->sent && a->sent<=640)a->bins[(a->sent-1)/80]++;

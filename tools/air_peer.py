@@ -7,9 +7,10 @@ compares every received bit with the known pattern in main/air_pattern.h.
 Pairing keys stay in memory. Nothing here prints a device address.
 
 With `mix` before `air` the board sends CVSD audio. Name a .pcm file to record
-what the adapter's own decoder makes of it: 16-bit little-endian, 8 kHz.
+what the adapter's own decoder makes of it: 16-bit little-endian, 8 kHz. With
+`echo` instead, name a second .pcm file to speak. It repeats until the call ends.
 
-  air_peer.py [seconds] [output.json] [fixed step, or 0 when the board alternates]
+  air_peer.py [seconds] [output.json] [fixed step, or 0 when the board alternates] [speak.pcm]
 """
 import collections, fcntl, json, select, socket, struct, sys, time
 
@@ -96,6 +97,7 @@ class Adapter:
 def main():
     seconds = float(sys.argv[1]) if len(sys.argv) > 1 else 60
     pcm = len(sys.argv) > 2 and sys.argv[2].endswith('.pcm')
+    speech, spoken = open(sys.argv[4], 'rb').read() if pcm and len(sys.argv) > 4 else b'\0' * 960, 0
     setting = struct.pack('<H', 0x0060 if pcm else 0x0063)
     hci = Adapter()
     hci.setup(3, 0x03)                                # reset, then report every event
@@ -136,7 +138,11 @@ def main():
             stamps.append((round(time.time() - t0, 4), len(stream), status))
             stream += data
             try:                                          # same rate out as in
-                voice.send(bytes([0 if pcm else REPLY]) * len(data))
+                if pcm:
+                    voice.send(bytes(speech[(spoken + i) % len(speech)] for i in range(len(data))))
+                    spoken += len(data)
+                else:
+                    voice.send(bytes([REPLY]) * len(data))
             except OSError:
                 flags['send_failed'] += 1
         if sco in ready:
