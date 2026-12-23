@@ -54,6 +54,9 @@ static struct bt_fhs audio;
 static uint64_t observed;
 static uint64_t wanted_peer;    // the address a search looks for
 static bool linked;             // the last page reached a connection
+static bool page_map;           // record the answers to 15 s of paging, and never connect
+static struct {uint32_t tick;uint8_t channel,level;} answers[128];
+static unsigned answer_n;
 static bool sweep_only;         // page without using the clock a search found
 static bool paged;
 static void connect_trial(void);
@@ -1188,7 +1191,7 @@ static void connect_trial(void) {
     struct br_central c;
     uint64_t start=sdr_cycles64()+1200*240;
     uint32_t estimated=(air || resume) && !refresh?0:((audio.clk27_2<<2)+(start-observed)/75000)&0xfffffff;
-    if(!br_page(&c,&local,&audio,(start/300000*4)&0xfffffff,estimated,8192))return;
+    if(!br_page(&c,&local,&audio,(start/300000*4)&0xfffffff,estimated,page_map?24000:8192))return;
     c.raw_voice=air_raw();
     c.focus=estimated!=0 && !sweep_only;
     unsigned sends=0,first=0,second=0,replies=0,peak=0,late=0,setup=0;
@@ -1255,6 +1258,15 @@ static void connect_trial(void) {
         if(rc)break;
         bool good=armed<=at+625*240 && read_reply(RX_PAGE,&b,expect,width,packet,sizeof(packet),NULL);
         rx_count[RX_PAGE].n++;rx_count[RX_PAGE].filtered+=good;
+        if(page_map && page){
+            if(good && answer_n<128){
+                answers[answer_n].tick=c.elapsed;answers[answer_n].channel=plan.tx[half];
+                const unsigned level=br_magnitude(b.words,5);
+                answers[answer_n++].level=level<255?level:255;
+            }
+            br_finish(&c,true,NULL);
+            continue;
+        }
         struct br_rx response={c.elapsed+2+half,plan.rx[half],packet,width};
         if(good && !id_only){
             struct bt_header h;
@@ -1275,7 +1287,11 @@ static void connect_trial(void) {
         if(c.state==BR_NEEDS_SECURITY)break;
         if(replies>=2 && c.state==BR_PAGE)break;
     }
-    linked=c.response_ok;
+    linked=c.response_ok || page_map;
+    for(unsigned i=0;i<answer_n;i++)
+        P("RAW ANSWER ms=%u phase=%u channel=%u level=%u k=%u\n",(unsigned)(answers[i].tick*5/16),
+          (unsigned)((c.offset+c.start+answers[i].tick)%4096*5/16),answers[i].channel,answers[i].level,
+          (unsigned)(((c.offset+c.start+answers[i].tick)>>12)&31));
     if(!rc && c.state==BR_NEEDS_SECURITY && c.response_ok)cadence(&c,start,my_id);
     P("RAW setup_us=%u missed=%d min_lead_us=%d nulls=%u types=%x requests=%u acked=%d\n",
       setup,missed,min_lead,nulls,types,requests,c.request_acked);
@@ -1296,6 +1312,7 @@ static void search(void){
     }
 }
 static bool command(char **w,int n){
+    if(n==1 && !strcmp(w[0],"answers") && ready && !used){page_map=true;P("RAW answers\n");return true;}
     if(n==1 && !strcmp(w[0],"sweep") && ready && !used){sweep_only=true;P("RAW sweep\n");return true;}
     if(n==1 && !strcmp(w[0],"compare") && ready && !used){compare_rx=true;P("RAW compare\n");return true;}
     if(n==1 && !strcmp(w[0],"wide") && ready && !used){
