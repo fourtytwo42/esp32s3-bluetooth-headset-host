@@ -1190,10 +1190,12 @@ static void connect_trial(void) {
     esp_sdr_fastlock_set_settle(18);
     struct br_central c;
     uint64_t start=sdr_cycles64()+1200*240;
+    // Aimed, 7.7 s hold three windows of a peer that listens every 2.56 s.
+    const bool aimed=refresh && !sweep_only;
     uint32_t estimated=(air || resume) && !refresh?0:((audio.clk27_2<<2)+(start-observed)/75000)&0xfffffff;
-    if(!br_page(&c,&local,&audio,(start/300000*4)&0xfffffff,estimated,page_map?24000:8192))return;
+    if(!br_page(&c,&local,&audio,(start/300000*4)&0xfffffff,estimated,page_map?24000:aimed?12288:8192))return;
     c.raw_voice=air_raw();
-    c.focus=estimated!=0 && !sweep_only;
+    c.focus=aimed;
     unsigned sends=0,first=0,second=0,replies=0,peak=0,late=0,setup=0;
     int missed=0,min_lead=1250;
     unsigned nulls=0,requests=0,types=0;
@@ -1305,6 +1307,7 @@ static void connect_trial(void) {
 // One 10 s search often hears nothing from a headset that is ready. Go on until it answers.
 static void search(void){
     for(unsigned i=0;i<SEARCHES && !linked;i++){
+        if(i==SEARCHES-1)sweep_only=true;       // in case the headset reports a wrong clock
         paged=false;observed=0;gain=30;
         if(i && esp_sdr_rx_set_gain(gain))break;
         probe(0,NULL);
