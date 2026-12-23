@@ -4,7 +4,7 @@
 #include "central.h"
 #include <string.h>
 
-enum { CLOCK_MASK=0xfffffff, TRAIN_TICKS=32, PAGE_RESPONSE_ROUNDS=4,
+enum { CLOCK_MASK=0xfffffff, TRAIN_TICKS=32, FOCUS_TICKS=8192, PAGE_RESPONSE_ROUNDS=4,
        NEW_CONNECTION_ROUNDS=16, FEATURE_ROUNDS=400, FEATURES_REQ=39, FEATURES_RES=40 };
 
 static uint32_t addr(const struct bt_fhs *a) { return ((a->uap&15u)<<24)|a->lap; }
@@ -46,6 +46,13 @@ static uint32_t now(const struct br_central *c) { return (c->start+c->elapsed)&C
 static unsigned x_input(const struct br_central *c,unsigned half) {
     const uint32_t clk=(now(c)+c->offset)&CLOCK_MASK;
     const unsigned k=(clk>>12)&31, phase=((clk>>1)&14)|half;
+    // A train of 16 frequencies takes 20 ms here with one ID per slot pair, longer than the
+    // 11.25 ms a peer listens. With its clock known, page the frequency it listens on every
+    // 2.5 ms and the two next to it. Every other 2.56 s, sweep both trains in case it is wrong.
+    if(c->focus && c->state==BR_PAGE && c->elapsed%(2*FOCUS_TICKS)<FOCUS_TICKS){
+        const unsigned turn=(c->elapsed>>2)&3;
+        return (k+(turn==1?1:turn==3?31:0))&31;
+    }
     unsigned repetitions=c->state==BR_INQUIRY || c->peer.sr==1 ? 128 : 256;
     unsigned b=(c->elapsed/(TRAIN_TICKS*repetitions))&1;
     return (k+(b?8:24)+((phase+32-k)&15))&31;

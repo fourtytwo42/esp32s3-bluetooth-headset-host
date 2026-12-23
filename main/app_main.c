@@ -52,6 +52,7 @@ static bool select_sco_power(void){
 }
 static struct bt_fhs audio;
 static uint64_t observed;
+static bool linked;             // the last page reached a connection
 static bool paged;
 static void connect_trial(void);
 static uint64_t addr48(const struct bt_fhs *f){
@@ -206,6 +207,7 @@ static bool eir(uint64_t when,uint8_t seed,const char *wanted) {
        armed>when || !br_channel_rx(b.words,b.count,20,id,400,bits,sizeof(bits),NULL,&rx_iq))return false;
     return short_eir_name(bits,sizeof(bits),seed,name,sizeof(name)) && !strcasecmp(name,wanted);
 }
+enum {SEARCHES=4};
 static void probe(uint32_t wanted_class,const char *wanted) {
     unsigned sent=0,late=0,captured=0,sync=0,valid=0,verified=0,peak=0,lag=0;
     uint8_t bits[366];
@@ -1186,6 +1188,7 @@ static void connect_trial(void) {
     uint32_t estimated=air || (resume && !refresh)?0:((audio.clk27_2<<2)+(start-observed)/75000)&0xfffffff;
     if(!br_page(&c,&local,&audio,(start/300000*4)&0xfffffff,estimated,8192))return;
     c.raw_voice=air_raw();
+    c.focus=estimated!=0;
     unsigned sends=0,first=0,second=0,replies=0,peak=0,late=0,setup=0;
     int missed=0,min_lead=1250;
     unsigned nulls=0,requests=0,types=0;
@@ -1270,6 +1273,7 @@ static void connect_trial(void) {
         if(c.state==BR_NEEDS_SECURITY)break;
         if(replies>=2 && c.state==BR_PAGE)break;
     }
+    linked=c.response_ok;
     if(!rc && c.state==BR_NEEDS_SECURITY && c.response_ok)cadence(&c,start,my_id);
     P("RAW setup_us=%u missed=%d min_lead_us=%d nulls=%u types=%x requests=%u acked=%d\n",
       setup,missed,min_lead,nulls,types,requests,c.request_acked);
@@ -1311,7 +1315,12 @@ static bool command(char **w,int n){
         voice=calltest=scotest=max_trial || long_trial || !strcmp(w[0],"scofresh");
         if(!select_sco_power())return false;
         used=resume=refresh=true;
-        probe(0,NULL);
+        // One 10 s search often hears nothing from a headset that is ready. Go on until it answers.
+        for(unsigned i=0;i<SEARCHES && !linked;i++){
+            paged=false;observed=0;gain=30;
+            if(i && esp_sdr_rx_set_gain(gain))break;
+            probe(0,NULL);
+        }
         pairing_end();
         return true;
     }

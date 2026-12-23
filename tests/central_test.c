@@ -198,8 +198,46 @@ static void predictions(void) {
     assert(!br_predict_fhs(&c,0,&prepared));
     puts("8192 advance FHS predictions match the accepted response across both trains");
 }
+// With a known clock, every 11.25 ms listening window has to contain a page on its frequency,
+// also when the estimate is one 1.28 s step off. A wrong clock must still be found.
+static void focused(void) {
+    struct bt_fhs local={.lap=0x140883,.uap=0x15},peer={.lap=0x233445,.uap=0x41,.sr=1};
+    const uint32_t a=((peer.uap&15u)<<24)|peer.lap;
+    unsigned worst[4]={0};
+    for(int error=-1;error<=2;error++)for(unsigned phase=0;phase<32;phase++){
+        const uint32_t peer_clock=phase*4096+2048;
+        struct br_central c;
+        struct br_round r;
+        assert(br_page(&c,&local,&peer,0,(peer_clock+(error==2?9:error)*4096)&0xfffffff,16384));
+        c.focus=true;
+        unsigned gap=0,most=0,found=0;
+        for(unsigned j=0;j<4096;j++){       // 5.12 s
+            assert(br_plan(&c,&r));
+            const uint8_t listen=bt_hop_page_scan(a,peer_clock+c.elapsed);
+            const unsigned half=(c.elapsed>>5)&1;
+            gap++;
+            if(r.tx[half]==listen){
+                found++;gap=0;
+                // The FHS after the reply still follows the peer's sequence.
+                struct br_central copy=c;
+                struct br_rx id={r.tick+2+half,r.rx[half],r.bits,68};
+                assert(r.rx[half]==bt_hop_page_response(a,peer_clock+c.elapsed,2,0));
+                assert(br_finish(&copy,true,&id) && br_plan(&copy,&r));
+                assert(r.tx[0]==bt_hop_page_response(a,peer_clock+c.elapsed,0,1));
+            }
+            if(c.elapsed<8192 && gap>most)most=gap;
+            assert(!br_finish(&c,true,NULL));
+        }
+        if(error<2)assert(most<=4);
+        assert(found);
+        if(most>worst[error+1])worst[error+1]=most;
+    }
+    printf("Focused paging: at most %u, %u and %u other rounds before the right channel, clock 1.28 s off, right, 1.28 s off\n",
+        worst[0],worst[1],worst[2]);
+}
 int main(void) {
     failures();
+    focused();
     predictions();
     unsigned passed=0;
     for(unsigned phase=0;phase<32;phase++) for(unsigned drop=0;drop<=3;drop++)

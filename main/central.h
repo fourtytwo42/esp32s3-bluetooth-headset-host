@@ -24,6 +24,7 @@ struct br_central {
     uint32_t start, offset, elapsed, timeout, attempts;
     uint8_t frozen, remote_features[8], remote_seq;
     bool request_acked, response_ok;
+    bool focus;         // the peer clock comes from a fresh inquiry. Set after br_page().
     bool raw_voice;     // also offer transparent SCO data. Set after br_page().
 };
 bool br_inquiry(struct br_central *c,uint32_t clock,uint32_t timeout_slots);
