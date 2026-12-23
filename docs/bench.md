@@ -411,7 +411,38 @@ calls with Wi-Fi traffic at step 12, speaking a private clip:
 Each second of the reply, as recorded by the peer, was matched against the
 clip. The correlation was 0.64 to 0.98, at the same place in the clip within
 8 ms. A first version decoded the CVSD bits again for playback and made 76
-transmissions late. **No headset has been tried with it yet.**
+transmissions late.
+
+### Twelfth call: first echo through a headset, heavy static
+
+`echo` with Wi-Fi traffic at step 12, after one attempt that found no headset.
+**The listener heard their own voice, full of static.** 4,216 of 5,601 frames
+arrived (75%), and 736 and 759 of the 1,067 recorded ones (69 and 71%).
+
+For 3 to 4 s of the first round, a signal 2.5 or more times stronger than the
+headset covered the start of its reply in up to 87% of the odd frames, and in
+about 7% of the even ones. It came every 7.5 ms, across the channels in use,
+and accounts for 60% of the lost frames in the trace. The microphone level was
+5 to 10 times higher in part of that time. HV3 has no error check, so a reply
+damaged after its header is played as noise.
+
+An unproven guess is the link between the two earbuds. The tenth call had a
+similar strong signal every second frame, later in the reply.
+
+Changes since, none tried with a headset yet:
+
+- The decoder counts uncertain bits: close to the threshold, or far too
+  strong. In a bench peer call, frames with none had 1 wrong bit in 4,545
+  frames. Those with 32 to 63 averaged 22 wrong bits of 240.
+- The sound of a frame with 32 or more is dropped. In a simulation, CVSD speech
+  with fewer errors than that was closer to the original than a filled gap.
+- The echo test fills gaps by repeating the last pitch period (`main/conceal.h`).
+- The trace records when a strong burst starts and stops, and its offset from
+  the tuned channel, to identify the source.
+
+Six echo calls with the bench peer still had 1 to 34 late transmissions. The
+peer lost up to 5% of the sound in its own recording, so those calls show that
+the speech comes back, not how good it is.
 
 Before its audio opens, the headset answers about ten polls in a row and then
 misses about six, every 60 ms. This happens on all channels, with Wi-Fi on or
