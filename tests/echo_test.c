@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include "sco_trace.h"
 #include "echo.h"
+#include "rx_gain.h"
 static uint8_t store[ECHO_BLOCKS][ECHO_BLOCK][30];
 // Speak a different tone in each round and return how well the reply matches it.
 static double round_trip(unsigned lose,int level,unsigned spikes,double *loud,unsigned *beeps){
@@ -63,6 +64,18 @@ int main(void){
             last=sent;polls++;forced+=!quiet;
         }
         assert(polls>=6 && forced<=4);
+    }
+    // Any peer settles at a gain that suits it, without hunting between two.
+    for(double at40=2;at40<600;at40*=1.1){
+        int g=RX_GAIN_CALL,moves=0;
+        for(int i=0;i<40;i++){
+            const double level=at40*pow(2.6,(g-40)/8.0);
+            const int next=rx_gain_next(g,level>255?255:(unsigned)level);
+            assert(next>=RX_GAIN_CALL && next<=RX_GAIN_TOP);
+            if(next!=g && i>=5)moves++;
+            g=next;
+        }
+        assert(!moves && (g==RX_GAIN_TOP || at40*pow(2.6,(g-40)/8.0)>=RX_LEVEL_LOW));
     }
     struct echo none={0};
     int16_t pcm[30];

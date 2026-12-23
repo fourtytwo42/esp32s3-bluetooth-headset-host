@@ -121,6 +121,7 @@ The current parser accepts a single name token up to 26 bytes.
 | `echo` | Type before a two-way trial. One beep, speak for 4 s, two beeps, then the headset plays your own voice back. Twice per call. The speech stays in RAM and is wiped when the call ends. |
 | `filters` | Type before `air` to compare receive filter settings within one call. |
 | `gains` | The same for receive gain settings. |
+| `fixgain` | Keep the receive gain of the setup for the whole call. Normally it follows the level of the voice frames. |
 | `airfind <address> <step>` | Like `air`, after searching for the peer as for a headset. |
 | `compare`, `answers`, `sweep`, `wide` | Type before a trial. Count what the plain decoder reads too, record page answers without connecting, page without the clock a search found, or connect with the widest receive filter. |
 | `repairtalk CLASS NAME` | Same-peer repair followed by the two-way trial. |

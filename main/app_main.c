@@ -41,6 +41,7 @@ static bool ready,used,persist,resume,refresh;
 static bool air;            // bench peer with a known bit pattern. Its key is never stored.
 static int air_fixed;       // one transmit step for the whole run, or 0 to alternate
 static bool voice,calltest,scotest;
+#include "rx_gain.h"
 static int gain=30;
 static unsigned discovery_level;
 // Only explicit SCO trials use these RF steps. PCM and HFP volume are unchanged.
@@ -333,6 +334,7 @@ static const uint8_t lpf_codes[]={0,8,16,24,32,48,63};
 enum { LPF_CODES=sizeof lpf_codes };
 // The same for the receive gain.
 static bool gain_trial;
+static bool gain_fixed;          // `fixgain`: keep the setup gain for the whole call
 static const uint8_t gain_codes[LPF_CODES]={24,32,40,48,56,64,72};
 static struct {unsigned n,valid,clean,wrong,busy,head,idle,weak;} lpf_stats[LPF_CODES];
 static struct echo echo;            // holds speech: echo_wipe() before the command returns
@@ -556,6 +558,8 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     unsigned repaired=0,repair_us=0,repair_peak=0,predicted[2][9]={{0}};
     unsigned filtered=0,filter_us=0,filter_peak=0,delayed=0,too_late=0,astray=0;
     int start_min=0,start_max=0;
+    int call_gain=gain;
+    unsigned gain_wait=0,gain_changes=0;
     unsigned usual=0,weak_n[10]={0},weak_found[10]={0},weak_clean[10]={0},weak_bits[10]={0};
     bool was_parked=false;
     for(unsigned k=1;k<=limit+33;k++){
@@ -1003,6 +1007,14 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             else if(event.kind==SCO_EV_VOICE && trace.count<SCO_TRACE_MAX)trace_strong(&event,b.words,b.count,usual);
             if(checked && hdr.type==voice_type)usual=usual?(15*usual+16*event.head)/16:16*event.head;
             sco_trace_add(&trace,&event);
+            if(checked && hdr.type==voice_type && !gain_trial && !gain_fixed && ++gain_wait>=RX_GAIN_FRAMES){
+                gain_wait=0;
+                const int next=rx_gain_next(call_gain,usual/16);
+                if(next!=call_gain && !esp_sdr_rx_next_gain(next)){
+                    usual=next>call_gain?usual*8/5:usual*5/8;      // expected level at the new gain
+                    call_gain=next;gain_changes++;
+                }
+            }
             if(lpf_wide && event.kind==SCO_EV_VOICE){esp_sdr_rx_set_lpf(ESP_SDR_RX_LPF_MAX);lpf_wide=false;}
             if((lpf_trial || gain_trial) && event.kind==SCO_EV_VOICE && stats_sco.received){
                 const unsigned at=stats_sco.sent/64%LPF_CODES;
@@ -1178,6 +1190,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         echo.played[0],echo.played[1],ECHO_FRAMES,echo.gain[0],echo.gain[1]);
     if(filtered)P("RAW FILTER decodes=%u avg_us=%u peak_us=%u delayed=%u too_late=%u start_us=%d..%d astray=%u\n",
         filtered,filter_us/filtered,filter_peak,delayed,too_late,start_min,start_max,astray);
+    P("RAW GAIN setup=%d call=%d changes=%u level=%u\n",gain,call_gain,gain_changes,usual/16);
     if(lpf_trial || gain_trial)for(unsigned i=0;i<LPF_CODES;i++)if(lpf_stats[i].n && lpf_stats[i].valid)
         P("RAW LPF %s=%u n=%u valid=%u clean=%u weak=%u wrong_bits=%u busy=%u level=%u idle=%u\n",
           gain_trial?"gain":"code",gain_trial?gain_codes[i]:lpf_codes[i],lpf_stats[i].n,
@@ -1438,6 +1451,7 @@ static bool command(char **w,int n){
         return true;
     }
     if(n==1 && !strcmp(w[0],"filters") && ready && !used){lpf_trial=true;gain_trial=false;P("RAW filters\n");return true;}
+    if(n==1 && !strcmp(w[0],"fixgain") && ready && !used){gain_fixed=true;P("RAW fixgain\n");return true;}
     if(n==1 && !strcmp(w[0],"gains") && ready && !used){gain_trial=true;lpf_trial=false;P("RAW gains\n");return true;}
     if(n==1 && !strcmp(w[0],"echo") && !used && !mix_trial && !echo.ready){
         const bool ok=echo_begin();
