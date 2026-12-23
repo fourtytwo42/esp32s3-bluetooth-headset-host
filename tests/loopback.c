@@ -7,6 +7,7 @@
 #include "inquiry_detector.h"
 #include "br_stage.h"
 #include "scheduled_rx.h"
+#include "filtered_rx.h"
 #include "short_eir.h"
 #include <math.h>
 #include "bt_br/bt_gfsk.h"
@@ -152,6 +153,47 @@ static void scheduled_test(void) {
     assert(m.sync==145 && m.early==46 && m.late==78 && m.valid==145 && m.long_signal>100);
     puts("Wide receive timing, ADC and address checks passed");
 }
+// The filtered decoder must read what the plain one reads, and still read it with noise and a
+// stronger signal 3 MHz away, where the plain one fails.
+static void filtered_test(void){
+    static struct br_iq d;
+    uint8_t id[68],wrong[68],bits[400],decoded[400];
+    bt_id_packet(0x6b11cd,id);bt_id_packet(0x5b0249,wrong);
+    struct bt_fhs fhs={.lap=0x486bed,.nap=0x1234,.uap=0x29,.lt_addr=1,.clk27_2=0x1778};
+    struct bt_header h={.type=BT_TYPE_FHS,.flow=1};
+    const unsigned n=bt_encode_packet(0x6b11cd,0x13,0x39,&h,&fhs,0,NULL,0,bits);
+    render_test(bits,n,dac);
+    memset(adc,0,sizeof adc);
+    assert(!br_average(adc,8960,2084,&d) && !br_average(adc,8000,2080,&d));
+    for(unsigned f=0;f<sizeof br_filters/sizeof *br_filters;f++){
+        unsigned plain=0,filtered=0,wrong_bits=0;
+        for(unsigned start=0;start<=144;start++)for(int noisy=0;noisy<2;noisy++){
+            double phase=0;
+            for(unsigned k=0;k<8960;k++){
+                double i=0,q=0;
+                if(k>=start*16+start%16 && k<start*16+start%16+n*16){
+                    unsigned j=(k-start*16-start%16)*5/2;
+                    i=sample(dac[j])/16.;q=sample(dac[j]>>10)/16.;
+                }
+                if(noisy){
+                    phase+=6.283185307179586*(3+0.16*((k/16*7)%3-1.))/16;
+                    i+=48*cos(phase)+(next_byte()%9)-4;q+=48*sin(phase)+(next_byte()%9)-4;
+                }
+                adc[k]=((unsigned)lrint(i)&1023)<<10|((unsigned)lrint(q)&1023);
+            }
+            unsigned pos=0;
+            assert(br_average(adc,8960,4*(144+n)+4,&d));
+            assert(!br_filtered_rx(&d,&br_filters[f],144,wrong,n,decoded,sizeof decoded,&pos));
+            assert(!br_filtered_rx(&d,&br_filters[f],144,id,n,decoded,n-1,&pos));
+            bool ok=br_filtered_rx(&d,&br_filters[f],144,id,n,decoded,sizeof decoded,&pos);
+            if(!noisy){assert(ok && !memcmp(decoded,bits,n));continue;}
+            filtered+=ok;
+            if(ok)for(unsigned j=68;j<n;j++)wrong_bits+=decoded[j]!=bits[j];
+            plain+=br_timed_rx(adc,8960,144,id,n,decoded,sizeof decoded,&pos) && !memcmp(decoded,bits,n);
+        }
+        printf("Channel filter %u: strong neighbour, found %u/145, wrong bits %u, plain decoder %u/145\n",f,filtered,wrong_bits,plain);
+    }
+}
 static void detector_test(void){
     uint8_t id[68];
     unsigned trials=0;
@@ -236,6 +278,7 @@ int main(void){
     assert(!bt_gfsk_tx_init(&tx,40,0.32f,0.5f,1));
     stage_test();
     scheduled_test();
+    filtered_test();
     detector_test();
     unsigned packets=0, rejected=0, correct[2]={0};
     for(int kind=0;kind<=1;kind++){

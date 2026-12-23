@@ -18,6 +18,7 @@
 #include "link_setup.h"
 #include "ssp.h"
 #include "pair_stats.h"
+#include "filtered_rx.h"
 #include "headset_sdp.h"
 #include "headset_sco.h"
 #include "sco_trace.h"
@@ -283,6 +284,35 @@ extern const uint8_t clip_end[] asm("_binary_voice_clip_raw_end");
 #endif
 static struct sco_trace trace;
 static struct channel_map channels;
+// The same captured reply through the plain decoder [0] and each channel filter.
+static struct rx_trial {unsigned windows,us,peak_us,sync[4],valid[4],frames[4],clean[4],wrong[4];} rx_trial;
+static struct br_iq rx_iq;
+static void rx_compare(const struct esp_sdr_rx_burst *b,const uint8_t *ac,const uint8_t *plain,
+                       const struct acl_security *sec,uint32_t clk,uint8_t uap,unsigned lt,bool air){
+    uint8_t mask[240]={0},bits[400];
+    const uint64_t begin=sdr_cycles64();
+    rx_trial.windows++;
+    if(air){acl_whiten(mask,240,clk);if(!br_crypt_payload(sec->key,sec->addr,clk,mask,240))return;}
+    const bool averaged=br_average(b->words,b->count,4*(144+366)+4,&rx_iq);
+    for(unsigned f=0;f<4;f++){
+        const uint8_t *p=f?bits:plain;
+        if(f?!averaged || !br_filtered_rx(&rx_iq,&br_filters[f-1],144,ac,366,bits,sizeof bits,NULL):!plain)continue;
+        rx_trial.sync[f]++;
+        struct bt_header h;
+        bool ok=false;
+        bt_decode_header(p+72,(clk>>1)&63,uap,&h,&ok,NULL);
+        if(!ok || h.lt_addr!=lt || h.type!=7)continue;
+        rx_trial.valid[f]++;
+        if(!air)continue;
+        unsigned wrong=0;
+        for(unsigned i=0;i<240;i++)wrong+=(p[126+i]^mask[i])!=((AIR_REPLY>>(i%8))&1);
+        if(wrong>60)continue;
+        rx_trial.frames[f]++;rx_trial.clean[f]+=!wrong;rx_trial.wrong[f]+=wrong;
+    }
+    ssp_clear(mask,sizeof mask);ssp_clear(bits,sizeof bits);
+    const unsigned us=(unsigned)((sdr_cycles64()-begin)/240);
+    rx_trial.us+=us;if(us>rx_trial.peak_us)rx_trial.peak_us=us;
+}
 static void trace_window(struct sco_event *e,const uint32_t *iq,unsigned words){
     uint16_t bin[112];
     unsigned n=words/128,quiet=65535;
@@ -410,6 +440,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     int32_t extra=0;
     unsigned reached[18]={0};
     struct pair_stats stats={0};
+    memset(&rx_trial,0,sizeof rx_trial);
     bool was_parked=false;
     for(unsigned k=1;k<=limit+33;k++){
         // While waiting for the peer's SSP work, use a 15 ms interval.
@@ -776,6 +807,8 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             if(!checked && ev_slot)ev_bad++;
         }
         else empty++;
+        if(diagnostic && !ack_slot && !ev_slot && h.type==7)
+            rx_compare(&b,ac,hit?reply:NULL,sec,(clk+2)&0xfffffff,c->local.uap,target,air);
         if(scan){
             channel_seen(&channels,freq-2402,checked && hdr.lt_addr==target);
             scan_n++;scan_busy+=channel_heard(&channels,freq-2402,br_magnitude(b.words,480));
@@ -928,6 +961,10 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             P("RAW LEVEL ms=%u frames=%u mean=%u tone=%u\n",i*TALK_BLOCK*15/4,stats_sco.heard[i],
               stats_sco.level[i]/(30*stats_sco.heard[i]),mix_trial?0:talk_tone(i*TALK_BLOCK+TALK_BLOCK/2));
     }
+    if(rx_trial.windows)for(unsigned f=0;f<4;f++)
+        P("RAW RXCMP filter=%u windows=%u sync=%u valid=%u frames=%u clean=%u wrong_bits=%u avg_us=%u peak_us=%u\n",f,
+          rx_trial.windows,rx_trial.sync[f],rx_trial.valid[f],rx_trial.frames[f],rx_trial.clean[f],rx_trial.wrong[f],
+          rx_trial.us/rx_trial.windows,rx_trial.peak_us);
     if(air)P("RAW AIR frames=%u clean=%u wrong_bits=%u filler=%u fixed_step=%d\n",
         stats_sco.air_frames,stats_sco.air_clean,stats_sco.air_bits,stats_sco.air_filler,air_fixed);
     bool stored=persist && proof->phase==AUTH_FINISHED && lm.issue!=7 && bond_commit(s);
