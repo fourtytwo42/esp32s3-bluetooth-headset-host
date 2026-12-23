@@ -242,6 +242,9 @@ The peer also exposed a setup fault: it asked for our features before it
 accepted the connection, and the board hung up. The board now answers.
 One Wi-Fi call failed while encryption started. That is unexplained.
 
+A Realtek 8922A adapter needs its firmware loaded. Linux 6.8 does not know the
+chip and leaves it nearly deaf.
+
 ### Eighth call: full power throughout, static differs per ear
 
 `mix` with Wi-Fi traffic, at step 12 from the first frame. The listener still
@@ -261,8 +264,25 @@ about every 100 ms, which fits access point beacons. At step 12 the peer still
 received every frame through such an episode, so bursts may only cause static
 where the signal is weak. Whether they do so in the headset is untested.
 
-A Realtek 8922A adapter needs its firmware loaded. Linux 6.8 does not know the
-chip and leaves it nearly deaf.
+### Ninth call: no static with a nearby 2.4 GHz dongle removed
+
+The same firmware and sounds, again at step 12 with Wi-Fi traffic. The one
+intended change: the USB receiver of a 2.4 GHz wireless headset, plugged into
+the computer beside the board, was removed and that headset was off. **The
+listener reported no static.** The first attempt did not find the headset. The
+second completed.
+
+| | Eighth call | Ninth call |
+| --- | --- | --- |
+| Windows with a foreign burst, first 7 s | 20 to 31% | 3 to 7% |
+| Voice frames from the headset | 3,117 of 5,601 | 4,003 of 5,601 |
+| Listener | static, differs per ear | no static |
+
+This is one call each way, and the bursts come in episodes, so it is strong
+evidence and not proof. Plugging the receiver back in has not been tried. The
+headset still asked for more power eight times, so the margin is thin.
+**Keep other 2.4 GHz transmitters away from the board while testing.** A
+finished product has to cope with them. HV3 cannot resend a damaged frame.
 
 Before its audio opens, the headset answers about ten polls in a row and then
 misses about six, every 60 ms. This happens on all channels, with Wi-Fi on or
