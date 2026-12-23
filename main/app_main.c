@@ -18,6 +18,7 @@
 #include "pair_stats.h"
 #include "headset_sdp.h"
 #include "headset_sco.h"
+#include "sco_trace.h"
 #include "short_eir.h"
 #include <strings.h>
 #include <errno.h>
@@ -168,7 +169,35 @@ static void probe(uint32_t wanted_class,const char *wanted) {
 }
 
 // Only the voice diagnostics can request a bounded encrypted synchronous test.
-static bool max_trial,hv2_trial;
+static bool max_trial,hv2_trial,long_trial;
+static struct sco_trace trace;
+// Printed after the radio stops. Raw rows can expose the hop sequence, so
+// keep the complete console output private. The tables are safe to publish.
+static void print_trace(unsigned anchor){
+    if(!trace.count)return;
+    static const unsigned cut[]={0,320,640,960,1280,1600,2000,2400,SCO_TRACE_MAX};
+    P("RAW TRACE events=%u dropped=%u anchor=%u\n",trace.count,trace.dropped,anchor);
+    for(unsigned b=0;b<8;b++){
+        struct sco_cell c[3][6];
+        // Cut by outgoing voice frames, so control polls don't move a block.
+        unsigned voice=0,from=trace.count,to=trace.count;
+        for(unsigned i=0;i<trace.count;i++){
+            if(voice>=cut[b] && from==trace.count)from=i;
+            if(voice>=cut[b+1]){to=i;break;}
+            voice+=trace.event[i].kind==SCO_EV_VOICE;
+        }
+        sco_tabulate(&trace,from,to,c);
+        for(unsigned k=0;k<3;k++)for(unsigned s=0;s<6;s++)if(c[k][s].n)
+            P("RAW TAB from=%u kind=%u slot=%u n=%u sync=%u valid=%u voice=%u null=%u ack=%u long=%u dark=%u\n",
+              cut[b],k,s,c[k][s].n,c[k][s].sync,c[k][s].valid,c[k][s].voice,c[k][s].null,c[k][s].ack,c[k][s].lengthy,c[k][s].dark);
+    }
+    for(unsigned i=0;i<trace.count;i++){
+        const struct sco_event *e=&trace.event[i];
+        P("T %u %u %u %u %u %x %u %u %u %u %u\n",(unsigned)e->tick,e->sample,e->channel,e->slot,
+          e->kind,e->flags,e->type,e->lt,e->head,e->tail,e->noise);
+        if(i%64==63)sdr_sleep_ms(20);
+    }
+}
 static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac) {
     unsigned sent=0,ok=0,miss=0,worst=0,firstData=0,detach=0,peak=0;
     const uint32_t addr=((c->local.uap&15u)<<24)|c->local.lap;
@@ -194,7 +223,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     unsigned acl_acks=0,post_data=0,remove_wait=0,remove_ack=0;
     unsigned ev_polls=0,ev_poll_rx=0,ev_packets=0,ev_bad=0,first_ev=0;
     bool ev=!scotest && (c->remote_features[3]&128)!=0;
-    unsigned anchor=0,off_slot=0;
+    unsigned anchor=0,off_slot=0,shift=0;
     bool afh_peer=(c->remote_features[4]&8)!=0,afh_ack=false,adapted=false;
     unsigned switch_tick=0,adapted_tx=0,adapted_rx=0;
     unsigned sco_init=0,accepted_tick=0,first_tick=0,last_tick=0,gaps=0;
@@ -217,9 +246,9 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     unsigned connected=0,bad=0,empty=0,unmatched=0,peak_loss=0;
     unsigned parks=0,slowest=0,least=3750,loss_at=0;
     unsigned arm_counts[2]={0},arm_good[2]={0},late_capture=0,other_header=0;
-    enum { MAX_ROUNDS=1952 };
+    enum { MAX_ROUNDS=6000 };
     unsigned block_loss[(MAX_ROUNDS+31)/32]={0};
-    const unsigned limit=can_voice?(max_trial?MAX_ROUNDS:scotest?1280:1024):384;
+    const unsigned limit=can_voice?(long_trial?MAX_ROUNDS:max_trial?1952:scotest?1280:1024):384;
     int32_t extra=0;
     unsigned reached[18]={0};
     struct pair_stats stats={0};
@@ -235,6 +264,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         // fail, sample all three return phases without transmitting.
         if(lm.sco_active && !done){
             if(!voice_start)voice_start=k;
+            shift=long_trial?sco_sweep(stats_sco.sent):0;
             // Use a single POLL to ACK SCO setup before the first HV3.
             // The separate eSCO diagnostic still probes return phases.
             unsigned pos=k-voice_start;
@@ -250,7 +280,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             // link alive for the two quiet bursts even if it returns NULL.
             bool no_audio=!stats_sco.received && !voice_ack && (ev || !scotest || voice_types[0]<16);
             if(sd.rf.ag.hangup || sd.failed || sd.rf.ag.stage!=AG_READY ||
-               stats_sco.sent>=640 || (stats_sco.sent>=96 && no_audio))lm.removing=true;
+               stats_sco.sent>=(long_trial?SCO_LONG_FRAMES:640) || (!long_trial && stats_sco.sent>=96 && no_audio))lm.removing=true;
             bool probe=!lm.removing && lm.extended_voice && !stats_sco.short_ev && pos>=48 && pos<144 &&
                        !stats_sco.received && !voice_ack;
             observe=probe && (pos%4!=0);
@@ -270,7 +300,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                 }
                 extra+=(int)sco_start_delay(pos)-SCO_PERIOD;
                 unsigned current=sco_slot(c->start+c->elapsed-4+12*k+extra,sco_init);
-                extra+=sco_align(current,(anchor+(observe?offset/2:poll?2:0))%6);
+                extra+=sco_align(current,(anchor+shift+(observe?offset/2:poll?2:0))%6);
             }else if(stats_sco.short_ev){
                 // Reserve slot zero modulo four. Keep ACL on slot two.
                 unsigned phase=(c->start+c->elapsed-4+12*k+extra)&7;
@@ -405,7 +435,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             if(remove_wait>40)done=true;
         }
         bool close=done || k==limit+33 || connected>=limit || lm.step==LM_STOP ||
-                   (connected>=(max_trial?1120:can_voice && persist?480:384) && !lm.sco_active);
+                   (connected>=(long_trial?MAX_ROUNDS:max_trial?1120:can_voice && persist?480:384) && !lm.sco_active);
         // With the encryption start pending there is no unambiguous
         // plaintext detach. Stop scheduling and let supervision expire.
         if(close && sec->phase==ENC_START)break;
@@ -440,7 +470,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                             .flow=1,.arqn=lm.ack,.seqn=lm_tx_seq(&lm,n!=0)};
         size_t len;
         if(lm.sco_active && !ack_slot && !stats_sco.short_ev &&
-           (hv2_trial?((clk>>1)&3):scotest?sco_slot(clk,sco_init):((clk&0x7ffffff)>>1)%6)!=anchor){
+           (hv2_trial?((clk>>1)&3):scotest?sco_slot(clk,sco_init):((clk&0x7ffffff)>>1)%6)!=(anchor+shift)%6){
             off_slot++;rc=-55;break;
         }
         if(lm.sco_active && lm.extended_voice && !ack_slot){
@@ -502,6 +532,14 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         }
         else empty++;
         if(diagnostic)br_measure(&windows[ack_slot?0:ev_poll?1:2],b.words,b.count,hit,sample,checked);
+        if(diagnostic)sco_trace_add(&trace,&(struct sco_event){
+            .tick=tick,.sample=sample,.channel=freq-2402,.slot=(clk>>1)%6,
+            .kind=(ack_slot || ev_poll)?SCO_EV_POLL:SCO_EV_VOICE,
+            .flags=(hit?SCO_RX_SYNC:0)|(checked?SCO_RX_VALID:0)|
+                   (checked && hdr.arqn?SCO_RX_ARQN:0)|(checked && hdr.seqn?SCO_RX_SEQN:0),
+            .type=checked?hdr.type:0,.lt=checked?hdr.lt_addr:0,
+            .head=sco_clip(br_magnitude(b.words,72)),.tail=sco_clip(br_magnitude(b.words,260)),
+            .noise=sco_clip(br_magnitude(b.words,480))});
         if(adapted){adapted_tx++;adapted_rx+=checked && hdr.lt_addr==target;}
         if(scotest && diagnostic){
             if(k==voice_start)ack_rx=checked && hdr.lt_addr==1;
@@ -590,7 +628,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             if(s->phase==SSP_CHECK_ACK || s->phase==SSP_CHECK)
                 pair_observe(&stats,k,n!=0,lm.delivered,NULL,lm.last,0,0,0);
             if(++miss>peak_loss){peak_loss=miss;loss_at=k-miss+1;}
-            if(miss>=12)done=true;
+            if(miss>=(long_trial && lm.sco_active?64u:12u))done=true;
         }
         if(lm.step<LM_ACCEPTED && ++lm.wait>=32)done=true;
         unsigned us=(unsigned)((sdr_cycles64()-at)/240);
@@ -612,6 +650,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             was_parked=true;
         }
     }
+    print_trace(anchor);
     bool stored=persist && proof->phase==AUTH_FINISHED && lm.issue!=7 && bond_commit(s);
     P("RAW SCO afh_peer=%d requested=%d ack=%d switched=%d replies=%u/%u\n",
       afh_peer,switch_tick!=0,afh_ack,adapted,adapted_rx,adapted_tx);
@@ -787,9 +826,10 @@ static void connect_trial(void) {
 }
 
 static bool run(char **w,int n){
-    if(n==1 && (!strcmp(w[0],"refresh") || !strcmp(w[0],"scofresh") || !strcmp(w[0],"freshmax")) && ready && !used && bond_known()){
+    if(n==1 && (!strcmp(w[0],"refresh") || !strcmp(w[0],"scofresh") || !strcmp(w[0],"freshlong") || !strcmp(w[0],"freshmax")) && ready && !used && bond_known()){
         max_trial=!strcmp(w[0],"freshmax");
-        voice=calltest=scotest=max_trial || !strcmp(w[0],"scofresh");
+        long_trial=!strcmp(w[0],"freshlong");
+        voice=calltest=scotest=max_trial || long_trial || !strcmp(w[0],"scofresh");
         if(!select_sco_power())return false;
         used=resume=refresh=true;
         probe(0,NULL);
@@ -797,10 +837,11 @@ static bool run(char **w,int n){
         return true;
     }
     if(n==1 && (!strcmp(w[0],"resume") || !strcmp(w[0],"voice") || !strcmp(w[0],"calltest") ||
-       !strcmp(w[0],"scotest") || !strcmp(w[0],"scomax") || !strcmp(w[0],"hv2")) && ready && !used && bond_known()){
+       !strcmp(w[0],"scotest") || !strcmp(w[0],"scolong") || !strcmp(w[0],"scomax") || !strcmp(w[0],"hv2")) && ready && !used && bond_known()){
         hv2_trial=!strcmp(w[0],"hv2");
         max_trial=!strcmp(w[0],"scomax");
-        scotest=max_trial || hv2_trial || !strcmp(w[0],"scotest");
+        long_trial=!strcmp(w[0],"scolong");
+        scotest=max_trial || hv2_trial || long_trial || !strcmp(w[0],"scotest");
         calltest=scotest || !strcmp(w[0],"calltest");
         voice=calltest || !strcmp(w[0],"voice");
         uint64_t peer=bond_address();
@@ -813,14 +854,15 @@ static bool run(char **w,int n){
         return true;
     }
     if(n==3 && ready && !used && strlen(w[1])==6 && strlen(w[2])<=26 && strlen(w[2]) &&
-       (bond_known()?(!strcmp(w[0],"repair") || !strcmp(w[0],"repairtone") || !strcmp(w[0],"repairmax")):
+       (bond_known()?(!strcmp(w[0],"repair") || !strcmp(w[0],"repairtone") || !strcmp(w[0],"repairlong") || !strcmp(w[0],"repairmax")):
         (!strcmp(w[0],"headset") || !strcmp(w[0],"pair")))){
         if(strspn(w[1],"0123456789ABCDEFabcdef")!=6)return false;
         unsigned long cod=strtoul(w[1],NULL,16);
         if((cod&0x1f00)!=0x0400)return false;
         persist=strcmp(w[0],"headset")!=0;
         max_trial=!strcmp(w[0],"repairmax");
-        voice=calltest=scotest=max_trial || !strcmp(w[0],"repairtone");
+        long_trial=!strcmp(w[0],"repairlong");
+        voice=calltest=scotest=max_trial || long_trial || !strcmp(w[0],"repairtone");
         if(!select_sco_power())return false;
         used=true;
         probe(cod,w[2]);

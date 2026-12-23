@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include <assert.h>
+#include <stdio.h>
+#include "sco_trace.h"
+static struct sco_trace t;
+int main(void){
+    struct sco_cell c[3][6];
+    // Real HV3 must visit all three even phases and return to the first.
+    unsigned seen[3]={0};
+    for(unsigned i=0;i<SCO_LONG_FRAMES;i++){
+        assert(sco_sweep(i)%2==0 && sco_sweep(i)<6);
+        seen[sco_sweep(i)/2]++;
+    }
+    assert(seen[0]==1760 && seen[1]==400 && seen[2]==400 && !sco_sweep(0) && !sco_sweep(SCO_LONG_FRAMES-1));
+    // A long signal without a decodable header must not look like silence.
+    sco_trace_add(&t,&(struct sco_event){.kind=SCO_EV_VOICE,.slot=2,.flags=3|SCO_RX_ARQN,.type=0,.head=40,.tail=4,.noise=4});
+    sco_trace_add(&t,&(struct sco_event){.kind=SCO_EV_VOICE,.slot=2,.flags=0,.head=40,.tail=40,.noise=4});
+    sco_trace_add(&t,&(struct sco_event){.kind=SCO_EV_VOICE,.slot=4,.flags=3,.type=7,.head=40,.tail=40,.noise=4});
+    sco_tabulate(&t,0,t.count,c);
+    assert(c[1][2].n==2 && c[1][2].null==1 && c[1][2].ack==1 && c[1][2].dark==1 && !c[1][2].voice);
+    assert(c[1][4].voice==1 && !c[1][4].dark && c[1][4].lengthy==1);
+    sco_tabulate(&t,1,2,c);
+    assert(c[1][2].n==1 && !c[1][4].n);
+    for(unsigned i=0;i<SCO_TRACE_MAX+5;i++)sco_trace_add(&t,&(struct sco_event){.kind=9});
+    assert(t.count==SCO_TRACE_MAX && t.dropped==8);
+    puts("SCO trace checks passed");
+}
