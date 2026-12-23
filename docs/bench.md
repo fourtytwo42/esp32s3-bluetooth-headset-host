@@ -602,8 +602,50 @@ Two bench calls with speech at the wearer's level played at a gain of 0.29 to
 0.33. One matched the spoken clip at 87% or more in most eighths of a second,
 like the control call at the old level. The other had several windows between 43 and 75%.
 
-**No headset has tried this change. Whether clipping caused the reverb or the
-static is not known.**
+### Sixteenth call: the reverb is gone, some static is left
+
+The same `echo` trial with the recording turned down instead of clipped. The
+wearer: "reverb is gone, still has some static". That was the only firmware change, so
+clipping is the likely cause of the reverb.
+
+- The first recording was played at a gain of 0.41. 950 of its 1,067 frames were clean.
+- The radio was worse than in the call before: 4,528 of 5,601 frames arrived
+  whole and 910 were lost, most of them in the second half when the signal faded.
+  No speech was detected in the second recording.
+- The headset's frames were only about 2.5 times as strong as the noise.
+
+A simulation of the whole path with this call's loss pattern put most of the
+added damage on replaced samples. CVSD, used twice in this trial, also adds
+some noise on a perfect link.
+
+### The receive gain was too low
+
+Every headset call used gain index 40. With the bench peer, damage followed the
+ratio of signal to noise, and at 40 the receiver's own noise still counted.
+`gains` compares settings within one call. Six calls with Wi-Fi, 64 frames at a
+time:
+
+| Gain | Frames that arrived | With uncertain bits | Samples replaced |
+| --- | --- | --- | --- |
+| 40 | 94.4% | 16.2% | 2.2% |
+| 44 | 95.5% | 15.9% | 2.1% |
+| 48 | 96.7% | 5.3% | 0.5% |
+| 52 | 96.4% | 5.1% | 0.7% |
+| 56 | 96.5% | 5.7% | 0.5% |
+| 60 | 96.5% | 5.2% | 0.7% |
+| 64 | 96.0% | 8.6% | 0.9% |
+
+In three earlier calls the receiver overloaded at 72.
+
+The gain now follows the level of the peer's voice frames, from 40 up to 60
+(`main/rx_gain.h`). `fixgain` keeps the old behaviour. In three alternating pairs of
+calls the bench peer settled at 52 each time, and 1,900 samples of whole frames were
+replaced against 3,070 with `fixgain`. Unnoticed wrong bits in whole frames were higher
+in each of the three calls with automatic gain, 1,881 to 2,529 against 1,411 to 1,790. The
+comparison within calls does not show that: 48 to 60 had about as many as 44, or
+fewer. Its count for 40 is not usable, because that group also holds the start of the call.
+
+**No headset has tried this change.**
 
 Before its audio opens, the headset answers about ten polls in a row and then
 misses about six, every 60 ms. This happens on all channels, with Wi-Fi on or
