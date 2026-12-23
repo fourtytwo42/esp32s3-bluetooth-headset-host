@@ -98,6 +98,7 @@ static inline void lm_rx(struct lm_setup *l,const struct bt_header *h,
     bool silent=false;      // handled, with nothing to send back
     // Before host setup, hold the peer's next PDU until ours is acknowledged.
     if(l->step<LM_ACCEPTED && !l->delivered)return;
+    // A peer may ask for features, version or name before it accepts the connection.
     if(l->delivered && (l->step==LM_EXT1 || l->step==LM_EXT2) &&
        n==12 && p[0]==254 && p[1]==4 && p[2]==l->step){
         memcpy(l->step==LM_EXT1?l->host:l->controller,p+4,8);
@@ -105,7 +106,7 @@ static inline void lm_rx(struct lm_setup *l,const struct bt_header *h,
         l->step=(l->step==LM_EXT1 && p[3]>=2)?LM_EXT2:LM_CONNECT;
     }else if(l->delivered && l->step==LM_CONNECT && n==2 && p[0]==6 && p[1]==51){
         l->step=LM_ACCEPTED;
-    }else if(l->step==LM_ACCEPTED && l->delivered && n==2 && (p[0]>>1)==45 &&
+    }else if(l->delivered && n==2 && (p[0]>>1)==45 &&
              (p[1]==1 || p[1]==3 || p[1]==5)){
         // Remain single-slot even when the peer allows longer traffic.
         l->max_slots=p[1];
@@ -119,14 +120,14 @@ static inline void lm_rx(struct lm_setup *l,const struct bt_header *h,
         else if(!up && l->power>l->power_min){l->power--;silent=true;}
         else{l->queued[0]=p[0]+4;l->length=1;}
         l->power_requests++;
-    }else if(l->step==LM_ACCEPTED && l->delivered && n==3 && p[0]==255 && p[1]==11){
+    }else if(l->delivered && n==3 && p[0]==255 && p[1]==11){
         // The modem can only send Basic Rate GFSK packets. Acknowledge
         // table zero and report Unsupported Remote Feature for EDR.
         l->queued[0]=255;l->queued[1]=p[2]?2:1;
         l->queued[2]=127;l->queued[3]=11;l->queued[4]=0x1a;
         l->length=p[2]?5:4;
         l->tables++;
-    }else if(l->step==LM_ACCEPTED && l->delivered && n==12 && p[0]==255 && p[1]==3){
+    }else if(l->delivered && n==12 && p[0]==255 && p[1]==3){
         memset(l->queued,0,sizeof(l->queued));
         l->queued[0]=255;l->queued[1]=4;l->queued[2]=p[2];
 #ifdef BRLAB_SSP_TRIAL
@@ -136,18 +137,18 @@ static inline void lm_rx(struct lm_setup *l,const struct bt_header *h,
 #endif
         l->length=12;
         l->ext_requests++;
-    }else if(l->step==LM_ACCEPTED && l->delivered && n==9 && p[0]==79){
+    }else if(l->delivered && n==9 && p[0]==79){
         memset(l->queued,0,sizeof(l->queued));
         l->queued[0]=81;l->queued[8]=128;l->length=9;
 #ifdef BRLAB_SSP_TRIAL
         l->queued[1]=4;l->queued[2]=0x38;l->queued[3]=1;l->queued[4]=128;l->queued[6]=8;l->queued[7]=8;
 #endif
-    }else if(l->step==LM_ACCEPTED && l->delivered && n==6 && p[0]==75){
+    }else if(l->delivered && n==6 && p[0]==75){
         // Experimental host, no assigned manufacturer number.
         const uint8_t version[]={77,4,255,255,1,0};
         memcpy(l->queued,version,sizeof(version));
         l->length=sizeof(version);
-    }else if(l->step==LM_ACCEPTED && n==2 && p[0]==3 && l->delivered){
+    }else if(l->delivered && n==2 && p[0]==3){
         static const char name[]="BR Lab S3";
         if(p[1]>=sizeof(name)-1){l->issue=1;l->step=LM_STOP;return;}
         memset(l->queued,0,sizeof(l->queued));

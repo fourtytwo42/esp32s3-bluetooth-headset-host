@@ -98,6 +98,22 @@ static void setup_tests(void) {
     h.seqn=1;
     lm_rx(&m,&h,down,1);
     assert(m.power==3 && lm_request(&m,b)==1 && b[0]==(34<<1));
+    // The peer may ask for our features and version before it accepts the connection.
+    lm_start(&m,false,1);
+    uint8_t ask[9]={79},version[6]={75};
+    h=(struct bt_header){.lt_addr=1,.type=BT_TYPE_DM1,.arqn=1,.seqn=0};
+    lm_rx(&m,&h,ask,9);
+    assert(m.step==LM_CONNECT && m.ack && lm_request(&m,b)==9 && b[0]==81);
+    h.seqn=1;
+    lm_rx(&m,&h,version,6);
+    assert(m.step==LM_CONNECT && lm_request(&m,b)==6 && b[0]==77);
+    h.type=BT_TYPE_NULL;
+    lm_rx(&m,&h,NULL,0);
+    assert(m.step==LM_CONNECT && !lm_request(&m,b));    // the host request is not repeated
+    h.type=BT_TYPE_DM1;h.seqn=0;
+    b[0]=6;b[1]=51;
+    lm_rx(&m,&h,b,2);
+    assert(m.step==LM_ACCEPTED && m.ack);
     puts("BR extended features, host accept, rejection and duplicate tests passed");
 }
 static void failures(void) {
