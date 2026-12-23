@@ -93,6 +93,8 @@ static inline void lm_rx(struct lm_setup *l,const struct bt_header *h,
     if((h->type==BT_TYPE_DM1 || h->type==BT_TYPE_DH1) && l->last==h->seqn){l->ack=1;return;}
     if(!n || !p){l->ack=0;return;}
     l->ack=0;
+    // Before host setup, hold the peer's next PDU until ours is acknowledged.
+    if(l->step<LM_ACCEPTED && !l->delivered)return;
     if(l->delivered && (l->step==LM_EXT1 || l->step==LM_EXT2) &&
        n==12 && p[0]==254 && p[1]==4 && p[2]==l->step){
         memcpy(l->step==LM_EXT1?l->host:l->controller,p+4,8);
@@ -104,7 +106,8 @@ static inline void lm_rx(struct lm_setup *l,const struct bt_header *h,
              (p[1]==1 || p[1]==3 || p[1]==5)){
         // Remain single-slot even when the peer allows longer traffic.
         l->max_slots=p[1];
-    }else if(l->step==LM_ACCEPTED && n==2 && ((p[0]>>1)==31 || (p[0]>>1)==32)){
+    }else if(((l->step==LM_ACCEPTED && n==2) || (l->step<LM_ACCEPTED && n<=2)) &&
+             ((p[0]>>1)==31 || (p[0]>>1)==32)){
         if(!l->delivered)return;
         // Fixed transmitter. No change of power or regulatory limits.
         l->queued[0]=p[0]+4;

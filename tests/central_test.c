@@ -63,6 +63,23 @@ static void setup_tests(void) {
     b[0]=8;b[1]=51;b[2]=0x0f;
     lm_rx(&m,&h,b,3);
     assert(m.step==LM_STOP && m.reason==0x0f);
+    // A weak link can request power before host setup. Both feature pages,
+    // the reply and a lost acknowledgment must still finish in order.
+    lm_start(&m,true,1);
+    uint8_t up[1]={31<<1},page[12]={254,4,1,1};
+    h=(struct bt_header){.lt_addr=1,.type=BT_TYPE_DM1,.seqn=0};
+    lm_rx(&m,&h,up,1);
+    assert(m.step==LM_EXT1 && !m.ack);          // our request is not acknowledged yet
+    h.arqn=1;
+    lm_rx(&m,&h,up,1);
+    assert(m.step==LM_EXT1 && m.ack && lm_request(&m,b)==1 && b[0]==(33<<1));
+    h.arqn=0;h.seqn=1;
+    lm_rx(&m,&h,page,12);
+    assert(m.step==LM_EXT1 && !m.ack && lm_request(&m,b)==1);
+    h.arqn=1;
+    lm_rx(&m,&h,page,12);
+    assert(m.step==LM_CONNECT && m.ack && m.power_requests==1);
+    assert(lm_request(&m,b)==1 && b[0]==(51<<1));
     puts("BR extended features, host accept, rejection and duplicate tests passed");
 }
 static void failures(void) {
