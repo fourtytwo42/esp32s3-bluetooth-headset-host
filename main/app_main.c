@@ -287,6 +287,11 @@ extern const uint8_t clip_end[] asm("_binary_voice_clip_raw_end");
 static struct sco_trace trace;
 static struct channel_map channels;
 static struct br_iq rx_iq;
+// Compare receive filter settings within one call, 64 voice frames at a time.
+static bool lpf_trial;
+static const uint8_t lpf_codes[]={0,8,16,24,32,48,63};
+enum { LPF_CODES=sizeof lpf_codes };
+static struct {unsigned n,valid,clean,wrong,busy,head,idle;} lpf_stats[LPF_CODES];
 static struct echo echo;            // holds speech: echo_wipe() before the command returns
 static void echo_wipe(void){
     for(unsigned i=0;i<ECHO_BLOCKS;i++)if(echo.block[i]){
@@ -864,6 +869,15 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             else if(event.kind==SCO_EV_VOICE && trace.count<SCO_TRACE_MAX)trace_strong(&event,b.words,b.count,usual);
             if(checked && hdr.type==voice_type)usual=usual?(15*usual+16*event.head)/16:16*event.head;
             sco_trace_add(&trace,&event);
+            if(lpf_trial && event.kind==SCO_EV_VOICE && stats_sco.received){
+                const unsigned at=stats_sco.sent/64%LPF_CODES;
+                if(stats_sco.sent%64>=2){
+                    lpf_stats[at].n++;lpf_stats[at].valid+=checked && hdr.type==voice_type;
+                    lpf_stats[at].busy+=event.noise>20;lpf_stats[at].idle+=event.noise;
+                    if(checked && hdr.type==voice_type)lpf_stats[at].head+=event.head;
+                }
+                if(stats_sco.sent%64==63)esp_sdr_rx_set_lpf(lpf_codes[(at+1)%LPF_CODES]);
+            }
             // Before voice, silence is often the headset's choice, but it hits all channels alike.
             if(adapted && !ack_slot && h.type==voice_type){
                 channel_seen(&channels,freq-2402,checked && hdr.lt_addr==target);
@@ -913,6 +927,10 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                     const unsigned clean=stats_sco.air_clean,frames=stats_sco.air_frames,bits=stats_sco.air_bits;
                     stats_sco.weak=weak;
                     if(!sco_level(&stats_sco,sec,(clk+2)&0xfffffff,c->local.uap,reply+126))done=true;
+                    if(lpf_trial && stats_sco.sent%64>=2){
+                        lpf_stats[stats_sco.sent/64%LPF_CODES].clean+=stats_sco.air_clean-clean;
+                        lpf_stats[stats_sco.sent/64%LPF_CODES].wrong+=stats_sco.air_bits-bits;
+                    }
                     unsigned g=0;
                     while(g<9 && weak>>g)g++;
                     weak_n[g]++;weak_clean[g]+=stats_sco.air_clean-clean;
@@ -1012,6 +1030,10 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         echo.played[0],echo.played[1],ECHO_FRAMES);
     if(filtered)P("RAW FILTER decodes=%u avg_us=%u peak_us=%u delayed=%u too_late=%u start_us=%d..%d astray=%u\n",
         filtered,filter_us/filtered,filter_peak,delayed,too_late,start_min,start_max,astray);
+    if(lpf_trial)for(unsigned i=0;i<LPF_CODES;i++)if(lpf_stats[i].n && lpf_stats[i].valid)
+        P("RAW LPF code=%u n=%u valid=%u clean=%u wrong_bits=%u busy=%u level=%u idle=%u\n",lpf_codes[i],lpf_stats[i].n,
+          lpf_stats[i].valid,lpf_stats[i].clean,lpf_stats[i].wrong,lpf_stats[i].busy,
+          lpf_stats[i].head/lpf_stats[i].valid,lpf_stats[i].idle/lpf_stats[i].n);
     P("RAW DAMAGED frames=%u of %u\n",stats_sco.damaged,stats_sco.received);
     if(filtered)for(unsigned g=0;g<10;g++)if(weak_n[g])
         P("RAW WEAK below=%u n=%u known=%u clean=%u wrong_bits=%u\n",1u<<g,weak_n[g],weak_found[g],weak_clean[g],weak_bits[g]);
@@ -1215,6 +1237,7 @@ static void connect_trial(void) {
 }
 
 static bool command(char **w,int n){
+    if(n==1 && !strcmp(w[0],"filters") && ready && !used){lpf_trial=true;P("RAW filters\n");return true;}
     if(n==1 && !strcmp(w[0],"echo") && !used && !mix_trial && !echo.ready){
         const bool ok=echo_begin();
         P("RAW echo ready=%d free=%u\n",ok,(unsigned)esp_get_free_heap_size());
