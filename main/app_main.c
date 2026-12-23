@@ -89,7 +89,7 @@ static int prepare(bool wifi,unsigned options) {
     }
     if(sdr_cycles_per_sec()!=240000000 || bt_id_packet(BT_LAP_GIAC,id)!=68)
         return -10;
-    if(esp_sdr_init() || esp_sdr_rx_set_lpf(0) || esp_sdr_rx_set_gain(gain) ||
+    if(esp_sdr_init() || esp_sdr_rx_set_lpf(ESP_SDR_RX_LPF_MAX) || esp_sdr_rx_set_gain(gain) ||
        esp_sdr_set_freq(2402) || bt_tx_init() || bt_tx_set_power(0))return -11;
     esp_sdr_fastlock_reset();
     esp_sdr_fastlock_enable(1);
@@ -288,6 +288,7 @@ static struct sco_trace trace;
 static struct channel_map channels;
 static struct br_iq rx_iq;
 // Compare receive filter settings within one call, 64 voice frames at a time.
+// 63 is the narrowest and the default. A wide filter lets transmitters on far channels in.
 static bool lpf_trial;
 static const uint8_t lpf_codes[]={0,8,16,24,32,48,63};
 enum { LPF_CODES=sizeof lpf_codes };
