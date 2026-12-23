@@ -335,6 +335,48 @@ It is one call, and the headset was also placed again, so the gain is not
 separated from position. The microphone direction stayed poor: 2,962 of 5,601
 frames arrived (53%).
 
+### Microphone direction: filter the channel, follow a delayed capture
+
+Two causes of lost replies were found with the bench peer.
+
+**The reply decoder had almost no channel filter.** It added 2 of the 16
+samples in each symbol, so noise and transmitters several MHz away reached
+every decision. `main/filtered_rx.h` averages groups of four samples, then
+applies a five-tap filter. In the host test, a signal 3 MHz away and three
+times stronger leaves the plain decoder with 0 of 145 packets and the filtered
+one with all 145, without a wrong bit.
+
+On the robot, both decoders read the same captures in two calls with 11 to 34%
+of the windows disturbed by other transmitters. Shares are of captured windows:
+
+| Decoder | Header valid | Every bit right |
+| --- | --- | --- |
+| Plain | 84%, 90% | 63%, 73% |
+| Filtered | 95%, 98% | 86%, 91% |
+
+**Wi-Fi delays about a quarter to a third of the captures by over 4 us.** The reply then
+starts earlier in the capture. The search now follows the measured delay, 20 us
+either side, and every reply was within 2 us of the expected time. The short
+search also keeps the decoder at 0.38 ms. An earlier version at 0.67 ms made
+about 1% of the transmissions late.
+
+Voice frames that arrived from the bench peer, final version, step 12:
+
+| Call | Arrived | Transmissions late |
+| --- | --- | --- |
+| Wi-Fi traffic | 5,437 of 5,601 (97%) | 1 |
+| Wi-Fi traffic | 5,432 of 5,601 (97%) | 0 |
+| Wi-Fi off | 5,531 of 5,601 (99%) | 0 |
+
+Two calls earlier the same day, with Wi-Fi traffic and the plain decoder,
+brought 87 and 85%. About 1% of the replies are still lost because
+Wi-Fi delayed the capture by more than 56 us. Frames with every bit right are
+89% of those sent with Wi-Fi traffic and 95% without.
+
+Only voice slots use the filter. Other slots leave too little time before the
+next transmission, so connecting is unchanged. **No headset has been called
+with this yet**, and its signal arrives weaker than the bench peer's.
+
 Before its audio opens, the headset answers about ten polls in a row and then
 misses about six, every 60 ms. This happens on all channels, with Wi-Fi on or
 off. It looks like the headset's own schedule and is not a measure of loss.

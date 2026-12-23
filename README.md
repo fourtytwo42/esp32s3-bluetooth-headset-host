@@ -15,7 +15,7 @@ two calls, which is unexplained. **In one call the listener understood
 a short spoken clip and repeated its four random digits correctly, with some
 static.** A [bench peer](docs/bench.md#a-bench-peer-that-counts-wrong-bits)
 shows that weak signal alone causes such static, and that the audio arrives clean at the top power step with Wi-Fi busy.
-Headset calls now start at that step. The first such call still had static. The next had none, with far fewer bursts from other 2.4 GHz transmitters. The lab now looks for quiet channels before the audio starts. The first headset call with that sounded good to the listener, with interference present. Nobody has judged the microphone direction yet. This is a radio development project for a dedicated bench board.
+Headset calls now start at that step. The first such call still had static. The next had none, with far fewer bursts from other 2.4 GHz transmitters. The lab now looks for quiet channels before the audio starts. The first headset call with that sounded good to the listener, with interference present. A channel filter for incoming voice brought 97% of the microphone frames from a bench peer with Wi-Fi traffic, up from 85 to 87%. No headset call has used the filter yet. Nobody has judged the microphone direction yet. This is a radio development project for a dedicated bench board.
 
 | Layer | Bench observation |
 | --- | --- |
