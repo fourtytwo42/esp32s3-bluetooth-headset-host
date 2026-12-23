@@ -412,7 +412,8 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     int32_t extra=0;
     unsigned reached[18]={0};
     struct pair_stats stats={0};
-    unsigned filtered=0,filter_us=0,filter_peak=0;
+    unsigned filtered=0,filter_us=0,filter_peak=0,delayed=0,too_late=0,astray=0;
+    int start_min=0,start_max=0;
     bool was_parked=false;
     for(unsigned k=1;k<=limit+33;k++){
         // While waiting for the peer's SSP work, use a 15 ms interval.
@@ -773,15 +774,25 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         bool checked=false;
         unsigned sample=0;
         bool hit=false;
+        if(diagnostic && h.type==voice_type && armed>at+625*240)too_late++;
         if(armed<=at+625*240){
             // Only a voice slot leaves time for the channel filter before the next transmission.
             if(diagnostic && !ack_slot && h.type==voice_type){
                 const uint64_t begin=sdr_cycles64();
-                // A punctual reply starts 46 us into this capture. Search 28 to 84 us to save time.
-                enum {FIRST=28,SLACK=56};
-                hit=br_average(b.words+FIRST*16,b.count-FIRST*16,4*(SLACK+width)+4,&rx_iq) &&
-                    br_filtered_rx(&rx_iq,SLACK,ac,width,reply,sizeof(reply),&sample);
-                if(hit)sample+=FIRST*16;
+                // Replies start 57 us into a punctual capture, and sooner into one that Wi-Fi delayed.
+                // Search 20 us either side. A slot allows 10.
+                enum {USUAL=57,SIDE=20};
+                const unsigned delay=armed>at+569*240?(unsigned)((armed-at-569*240)/240):0;
+                const unsigned first=USUAL>delay+SIDE?USUAL-delay-SIDE:0;
+                if(delay>4)delayed++;
+                hit=br_average(b.words+first*16,b.count-first*16,4*(2*SIDE+width)+4,&rx_iq) &&
+                    br_filtered_rx(&rx_iq,2*SIDE,ac,width,reply,sizeof(reply),&sample);
+                if(hit){
+                    const int start=(int)(sample/16)-SIDE;
+                    if(first){if(start<start_min)start_min=start;if(start>start_max)start_max=start;}
+                    if(first && (start<-4 || start>4))astray++;
+                    sample+=first*16;
+                }
                 const unsigned us=(unsigned)((sdr_cycles64()-begin)/240);
                 filtered++;filter_us+=us;if(us>filter_peak)filter_peak=us;
             }else hit=br_timed_rx(b.words,b.count,diagnostic?144:20,ac,width,reply,sizeof(reply),&sample);
@@ -943,7 +954,8 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             P("RAW LEVEL ms=%u frames=%u mean=%u tone=%u\n",i*TALK_BLOCK*15/4,stats_sco.heard[i],
               stats_sco.level[i]/(30*stats_sco.heard[i]),mix_trial?0:talk_tone(i*TALK_BLOCK+TALK_BLOCK/2));
     }
-    if(filtered)P("RAW FILTER decodes=%u avg_us=%u peak_us=%u\n",filtered,filter_us/filtered,filter_peak);
+    if(filtered)P("RAW FILTER decodes=%u avg_us=%u peak_us=%u delayed=%u too_late=%u start_us=%d..%d astray=%u\n",
+        filtered,filter_us/filtered,filter_peak,delayed,too_late,start_min,start_max,astray);
     if(air)P("RAW AIR frames=%u clean=%u wrong_bits=%u filler=%u fixed_step=%d\n",
         stats_sco.air_frames,stats_sco.air_clean,stats_sco.air_bits,stats_sco.air_filler,air_fixed);
     bool stored=persist && proof->phase==AUTH_FINISHED && lm.issue!=7 && bond_commit(s);
