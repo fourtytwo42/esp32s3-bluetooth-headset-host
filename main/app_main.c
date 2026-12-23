@@ -239,7 +239,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     unsigned acl_acks=0,post_data=0,remove_wait=0,remove_ack=0;
     unsigned ev_polls=0,ev_poll_rx=0,ev_packets=0,ev_bad=0,first_ev=0;
     bool ev=!scotest && (c->remote_features[3]&128)!=0;
-    unsigned anchor=0,off_slot=0,shift=0,next_poll=128;
+    unsigned anchor=0,off_slot=0,shift=0,next_poll=128,late_tx=0;
     bool afh_peer=(c->remote_features[4]&8)!=0,afh_ack=false,adapted=false;
     unsigned switch_tick=0,adapted_tx=0,adapted_rx=0;
     unsigned sco_init=0,accepted_tick=0,first_tick=0,last_tick=0,gaps=0;
@@ -518,7 +518,11 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
            t.power_step!=expected_step() || t.air_cycles>400*240){rc=-50;break;}
         uint32_t freq=2402+bt_hop_connection(addr,reply_hop_clock(clk,adapted));
         while(sdr_cycles64()+180*240<at){}
-        if(sdr_cycles64()+110*240>=at){rc=-51;break;}
+        if(sdr_cycles64()+110*240>=at){
+            // A late voice slot costs one frame. Control PDUs stay queued.
+            if(lm.sco_active && !close && ++late_tx<=64)continue;
+            rc=-51;break;
+        }
         rc=bt_tx_send((uint32_t)at,freq,&t);
         if(rc || t.watchdog_fired || t.session_over_limit || !t.t_front_off ||
            t.t_front_off<t.t_front_on || t.session_us>630){rc=-52;break;}
@@ -541,7 +545,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         unsigned width=ev_slot?(stats_sco.short_ev?302:382):366;
         unsigned target=ev_slot?VOICE_ADDR:1;
         bool diagnostic=lm.sco_active;
-        rc=esp_sdr_rx_capture_at(ESP_SDR_RATE_16MSPS,diagnostic?(long_trial && h.type==voice_type?14400:8960):(width+22)*16,&b,
+        rc=esp_sdr_rx_capture_at(ESP_SDR_RATE_16MSPS,diagnostic?(long_trial && !talk_trial && h.type==voice_type?14400:8960):(width+22)*16,&b,
                                  at+(diagnostic?569:615)*240,650,&armed);
         if(rc)break;
         struct bt_header hdr;
@@ -564,7 +568,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             .type=checked?hdr.type:0,.lt=checked?hdr.lt_addr:0,
             .head=sco_clip(br_magnitude(b.words,72)),.tail=sco_clip(br_magnitude(b.words,260)),
             .noise=sco_clip(br_magnitude(b.words,480))};
-            trace_window(&event,b.words,b.count);
+            if(event.kind==SCO_EV_VOICE && !talk_trial)trace_window(&event,b.words,b.count);
             sco_trace_add(&trace,&event);
         }
         if(adapted){adapted_tx++;adapted_rx+=checked && hdr.lt_addr==target;}
@@ -679,7 +683,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     }
     print_trace(anchor);
     if(talk_trial){
-        P("RAW TALK started_ms=%u rx=%u of %u\n",stats_sco.first_rx*15/4,stats_sco.received,
+        P("RAW TALK late_tx=%u started_ms=%u rx=%u of %u\n",late_tx,stats_sco.first_rx*15/4,stats_sco.received,
           stats_sco.received?stats_sco.sent-stats_sco.first_rx+1:0);
         for(unsigned i=0;i<TALK_FRAMES/TALK_BLOCK;i++)if(stats_sco.heard[i])
             P("RAW LEVEL ms=%u frames=%u mean=%u tone=%u\n",i*TALK_BLOCK*15/4,stats_sco.heard[i],
