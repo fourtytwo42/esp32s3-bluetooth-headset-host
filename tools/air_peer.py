@@ -62,8 +62,11 @@ def match(stream, limit=9000):
 class Adapter:
     def __init__(self):
         ctl = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_RAW, socket.BTPROTO_HCI)
-        for request in (0x400448CA, 0x400448C9):      # down, then up: start from a clean adapter
-            fcntl.ioctl(ctl.fileno(), request, 0)
+        try:
+            fcntl.ioctl(ctl.fileno(), 0x400448C9, 0)
+        except OSError as e:
+            if e.errno != 114:                        # already up
+                raise
         self.s = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_RAW, socket.BTPROTO_HCI)
         self.s.setsockopt(socket.SOL_HCI, socket.HCI_FILTER,
                           struct.pack('<IIIH2x', 1 << 4 | 1 << 3, 0xFFFFFFFF, 0xFFFFFFFF, 0))
@@ -90,6 +93,8 @@ class Adapter:
 def main():
     seconds = float(sys.argv[1]) if len(sys.argv) > 1 else 60
     hci = Adapter()
+    hci.setup(3, 0x03)                                # reset, then report every event
+    hci.setup(3, 0x01, b'\xff' * 7 + b'\x3f')
     hci.setup(3, 0x13, b'BR Bench Peer'.ljust(248, b'\0'))
     hci.setup(3, 0x56, b'\x01')                       # simple pairing
     hci.setup(3, 0x7A, b'\x00')                       # no Secure Connections: the board uses P-192
