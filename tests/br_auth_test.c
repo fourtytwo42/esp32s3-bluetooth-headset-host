@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Public SIG sample data for interoperable E1/E3 processing, Part G 10.1/10.5.
+#include <stdlib.h>
 #include "br_auth.h"
 #include "auth_link.h"
 #include "br_cipher.h"
@@ -7,8 +8,21 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+#include "slow_cipher.h"
 void test_br_auth(void){
     assert(br_cipher_kat());
+    // Four clocks at a time give the same stream as one at a time, for any key, clock and length.
+    srand(3);
+    for(unsigned trial=0;trial<20000;trial++){
+        uint8_t k[16],addr[6],fast[256],slow[256];
+        for(unsigned i=0;i<16;i++)k[i]=rand()>>3;
+        for(unsigned i=0;i<6;i++)addr[i]=rand()>>3;
+        const uint32_t clk=((unsigned)rand()<<14^(unsigned)rand())&0xfffffff;
+        const unsigned count=1+trial%256;
+        for(unsigned i=0;i<256;i++)fast[i]=slow[i]=(rand()>>5)&1;
+        assert(br_crypt_payload(k,addr,clk,fast,count) && slow_crypt_payload(k,addr,clk,slow,count));
+        assert(!memcmp(fast,slow,sizeof fast));
+    }
     puts("All four SIG E0 payload tests passed");
     assert(br_auth_kat());
     static const struct {uint8_t key[16],rand[16],extra[12],expected[16];} tests[]={
