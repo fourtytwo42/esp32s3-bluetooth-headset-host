@@ -12,6 +12,9 @@ int main(void){
         seen[sco_sweep(i)/2]++;
     }
     assert(seen[0]==1760 && seen[1]==400 && seen[2]==400 && !sco_sweep(0) && !sco_sweep(SCO_LONG_FRAMES-1));
+    unsigned high=0,low=0;
+    for(unsigned i=0;i<TALK_FRAMES;i++){high+=talk_tone(i)==8;low+=talk_tone(i)==16;}
+    assert(high==321 && low==214 && !talk_tone(0) && !talk_tone(2000) && !talk_tone(TALK_FRAMES-1));
     // A long signal without a decodable header must not look like silence.
     sco_trace_add(&t,&(struct sco_event){.kind=SCO_EV_VOICE,.slot=2,.flags=3|SCO_RX_ARQN,.type=0,.head=40,.tail=4,.noise=4});
     sco_trace_add(&t,&(struct sco_event){.kind=SCO_EV_VOICE,.slot=2,.flags=0,.head=40,.tail=40,.noise=4});

@@ -39,6 +39,16 @@ static inline void sco_edges(const uint16_t *bin,unsigned n,unsigned threshold,
         if(i+1-from>best){best=i+1-from;*begin=from;*end=i+1;}
     }
 }
+// Two-way check. Some headsets open audio seconds after accepting the link,
+// so everything is timed in frames of 3.75 ms since their first HV3.
+enum { TALK_WAIT=2700, TALK_FRAMES=5600, TALK_BLOCK=80, TALK_LIMIT=TALK_WAIT+TALK_FRAMES };
+// 0 = silence, otherwise PCM samples per period: 8 is 1 kHz, 16 is 500 Hz.
+// Three high beeps, then a gap to speak in, then two low ones and a gap.
+static inline unsigned talk_tone(unsigned frame){
+    if(frame>=267 && frame<1067)return (frame-267)%267<107?8:0;
+    if(frame>=3200 && frame<3734)return (frame-3200)%267<107?16:0;
+    return 0;
+}
 // Extra slots added to the agreed offset. Six seconds in the negotiated
 // slot separate a slow audio start from a phase error. Then move real HV3
 // to both other even slots, and finish at the agreed one.

@@ -2,6 +2,7 @@
 #pragma once
 #include "secure_acl.h"
 #include "cvsd.h"
+#include "sco_trace.h"
 enum { VOICE_ADDR=2 };
 // Core Vol 2 Part C 4.1.4. Basic hopping until the agreed instant.
 // AHS(79) preserves the central's hop. Only the response frequency changes.
@@ -43,6 +44,9 @@ struct sco_stats {
     bool ev,ack,short_ev,hv2;
     unsigned fec_bad,fec_fixed;
     unsigned crc_errors,sequence;
+    // Two-way check: frame clock since the first inbound HV3, block levels only.
+    bool talk;
+    unsigned first_rx,level[TALK_FRAMES/TALK_BLOCK],heard[TALK_FRAMES/TALK_BLOCK];
 };
 static inline struct lmp_packet sco_setup(uint32_t clk){
     // All control rounds share the same phase modulo six slots.
@@ -68,7 +72,14 @@ static inline size_t sco_generate(struct sco_stats *a,const struct acl_security 
     unsigned samples=a->hv2 || (a->ev && a->short_ev)?20:30;
     // Two short, quiet 1 kHz bursts at -36 dBFS. No microphone loopback.
     static const int16_t tone[8]={0,362,512,362,0,-362,-512,-362};
-    if((a->sent>=344 && a->sent<408) || (a->sent>=472 && a->sent<536))
+    unsigned period=a->talk && a->received?talk_tone(a->sent-a->first_rx):0;
+    if(a->talk){
+        // -24 dBFS triangle. Keep the headset off your ears.
+        for(unsigned i=0;period && i<samples;i++){
+            int x=((a->sent*samples+i)%period)*4*2048/period;
+            pcm[i]=x<2048?x:x<3*2048?2*2048-x:x-4*2048;
+        }
+    }else if((a->sent>=344 && a->sent<408) || (a->sent>=472 && a->sent<536))
         for(unsigned i=0;i<samples;i++)pcm[i]=tone[(a->sent*samples+i)%8];
     uint8_t octets[30];
     cvsd_encode(&a->tx,pcm,octets,samples);
@@ -112,6 +123,8 @@ static inline bool sco_level(struct sco_stats *a,const struct acl_security *sec,
         if(i>=3 && bits[i]==bits[i-1] && bits[i]==bits[i-2] && bits[i]==bits[i-3])a->runs++;
     }
     cvsd_decode(&a->rx,octets,pcm,samples);
+    if(!a->received)a->first_rx=a->sent;
+    unsigned slot=(a->sent-a->first_rx)/TALK_BLOCK;
     unsigned block=a->sent?(a->sent-1)/160:0;
     if(a->sent && a->sent<=640)a->bins[(a->sent-1)/80]++;
     if(block>3)block=3;
@@ -119,8 +132,10 @@ static inline bool sco_level(struct sco_stats *a,const struct acl_security *sec,
     for(unsigned i=0;i<samples;i++){
         unsigned magnitude=pcm[i]<0?-pcm[i]:pcm[i];
         a->sum[block]+=magnitude;
+        if(a->talk && slot<TALK_FRAMES/TALK_BLOCK)a->level[slot]+=magnitude;
         if(magnitude>a->peak)a->peak=magnitude;
     }
+    if(a->talk && slot<TALK_FRAMES/TALK_BLOCK)a->heard[slot]++;
     a->received++;
     ssp_clear(pcm,sizeof pcm);ssp_clear(octets,sizeof octets);ssp_clear(bits,width);
     return true;
