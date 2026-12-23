@@ -4,10 +4,11 @@
 #include <stdio.h>
 #include "sco_trace.h"
 #include "echo.h"
-static uint8_t store[ECHO_FRAMES][30];
+static uint8_t store[ECHO_BLOCKS][ECHO_BLOCK][30];
 // Speak a different tone in each round and return how well the reply matches it.
 static double round_trip(unsigned lose,int level,unsigned *beeps){
-    struct echo e={.frame=store};
+    struct echo e={.ready=true};
+    for(unsigned i=0;i<ECHO_BLOCKS;i++)e.block[i]=&store[i];
     struct cvsd mic={0};
     double worst=1;
     static int16_t heard[ECHO_FRAMES*30];

@@ -288,9 +288,18 @@ static struct channel_map channels;
 static struct br_iq rx_iq;
 static struct echo echo;            // holds speech: echo_wipe() before the command returns
 static void echo_wipe(void){
-    if(echo.frame){ssp_clear(echo.frame,ECHO_FRAMES*sizeof *echo.frame);free(echo.frame);}
+    for(unsigned i=0;i<ECHO_BLOCKS;i++)if(echo.block[i]){
+        ssp_clear(echo.block[i],sizeof *echo.block[i]);free(echo.block[i]);
+    }
     ssp_clear(&echo,sizeof echo);
 }
+static bool echo_begin(void){
+    // Wi-Fi leaves no single free block of 32 KB.
+    for(unsigned i=0;i<ECHO_BLOCKS;i++)if(!(echo.block[i]=malloc(sizeof *echo.block[i]))){echo_wipe();return false;}
+    return echo.ready=true;
+}
+// The bench peer gets known bits, unless the trial sends CVSD audio.
+static bool air_raw(void){return air && !mix_trial && !echo.ready;}
 static void trace_window(struct sco_event *e,const uint32_t *iq,unsigned words){
     uint16_t bin[112];
     unsigned n=words/128,quiet=65535;
@@ -350,7 +359,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     uint8_t bits[400],reply[382],data[27];
     struct lm_setup lm;
     lm_start(&lm,c->remote_features[7]&128,c->remote_seq);
-    lm.raw_voice=air && !mix_trial && !echo.frame;
+    lm.raw_voice=air_raw();
     lm.power=expected_step();
     lm.power_min=lm.power_max=lm.power;
     if(scotest){lm.power_min=SCO_RF_STEP_MIN;lm.power_max=SCO_RF_STEP_MAX;}
@@ -392,8 +401,8 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     stats_sco.hv2=hv2_trial;
     stats_sco.talk=talk_trial;
     stats_sco.mix=mix_trial;
-    stats_sco.air=air && !mix_trial && !echo.frame;     // after `mix` or `echo`, send real CVSD audio
-    stats_sco.echo=echo.frame?&echo:NULL;
+    stats_sco.air=air_raw();     // after `mix` or `echo`, send real CVSD audio
+    stats_sco.echo=echo.ready?&echo:NULL;
 #ifdef BRLAB_VOICE_CLIP
     stats_sco.clip=(const int16_t *)clip_start;
     stats_sco.clip_length=(size_t)(clip_end-clip_start)/2;
@@ -535,7 +544,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                             sco_init=clk>>27?2:0;
                             out.p[2]=sco_init;
                             out.p[3]=sco_slot(first,sco_init);
-                            if(!mix_trial)out.p[6]=3;   // transparent: the peer hands over the bits as received
+                            if(air_raw())out.p[6]=3;   // transparent: the peer hands over the bits as received
                             anchor=out.p[3];
                             lm.sco_pending=true;
                         }
@@ -959,9 +968,9 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
           stats_sco.received?stats_sco.sent-stats_sco.first_rx+1:0);
         for(unsigned i=0;i<TALK_FRAMES/TALK_BLOCK;i++)if(stats_sco.heard[i])
             P("RAW LEVEL ms=%u frames=%u mean=%u tone=%u\n",i*TALK_BLOCK*15/4,stats_sco.heard[i],
-              stats_sco.level[i]/(30*stats_sco.heard[i]),mix_trial || echo.frame?0:talk_tone(i*TALK_BLOCK+TALK_BLOCK/2));
+              stats_sco.level[i]/(30*stats_sco.heard[i]),mix_trial || echo.ready?0:talk_tone(i*TALK_BLOCK+TALK_BLOCK/2));
     }
-    if(echo.frame)P("RAW ECHO stored=%u/%u played=%u/%u of %u\n",echo.stored[0],echo.stored[1],
+    if(echo.ready)P("RAW ECHO stored=%u/%u played=%u/%u of %u\n",echo.stored[0],echo.stored[1],
         echo.played[0],echo.played[1],ECHO_FRAMES);
     if(filtered)P("RAW FILTER decodes=%u avg_us=%u peak_us=%u delayed=%u too_late=%u start_us=%d..%d astray=%u\n",
         filtered,filter_us/filtered,filter_peak,delayed,too_late,start_min,start_max,astray);
@@ -1070,7 +1079,7 @@ static void connect_trial(void) {
     uint64_t start=sdr_cycles64()+1200*240;
     uint32_t estimated=air || (resume && !refresh)?0:((audio.clk27_2<<2)+(start-observed)/75000)&0xfffffff;
     if(!br_page(&c,&local,&audio,(start/300000*4)&0xfffffff,estimated,8192))return;
-    c.raw_voice=air && !mix_trial && !echo.frame;
+    c.raw_voice=air_raw();
     unsigned sends=0,first=0,second=0,replies=0,peak=0,late=0,setup=0;
     int missed=0,min_lead=1250;
     unsigned nulls=0,requests=0,types=0;
@@ -1165,12 +1174,13 @@ static void connect_trial(void) {
 }
 
 static bool command(char **w,int n){
-    if(n==1 && !strcmp(w[0],"echo") && !used && !mix_trial && !echo.frame){
-        echo.frame=malloc(ECHO_FRAMES*sizeof *echo.frame);
-        P("RAW echo ready=%d free=%u\n",echo.frame!=NULL,(unsigned)esp_get_free_heap_size());
-        return echo.frame!=NULL;
+    if(n==1 && !strcmp(w[0],"echo") && !used && !mix_trial && !echo.ready){
+        const bool ok=echo_begin();
+        P("RAW echo ready=%d free=%u\n",ok,(unsigned)esp_get_free_heap_size());
+        if(!ok)used=true;           // don't let the next command run a different trial
+        return ok;
     }
-    if(n==1 && !strcmp(w[0],"mix") && !used && !echo.frame){
+    if(n==1 && !strcmp(w[0],"mix") && !used && !echo.ready){
         mix_trial=true;
 #ifdef BRLAB_VOICE_CLIP
         P("RAW mix clip_ms=%u\n",(unsigned)(clip_end-clip_start)/16);

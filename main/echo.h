@@ -11,10 +11,12 @@
 enum {      // frames of 3.75 ms since the first inbound frame
     ECHO_CUE=133, ECHO_BEEP=80, ECHO_RECORD=240, ECHO_FRAMES=1067,
     ECHO_REPLY=1400, ECHO_SHORT=40, ECHO_PLAY=1560, ECHO_ROUND=2700, ECHO_ROUNDS=2,
+    ECHO_BLOCK=128, ECHO_BLOCKS=(ECHO_FRAMES+ECHO_BLOCK-1)/ECHO_BLOCK,
     ECHO_PEAK=8192      // -12 dBFS. Bit errors must not turn into loud noise.
 };
 struct echo {
-    uint8_t (*frame)[30];       // ECHO_FRAMES of them, as received
+    bool ready;
+    uint8_t (*block[ECHO_BLOCKS])[ECHO_BLOCK][30];      // frames as received
     uint8_t got[(ECHO_FRAMES+7)/8];
     struct cvsd play;
     unsigned stored[ECHO_ROUNDS],played[ECHO_ROUNDS];
@@ -34,15 +36,15 @@ static inline bool echo_quiet(unsigned frame){
 }
 static inline void echo_store(struct echo *e,unsigned frame,const uint8_t *octets){
     const unsigned at=frame%ECHO_ROUND-ECHO_RECORD;
-    if(!e->frame || frame>=ECHO_ROUND*ECHO_ROUNDS || at>=ECHO_FRAMES)return;
-    memcpy(e->frame[at],octets,30);
+    if(!e->ready || frame>=ECHO_ROUND*ECHO_ROUNDS || at>=ECHO_FRAMES)return;
+    memcpy((*e->block[at/ECHO_BLOCK])[at%ECHO_BLOCK],octets,30);
     e->got[at/8]|=1u<<at%8;
     e->stored[frame/ECHO_ROUND]++;
 }
 // Next outgoing frame. Call once per frame, in order. A skipped call is harmless.
 static inline void echo_generate(struct echo *e,unsigned frame,int16_t *pcm){
     memset(pcm,0,30*sizeof *pcm);
-    if(!e->frame || frame>=ECHO_ROUND*ECHO_ROUNDS)return;
+    if(!e->ready || frame>=ECHO_ROUND*ECHO_ROUNDS)return;
     const unsigned round=frame%ECHO_ROUND,at=round-ECHO_PLAY;
     if(round<ECHO_CUE){memset(e->got,0,sizeof e->got);memset(&e->play,0,sizeof e->play);return;}
     if(echo_beep(frame)){for(unsigned i=0;i<30;i++)pcm[i]=mix_triangle(frame*30+i,8);return;}
@@ -51,7 +53,7 @@ static inline void echo_generate(struct echo *e,unsigned frame,int16_t *pcm){
     static const uint8_t idle[30]={0x55,0x55,0x55,0x55,0x55,0x55,0x55,0x55,0x55,0x55,0x55,0x55,0x55,0x55,0x55,
                                    0x55,0x55,0x55,0x55,0x55,0x55,0x55,0x55,0x55,0x55,0x55,0x55,0x55,0x55,0x55};
     const bool got=e->got[at/8]>>at%8&1;
-    cvsd_decode(&e->play,got?e->frame[at]:idle,pcm,30);
+    cvsd_decode(&e->play,got?(*e->block[at/ECHO_BLOCK])[at%ECHO_BLOCK]:idle,pcm,30);
     for(unsigned i=0;i<30;i++)pcm[i]=pcm[i]>ECHO_PEAK?ECHO_PEAK:pcm[i]<-ECHO_PEAK?-ECHO_PEAK:pcm[i];
     e->played[frame/ECHO_ROUND]+=got;
 }
