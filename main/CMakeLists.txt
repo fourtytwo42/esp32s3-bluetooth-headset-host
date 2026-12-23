@@ -1,7 +1,7 @@
 set(TC "$ENV{IDF_PATH}/components/bt/common/tinycrypt")
-idf_component_register(SRCS "app_main.c" "central.c" "pairing_check.c" "ssp.c" "${TC}/src/hmac.c" "${TC}/src/sha256.c" "br_auth.c" "br_cipher.c" "headset_sdp.c" "headset_rf.c" "hfp_ag.c" "cvsd.c" "bond_store.c" "${TC}/src/aes_encrypt.c" "${TC}/src/ccm_mode.c" "${TC}/src/ecc.c" "${TC}/src/ecc_dh.c" "${TC}/src/utils.c" "lab_shell.c"
+idf_component_register(SRCS "app_main.c" "central.c" "pairing_check.c" "ssp.c" "${TC}/src/hmac.c" "${TC}/src/sha256.c" "br_auth.c" "br_cipher.c" "headset_sdp.c" "headset_rf.c" "hfp_ag.c" "cvsd.c" "bond_store.c" "${TC}/src/aes_encrypt.c" "${TC}/src/ccm_mode.c" "${TC}/src/ecc.c" "${TC}/src/ecc_dh.c" "${TC}/src/utils.c" "lab_shell.c" "wifi_link.c"
                        INCLUDE_DIRS "."
-                       REQUIRES bootloader_support nvs_flash esp_sdr sdr_os esp_timer bt_br)
+                       REQUIRES bootloader_support nvs_flash esp_sdr sdr_os esp_timer bt_br esp_wifi esp_netif esp_event lwip)
 set_source_files_properties(app_main.c PROPERTIES COMPILE_OPTIONS "-O2")
 
 target_include_directories(${COMPONENT_LIB} PRIVATE "${TC}/include" "${TC}/port")

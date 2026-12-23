@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Dedicated ESP32-S3 test. Only explicit pair and repair commands may store an
-// authenticated bond. No Wi-Fi, arbitrary data or automatic transmissions.
+// authenticated bond. Wi-Fi starts only on wifiprepare.
 #include <string.h>
 #include <stdint.h>
 #include <stdbool.h>
@@ -8,6 +8,8 @@
 #include "esp_mac.h"
 #include "esp_random.h"
 #include "esp_sdr/esp_sdr.h"
+#include "esp_sdr/esp_sdr_share.h"
+#include "wifi_link.h"
 #include "sdr_os.h"
 #include "bt_br/bt_bb.h"
 #include "bt_br/bt_tx.h"
@@ -47,8 +49,34 @@ static uint64_t addr48(const struct bt_fhs *f){
 }
 
 extern int pairing_check(void);
-static int prepare(void) {
+static void wifi_report(const struct wifi_counts *n,unsigned ms){
+    P(" ms=%u drops=%u up=%d rssi=%d ping=%u/%u avg=%u max=%u down_kbps=%u up_kbps=%u echo_max=%u\n",
+      ms,n->drops,wifi_link_up(),wifi_link_rssi(),n->replies,n->pings,
+      n->replies?n->ping_sum/n->replies:0,n->ping_max,n->down*8/ms,n->up*8/ms,n->echo_max);
+}
+// Counts are kept during timed work and printed afterwards.
+static struct wifi_counts wifi_saved[2];
+static unsigned wifi_ms[2];
+static uint64_t wifi_from;
+static void wifi_mark(int phase){
+    if(!esp_sdr_share_active())return;
+    struct wifi_counts n;
+    wifi_load_read(&n);
+    uint64_t now=sdr_cycles64();
+    if(phase>=0){wifi_saved[phase]=n;wifi_ms[phase]=(unsigned)((now-wifi_from)/240000);}
+    wifi_from=now;
+}
+static void wifi_print(void){
+    static const char *const names[]={"search","link"};
+    for(int i=0;i<2;i++)if(wifi_ms[i]){P("RAW WIFI %s",names[i]);wifi_report(&wifi_saved[i],wifi_ms[i]);wifi_ms[i]=0;}
+}
+static int prepare(bool wifi,unsigned options) {
     if(pairing_check())return -9;
+    if(wifi){
+        int rc=wifi_link_start(options);
+        P("RAW wifi rc=%d mhz=%u rssi=%d\n",rc,(unsigned)wifi_link_mhz(),wifi_link_rssi());
+        if(rc || esp_sdr_share_begin(wifi_link_mhz()))return -8;
+    }
     if(sdr_cycles_per_sec()!=240000000 || bt_id_packet(BT_LAP_GIAC,id)!=68)
         return -10;
     if(esp_sdr_init() || esp_sdr_rx_set_lpf(0) || esp_sdr_rx_set_gain(gain) ||
@@ -70,7 +98,69 @@ static int prepare(void) {
     if(bt_tx_stage(id,68,tx[0],&t) || t.power_step || !t.air_cycles ||
        t.air_cycles>100*240 || tx[7]!=2402 || rx[7]!=2452)return -13;
     P("RAW staged samples=%u air_cycles=%u step=0\n",(unsigned)t.total_samples,(unsigned)t.air_cycles);
+    if(wifi){
+        // Learn every channel now. Later retunes only restore PLL registers.
+        for(unsigned mhz=2402;mhz<=2480;mhz++)if(esp_sdr_set_freq(mhz))return -12;
+        esp_sdr_fastlock_set_settle(18);
+        esp_sdr_share_give();
+    }
     return 0;
+}
+
+// Wi-Fi alone, then reception and transmission in slots that repeat every
+// 3.75 ms as HV3 does. The last mode waits longer for Wi-Fi's own frame to end.
+static void share_trial(const char *host){
+    static const char *const names[]={"wifi","receive","exchange","shared"};
+    enum { LEAD=230, PERIOD=3750 };
+    uint8_t a[6],own[68];
+    if(esp_read_mac(a,ESP_MAC_BT)!=ESP_OK)return;
+    bt_id_packet((a[3]<<16)|(a[4]<<8)|a[5],own);    // our own address. Nobody answers it.
+    wifi_load_start(host);
+    sdr_sleep_ms(500);
+    for(unsigned mode=0;mode<4;mode+=3)for(int way=0;way<4;way++){
+        const unsigned lead=LEAD+(mode==3?ESP_SDR_SHARE_GUARD_US:0);
+        unsigned slots=0,late=0,errors=0,strong=0,tune=0,give=0,level=0;
+        struct wifi_counts n;
+        wifi_load_mode(way);
+        sdr_sleep_ms(300);
+        wifi_load_read(&n);
+        uint64_t begin=sdr_cycles64(),at=begin+5000*240;
+        for(;sdr_cycles64()-begin<3000000ULL*240;at+=PERIOD*240){
+            unsigned mhz=2402+(slots*37)%79;
+            struct bt_tx_report t={0};
+            slots++;
+            if(!mode){while(sdr_cycles64()<at)sdr_sleep_ms(1);continue;}
+            if(mode>1 && bt_tx_stage(own,68,mhz,&t)){errors++;continue;}
+            while(sdr_cycles64()+lead*240<at){}
+            esp_sdr_share_take();
+            while(sdr_cycles64()+LEAD*240<at){}
+            if(sdr_cycles64()+(LEAD-20)*240>at){late++;esp_sdr_share_give();continue;}
+            uint64_t s=sdr_cycles64();
+            int rc=mode>1?bt_tx_send((uint32_t)at,2402+(slots*23)%79,&t):esp_sdr_set_freq(mhz);
+            if(rc || t.watchdog_fired)errors++;
+            unsigned us=(unsigned)((sdr_cycles64()-s)/240);
+            if(us>tune)tune=us;
+            struct esp_sdr_rx_burst b;
+            uint64_t armed=0;
+            if(esp_sdr_rx_capture_at(ESP_SDR_RATE_16MSPS,8960,&b,at+569*240,650,&armed))errors++;
+            else{
+                if(armed>at+575*240)late++;
+                unsigned m=br_magnitude(b.words,240);
+                level+=m;strong+=m>60;
+            }
+            s=sdr_cycles64();
+            esp_sdr_share_give();
+            us=(unsigned)((sdr_cycles64()-s)/240);
+            if(us>give)give=us;
+        }
+        unsigned ms=(unsigned)((sdr_cycles64()-begin)/240000);
+        wifi_load_read(&n);
+        P("RAW SHARE %s load=%d",names[mode],way);
+        wifi_report(&n,ms);
+        if(mode)P("RAW SHARE slots=%u late=%u errors=%u strong=%u level=%u tune_us=%u give_us=%u\n",
+          slots,late,errors,strong,level/slots,tune,give);
+    }
+    wifi_load_mode(0);
 }
 
 // One 68-bit inquiry per slot pair. Use the other half of the TX slot
@@ -89,6 +179,8 @@ static void probe(uint32_t wanted_class,const char *wanted) {
     unsigned sent=0,late=0,captured=0,sync=0,valid=0,verified=0,peak=0,lag=0;
     uint8_t bits[366];
     int rc=0;
+    esp_sdr_share_take();
+    sdr_busy_wait_us(ESP_SDR_SHARE_GUARD_US);
     uint64_t start=sdr_cycles64(),next=start;
     bool named=false;
     unsigned extended=0,audioHits=0;
@@ -98,6 +190,14 @@ static void probe(uint32_t wanted_class,const char *wanted) {
             static const int range_gains[]={30,40,30,40,20,40,30,40};
             gain=(scotest?range_gains:gains)[j/1024];
             if(esp_sdr_rx_set_gain(gain)){rc=-24;break;}
+        }
+        if(esp_sdr_share_active() && j && !(j%48)){
+            // 60 ms of inquiry, then 20 ms for Wi-Fi.
+            esp_sdr_share_give();
+            sdr_busy_wait_us(20000);
+            esp_sdr_share_take();
+            sdr_busy_wait_us(ESP_SDR_SHARE_GUARD_US);
+            next=sdr_cycles64()+200*240;
         }
         unsigned x=(j+(j>>5)*5)&31;
         struct bt_tx_report t={0};
@@ -218,6 +318,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     unsigned sent=0,ok=0,miss=0,worst=0,firstData=0,detach=0,peak=0;
     const uint32_t addr=((c->local.uap&15u)<<24)|c->local.lap;
     int rc=0;
+    wifi_mark(0);
     bool done=false;
     uint8_t bits[400],reply[382],data[27];
     struct lm_setup lm;
@@ -466,6 +567,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         if(lm.issue==7)break;
         if(lm.step==LM_ACCEPTED && !close)connected++;
         if(observe && !close){
+            if(esp_sdr_share_active())continue;     // three-phase listening is for the dedicated radio
             uint32_t rclk=(clk+2)&0xfffffff;
             if(esp_sdr_set_freq(2402+bt_hop_connection(addr,reply_hop_clock(clk,adapted)))){rc=-54;break;}
             struct esp_sdr_rx_burst probe;
@@ -517,8 +619,13 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         if(!len || bt_tx_stage(bits,len,2402+bt_hop_connection(addr,clk),&t) ||
            t.power_step!=expected_step() || t.air_cycles>400*240){rc=-50;break;}
         uint32_t freq=2402+bt_hop_connection(addr,reply_hop_clock(clk,adapted));
+        if(esp_sdr_share_active()){
+            while(sdr_cycles64()+(180+ESP_SDR_SHARE_GUARD_US)*240<at){}
+            esp_sdr_share_take();
+        }
         while(sdr_cycles64()+180*240<at){}
         if(sdr_cycles64()+110*240>=at){
+            esp_sdr_share_give();
             // A late voice slot costs one frame. Control PDUs stay queued.
             if(lm.sco_active && !close && ++late_tx<=64)continue;
             rc=-51;break;
@@ -547,6 +654,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         bool diagnostic=lm.sco_active;
         rc=esp_sdr_rx_capture_at(ESP_SDR_RATE_16MSPS,diagnostic?(long_trial && !talk_trial && h.type==voice_type?14400:8960):(width+22)*16,&b,
                                  at+(diagnostic?569:615)*240,650,&armed);
+        esp_sdr_share_give();
         if(rc)break;
         struct bt_header hdr;
         bool checked=false;
@@ -668,7 +776,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         // Alternate within each pair, reversing order every pair (ABBA).
         was_parked=false;
         unsigned pos=connected&3;
-        if(!done && s->phase==SSP_IDLE && lm.step==LM_ACCEPTED && us<2600 && (pos==1 || pos==2)){
+        if(!done && !esp_sdr_share_active() && s->phase==SSP_IDLE && lm.step==LM_ACCEPTED && us<2600 && (pos==1 || pos==2)){
             uint64_t before=sdr_cycles64();
             if(esp_sdr_set_freq(2462)){rc=-53;break;}
             uint64_t parked=sdr_cycles64();
@@ -681,6 +789,8 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             was_parked=true;
         }
     }
+    esp_sdr_share_give();
+    wifi_mark(1);
     print_trace(anchor);
     if(talk_trial){
         P("RAW TALK late_tx=%u started_ms=%u rx=%u of %u\n",late_tx,stats_sco.first_rx*15/4,stats_sco.received,
@@ -748,7 +858,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
       lm.step,lm.pages,!!(lm.host[0]&1),!!(lm.host[0]&8),!!(lm.controller[1]&1),lm.issue,lm.reason,connected);
     P("RAW gaps empty=%u crc=%u other=%u longest=%u peer_complete=%d names=%u\n",empty,bad,unmatched,peak_loss,lm.peer_complete,lm.names);
     P("RAW ext_req=%u ext_opcode=%u tables=%u loss_at=%u\n",lm.ext_requests,lm.ext_issue,lm.tables,loss_at);
-    P("RAW park_ch11=%u max_tune_us=%u min_before_tx_setup_us=%u wifi=off\n",parks,slowest,parks?least:0);
+    P("RAW park_ch11=%u max_tune_us=%u min_before_tx_setup_us=%u wifi=%s\n",parks,slowest,parks?least:0,esp_sdr_share_active()?"on":"off");
     P("RAW stay=%u/%u retune=%u/%u late_capture=%u other_header=%u loss_by_32",
         arm_good[0],arm_counts[0],arm_good[1],arm_counts[1],late_capture,other_header);
     for(unsigned i=0;i<(connected+31)/32;i++)P(" %u",block_loss[i]);
@@ -761,6 +871,8 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
 static void connect_trial(void) {
     uint8_t a[6],peer_id[68],my_id[68],packet[366];
     if(esp_read_mac(a,ESP_MAC_BT)!=ESP_OK)return;
+    esp_sdr_share_take();
+    sdr_busy_wait_us(ESP_SDR_SHARE_GUARD_US);
     if(scotest){
         if(resume && !refresh)gain=40;
         else if(discovery_level<45 && gain<40)gain+=10;
@@ -787,6 +899,16 @@ static void connect_trial(void) {
     while(br_plan(&c,&plan)){
         enum br_state state=c.state;
         bool page=state==BR_PAGE;
+        if(page && esp_sdr_share_active()){
+            // Leave Wi-Fi 20 ms in every 80 while nobody has answered.
+            if((c.elapsed>>6)%4==3){
+                esp_sdr_share_give();
+                while(sdr_cycles64()<start+(uint64_t)c.elapsed*75000){}
+                br_finish(&c,false,NULL);
+                continue;
+            }
+            esp_sdr_share_take();
+        }
         bool id_only=page || state==BR_FHS;
         // One ID per slot pair. Select alternating halves of the frequency
         // train but send at the first opportunity, leaving time for FHS.
@@ -863,7 +985,7 @@ static void connect_trial(void) {
         !!(c.remote_features[3]&128),!!(c.remote_features[6]&8));
 }
 
-static bool run(char **w,int n){
+static bool command(char **w,int n){
     if(n==1 && (!strcmp(w[0],"refresh") || !strcmp(w[0],"scofresh") || !strcmp(w[0],"freshlong") || !strcmp(w[0],"freshtalk") || !strcmp(w[0],"freshmax")) && ready && !used && bond_known()){
         max_trial=!strcmp(w[0],"freshmax");
         talk_trial=!strcmp(w[0],"freshtalk");
@@ -910,20 +1032,45 @@ static bool run(char **w,int n){
         pairing_end();
         return true;
     }
-    if(n!=1)return false;
-    if(!strcmp(w[0],"prepare") && !used && !ready){
-        int rc=prepare();
+    if(n==3 && !strcmp(w[0],"wifiset") && !used && !ready){
+        P("RAW wifiset rc=%d\n",wifi_link_save(w[1],w[2]));
+        return true;
+    }
+    if(n==3 && !strcmp(w[0],"wifiload") && ready && !used && esp_sdr_share_active()){
+        wifi_load_start(w[1]);
+        wifi_load_mode(atoi(w[2]));
+        return true;
+    }
+    if(!strcmp(w[0],"share") && n<=2 && ready && !used && esp_sdr_share_active()){
+        used=true;
+        share_trial(n==2?w[1]:NULL);
+        return true;
+    }
+    bool wifi=!strcmp(w[0],"wifiprepare");
+    if(((n==1 && !strcmp(w[0],"prepare")) || (n<=2 && wifi)) && !used && !ready){
+        int rc=prepare(wifi,n==2?atoi(w[1]):3);
         ready=!rc;
         used=!!rc;
         P("RAW prepare rc=%d\n",rc);
         return true;
     }
+    if(n!=1)return false;
     if(!strcmp(w[0],"inquire") && ready && !used){
         used=true;
         probe(0,NULL);
         return true;
     }
     return false;
+}
+static bool run(char **w,int n){
+    bool known=command(w,n);
+    if(esp_sdr_share_active()){
+        esp_sdr_share_give();
+        if(!wifi_ms[1])wifi_mark(0);
+        wifi_print();
+        wifi_mark(-1);
+    }
+    return known;
 }
 static void worker(void *arg) {
     static const struct lab_shell lab={"Classic-Headset-1",run};

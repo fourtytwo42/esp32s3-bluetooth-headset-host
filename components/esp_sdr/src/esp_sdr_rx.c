@@ -126,6 +126,17 @@ static void lpf_apply_locked(void)
 	lpf_forced = true;
 }
 
+void esp_sdr_rx_release(void)
+{
+	if (!lpf_forced) return;
+	regi2c_enter_critical();
+	for (unsigned int j = 0; j < ARRAY_SIZE(lpf_saved); j++) {
+		rom_chip_i2c_writeReg(BBTOP_BLOCK, BBTOP_HOST, BBTOP_LPF_REG + j, lpf_saved[j]);
+	}
+	regi2c_exit_critical();
+	lpf_forced = false;
+}
+
 int esp_sdr_rx_set_gain(int index)
 {
 	int ret;

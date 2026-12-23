@@ -134,6 +134,11 @@ int esp_sdr_bank_usage(uint32_t *usage);
 extern uint32_t esp_sdr_turn_settle_us;
 extern bool esp_sdr_turn_retune;
 
+/* A channel was learned through set_chanfreq() since the radio was last given back to Wi-Fi. */
+extern bool esp_sdr_relearned;
+/* Put the driver's analog receive filter back and forget it was forced. */
+void esp_sdr_rx_release(void);
+
 /* Front end to RX (after a retune or a transmission) or to TX, at the current gains; lock held. */
 void esp_sdr_rx_prepare(void);
 /* Re-force a fixed receive gain last applied more than 20 ms ago; lock held. Returns whether it did. */

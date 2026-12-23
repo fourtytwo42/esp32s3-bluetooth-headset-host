@@ -13,6 +13,7 @@
 #include "rx_lo.h"
 
 #include "esp_sdr_priv.h"
+#include <esp_sdr/esp_sdr_share.h>
 
 /* One physical LO selector feeds both mixers; named for the transmit side. */
 #define tx_lo_select rx_lo_select
@@ -37,8 +38,27 @@ static const struct {
 static int tx_gain_index = TX_GAIN_DEFAULT_INDEX;
 
 /* Ladder step 0 (weakest) .. TX_GAIN_INDEX_MAX into gain memory slot 0. */
+/* Gain memory holds 16 Wi-Fi slots, then 16 Bluetooth ones. force_tx_gain() overwrites Wi-Fi's, so a shared
+ * radio transmits from the Bluetooth slots instead and leaves Wi-Fi's power table alone. */
+#define TX_BT_SLOT 16U
+extern void force_ble_tx_gain(unsigned int gain, unsigned int bb, int dig);
+extern uint8_t phy_param[];
+
 static void tx_gain_apply(int step)
 {
+	if (esp_sdr_share_active()) {
+		static int loaded = -1;
+
+		if (loaded == step) return;
+		/* Both flags stop the vendor code from setting power itself. Wi-Fi still needs that. */
+		const uint8_t fixed = phy_param[153], ble = phy_param[157];
+		force_ble_tx_gain(tx_ladder[TX_GAIN_INDEX_MAX - step].gain,
+				  tx_ladder[TX_GAIN_INDEX_MAX - step].bb, 0);
+		phy_param[153] = fixed;
+		phy_param[157] = ble;
+		loaded = step;
+		return;
+	}
 	force_tx_gain(tx_ladder[TX_GAIN_INDEX_MAX - step].gain,
 		      tx_ladder[TX_GAIN_INDEX_MAX - step].bb, 0);
 }
@@ -64,7 +84,7 @@ void esp_sdr_tx_front_end(void)
 	tx_lo_select(esp_sdr_lo_divided());
 	regi2c_exit_critical();
 	/* Without a frame in flight the MAC never enables TX on its own. */
-	force_txon_mode(1, 0, 0);
+	force_txon_mode(1, 0, esp_sdr_share_active() ? TX_BT_SLOT : 0U);
 }
 
 int esp_sdr_tx_set_gain(int index)

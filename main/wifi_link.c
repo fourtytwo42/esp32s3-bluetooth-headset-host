@@ -1,0 +1,204 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include "wifi_link.h"
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+#include <errno.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/event_groups.h"
+#include "freertos/task.h"
+#include "esp_event.h"
+#include "esp_netif.h"
+#include "esp_timer.h"
+#include "esp_wifi.h"
+#include "lwip/sockets.h"
+#include "lwip/inet.h"
+#include "ping/ping_sock.h"
+#include "nvs.h"
+#include "sdr_os.h"
+
+#define SPACE "br_wifi"
+enum { UP=1, FAILED=2 };
+static EventGroupHandle_t events;
+static volatile bool wanted,up;
+static volatile unsigned drops;
+static uint32_t gateway;
+
+static void on_event(void *arg,esp_event_base_t base,int32_t id,void *data){
+    if(base==WIFI_EVENT && id==WIFI_EVENT_STA_DISCONNECTED){
+        if(up)drops++;
+        up=false;
+        if(wanted)esp_wifi_connect();
+        else xEventGroupSetBits(events,FAILED);
+    }else if(base==IP_EVENT && id==IP_EVENT_STA_GOT_IP){
+        gateway=((ip_event_got_ip_t *)data)->ip_info.gw.addr;
+        up=true;
+        xEventGroupSetBits(events,UP);
+    }
+}
+static bool load(nvs_handle_t h,int i,wifi_config_t *c){
+    char key[12];
+    size_t n=sizeof c->sta.ssid;
+    char name[33],pass[65];
+    memset(c,0,sizeof *c);
+    snprintf(key,sizeof key,i?"ssid%d":"ssid",i);
+    n=sizeof name;
+    if(nvs_get_str(h,key,name,&n)!=ESP_OK || n<2)return false;
+    snprintf(key,sizeof key,i?"password%d":"password",i);
+    n=sizeof pass;
+    if(nvs_get_str(h,key,pass,&n)!=ESP_OK)return false;
+    memcpy(c->sta.ssid,name,strnlen(name,32));
+    memcpy(c->sta.password,pass,strnlen(pass,64));
+    memset(pass,0,sizeof pass);
+    return true;
+}
+int wifi_link_save(const char *ssid,const char *password){
+    nvs_handle_t h;
+    size_t n=0;
+    if(!*ssid || strlen(ssid)>32 || strlen(password)>64)return -EINVAL;
+    if(nvs_open(SPACE,NVS_READWRITE,&h)!=ESP_OK)return -EIO;
+    // Never replace a network that is already there.
+    int rc=nvs_get_str(h,"ssid",NULL,&n)==ESP_ERR_NVS_NOT_FOUND?0:-EEXIST;
+    if(!rc && (nvs_set_str(h,"ssid",ssid)!=ESP_OK || nvs_set_str(h,"password",password)!=ESP_OK ||
+       nvs_commit(h)!=ESP_OK))rc=-EIO;
+    nvs_close(h);
+    return rc;
+}
+int wifi_link_start(unsigned options){
+    nvs_handle_t h;
+    if(nvs_open(SPACE,NVS_READONLY,&h)!=ESP_OK)return -ENOENT;
+    int rc=-ENOTCONN;
+    events=xEventGroupCreate();
+    wifi_init_config_t init=WIFI_INIT_CONFIG_DEFAULT();
+    init.nvs_enable=0;      // leave the driver's own NVS records alone
+    if(options&2)init.ampdu_rx_enable=init.ampdu_tx_enable=0;
+    if(!events || esp_netif_init()!=ESP_OK || esp_event_loop_create_default()!=ESP_OK ||
+       !esp_netif_create_default_wifi_sta() || esp_wifi_init(&init)!=ESP_OK ||
+       esp_wifi_set_storage(WIFI_STORAGE_RAM)!=ESP_OK ||
+       esp_event_handler_register(WIFI_EVENT,ESP_EVENT_ANY_ID,on_event,NULL)!=ESP_OK ||
+       esp_event_handler_register(IP_EVENT,IP_EVENT_STA_GOT_IP,on_event,NULL)!=ESP_OK ||
+       esp_wifi_set_mode(WIFI_MODE_STA)!=ESP_OK ||
+       ((options&1) && esp_wifi_config_11b_rate(WIFI_IF_STA,true)!=ESP_OK) || esp_wifi_start()!=ESP_OK ||
+       esp_wifi_set_bandwidth(WIFI_IF_STA,WIFI_BW20)!=ESP_OK ||
+       esp_wifi_set_ps(WIFI_PS_NONE)!=ESP_OK){
+        nvs_close(h);
+        return -EIO;
+    }
+    for(int i=0;i<10 && rc;i++){
+        wifi_config_t c;
+        if(!load(h,i,&c))continue;
+        xEventGroupClearBits(events,UP|FAILED);
+        if(esp_wifi_set_config(WIFI_IF_STA,&c)==ESP_OK && esp_wifi_connect()==ESP_OK &&
+           (xEventGroupWaitBits(events,UP|FAILED,pdFALSE,pdFALSE,pdMS_TO_TICKS(12000))&UP))rc=0;
+        else esp_wifi_disconnect();
+        memset(&c,0,sizeof c);
+    }
+    nvs_close(h);
+    wanted=!rc;
+    return rc;
+}
+uint32_t wifi_link_mhz(void){
+    uint8_t first=0;
+    wifi_second_chan_t second;
+    if(esp_wifi_get_channel(&first,&second)!=ESP_OK || !first)return 0;
+    return first==14?2484:2407+5*first;
+}
+bool wifi_link_up(void){return up;}
+int wifi_link_rssi(void){
+    int rssi=0;
+    return esp_wifi_sta_get_rssi(&rssi)==ESP_OK?rssi:0;
+}
+
+static volatile int load_mode;
+static volatile unsigned moved[2],sent,got,sum,longest;
+static volatile unsigned echo_max;
+static struct sockaddr_in peer;
+static void ping_ok(esp_ping_handle_t h,void *arg){
+    uint32_t ms=0;
+    esp_ping_get_profile(h,ESP_PING_PROF_TIMEGAP,&ms,sizeof ms);
+    sent++;got++;sum+=ms;
+    if(ms>longest)longest=ms;
+}
+static void ping_lost(esp_ping_handle_t h,void *arg){sent++;}
+// One connection per direction. The peer reads the first byte to choose.
+static void stream(void *arg){
+    static uint8_t space[2][1460];
+    int up_dir=(int)(intptr_t)arg;
+    for(;;){
+        if(load_mode!=1+up_dir){vTaskDelay(pdMS_TO_TICKS(20));continue;}
+        int s=socket(AF_INET,SOCK_STREAM,0);
+        struct timeval wait={.tv_sec=1};
+        if(s<0){vTaskDelay(pdMS_TO_TICKS(200));continue;}
+        setsockopt(s,SOL_SOCKET,SO_RCVTIMEO,&wait,sizeof wait);
+        setsockopt(s,SOL_SOCKET,SO_SNDTIMEO,&wait,sizeof wait);
+        if(!connect(s,(struct sockaddr *)&peer,sizeof peer) && send(s,up_dir?"U":"D",1,0)==1){
+            while(load_mode==1+up_dir){
+                int n=up_dir?send(s,space[1],sizeof space[1],0):recv(s,space[0],sizeof space[0],0);
+                if(n>0)moved[up_dir]+=n;
+                else if(n==0 || (errno!=EAGAIN && errno!=EWOULDBLOCK))break;
+            }
+        }else vTaskDelay(pdMS_TO_TICKS(200));
+        close(s);
+    }
+}
+// 160 bytes every 20 ms. Each block starts with its send time.
+static void echo(void *arg){
+    static uint8_t out[160],in[160];
+    for(;;){
+        if(load_mode!=3){vTaskDelay(pdMS_TO_TICKS(20));continue;}
+        int s=socket(AF_INET,SOCK_STREAM,0),one=1;
+        unsigned have=0;
+        struct timeval wait={.tv_sec=1};
+        if(s<0){vTaskDelay(pdMS_TO_TICKS(200));continue;}
+        setsockopt(s,IPPROTO_TCP,TCP_NODELAY,&one,sizeof one);
+        setsockopt(s,SOL_SOCKET,SO_SNDTIMEO,&wait,sizeof wait);
+        if(!connect(s,(struct sockaddr *)&peer,sizeof peer) && send(s,"E",1,0)==1){
+            TickType_t last=xTaskGetTickCount();
+            while(load_mode==3){
+                uint32_t now=(uint32_t)(esp_timer_get_time()/1000);
+                memcpy(out,&now,4);
+                int n=send(s,out,sizeof out,0);
+                if(n!=sizeof out)break;
+                moved[1]+=n;
+                while((n=recv(s,in+have,sizeof in-have,MSG_DONTWAIT))>0){
+                    moved[0]+=n;have+=n;
+                    if(have==sizeof in){
+                        uint32_t then;
+                        memcpy(&then,in,4);
+                        now=(uint32_t)(esp_timer_get_time()/1000)-then;
+                        if(now>echo_max)echo_max=now;
+                        have=0;
+                    }
+                }
+                if(n==0 || (errno!=EAGAIN && errno!=EWOULDBLOCK))break;
+                vTaskDelayUntil(&last,pdMS_TO_TICKS(20));
+            }
+        }else vTaskDelay(pdMS_TO_TICKS(200));
+        close(s);
+    }
+}
+void wifi_load_mode(int mode){load_mode=mode;}
+void wifi_load_start(const char *host){
+    esp_ping_config_t c=ESP_PING_DEFAULT_CONFIG();
+    c.count=ESP_PING_COUNT_INFINITE;
+    c.interval_ms=50;
+    c.timeout_ms=1000;
+    c.interface=0;
+    ip_addr_set_ip4_u32(&c.target_addr,gateway);
+    esp_ping_callbacks_t cb={.on_ping_success=ping_ok,.on_ping_timeout=ping_lost};
+    esp_ping_handle_t h;
+    if(esp_ping_new_session(&c,&cb,&h)==ESP_OK)esp_ping_start(h);
+    peer=(struct sockaddr_in){.sin_family=AF_INET,.sin_port=htons(5201)};
+    if(host && inet_aton(host,&peer.sin_addr)){
+        xTaskCreatePinnedToCore(stream,"down",4096,(void *)0,5,NULL,0);
+        xTaskCreatePinnedToCore(stream,"up",4096,(void *)1,5,NULL,0);
+        xTaskCreatePinnedToCore(echo,"echo",4096,NULL,5,NULL,0);
+    }
+}
+void wifi_load_read(struct wifi_counts *o){
+    static unsigned old[3];
+    *o=(struct wifi_counts){.drops=drops-old[0],.pings=sent,.replies=got,.ping_sum=sum,.ping_max=longest,
+        .down=moved[0]-old[1],.up=moved[1]-old[2],.echo_max=echo_max};
+    old[0]+=o->drops;old[1]+=o->down;old[2]+=o->up;
+    sent=got=sum=longest=echo_max=0;
+}

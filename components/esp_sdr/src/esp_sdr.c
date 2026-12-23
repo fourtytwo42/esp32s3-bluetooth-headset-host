@@ -31,6 +31,7 @@ int32_t esp_sdr_corr_ppb;
 uint32_t esp_sdr_turn_settle_us = SDR_RETUNE_SETTLE_US;
 /* Channel bandwidth flag for the vendor tuning call, 0 = 20 MHz. */
 bool esp_sdr_turn_retune = true;
+bool esp_sdr_relearned;
 uint64_t esp_sdr_tx_on_at, esp_sdr_tx_off_at;
 
 static bool is_channel(uint32_t mhz)
@@ -181,6 +182,7 @@ void esp_sdr_tune(void)
 	regi2c_exit_critical();
 	if (g_fl.on && esp_sdr_pll_fast_restore(esp_sdr_freq_mhz) == 0) {
 	} else {
+		esp_sdr_relearned = true;
 		set_chanfreq(channel ? esp_sdr_freq_mhz : CAL_CHANNEL_MHZ, 0);
 		if (!channel) set_rf_freq_offset(0, plan.mhz, plan.offset_khz);
 		if (g_fl.on) {
