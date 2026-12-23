@@ -10,7 +10,10 @@ With `mix` before `air` the board sends CVSD audio. Name a .pcm file to record
 what the adapter's own decoder makes of it: 16-bit little-endian, 8 kHz. With
 `echo` instead, name a second .pcm file to speak. It repeats until the call ends.
 
-  air_peer.py [seconds] [output.json] [fixed step, or 0 when the board alternates] [speak.pcm]
+With `headset` as the last argument it can be found, and listens for 11.25 ms every
+1.28 s as headsets do, for the `airfind` command. Otherwise it listens all the time.
+
+  air_peer.py [seconds] [output.json] [fixed step, or 0 when the board alternates] [speak.pcm] [headset]
 """
 import collections, fcntl, json, select, socket, struct, sys, time
 
@@ -95,6 +98,9 @@ class Adapter:
 
 
 def main():
+    sparse = sys.argv[-1] == 'headset'
+    if sparse:
+        sys.argv.pop()
     seconds = float(sys.argv[1]) if len(sys.argv) > 1 else 60
     pcm = len(sys.argv) > 2 and sys.argv[2].endswith('.pcm')
     speech, spoken = open(sys.argv[4], 'rb').read() if pcm and len(sys.argv) > 4 else b'\0' * 960, 0
@@ -105,7 +111,9 @@ def main():
     hci.setup(3, 0x13, b'BR Bench Peer'.ljust(248, b'\0'))
     hci.setup(3, 0x56, b'\x01')                       # simple pairing
     hci.setup(3, 0x7A, b'\x00')                       # no Secure Connections: the board uses P-192
-    hci.setup(3, 0x1C, struct.pack('<HH', 0x90, 0x90))    # listen for pages all the time
+    listen = struct.pack('<HH', *((0x800, 0x12) if sparse else (0x90, 0x90)))
+    hci.setup(3, 0x1C, listen)                        # for pages, all the time unless told otherwise
+    hci.setup(3, 0x1E, listen)                        # and for searches
     hci.setup(3, 0x26, setting)                       # raw bits, or CVSD decoded to 16-bit samples
     # Listening sockets make the kernel accept both links.
     acl = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_SEQPACKET, socket.BTPROTO_L2CAP)
@@ -115,7 +123,7 @@ def main():
     sco.setsockopt(BLUETOOTH, VOICE, setting)
     sco.bind(b'00:00:00:00:00:00')
     sco.listen(1)
-    hci.setup(3, 0x1A, b'\x02')                       # connectable, not discoverable
+    hci.setup(3, 0x1A, b'\x03' if sparse else b'\x02')      # connectable, and discoverable if asked
     print('ready', flush=True)
     t0, link, voice, events = time.time(), None, None, []
     stream, flags, stamps = bytearray(), collections.Counter(), []

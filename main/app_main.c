@@ -52,7 +52,9 @@ static bool select_sco_power(void){
 }
 static struct bt_fhs audio;
 static uint64_t observed;
+static uint64_t wanted_peer;    // the address a search looks for
 static bool linked;             // the last page reached a connection
+static bool sweep_only;         // page without using the clock a search found
 static bool paged;
 static void connect_trial(void);
 static uint64_t addr48(const struct bt_fhs *f){
@@ -276,7 +278,7 @@ static void probe(uint32_t wanted_class,const char *wanted) {
         // The EIR capture reuses the FHS sample buffer.
         unsigned level=br_magnitude(b.words,20);
         if(refresh){
-            if(addr48(&f)!=bond_address())continue;
+            if(addr48(&f)!=wanted_peer)continue;
             discovery_level=level;
             audio=f;
             observed=target+625*240;
@@ -302,7 +304,7 @@ static void probe(uint32_t wanted_class,const char *wanted) {
         rc,sent,captured,late,peak,lag,sync,valid,verified);
     rx_report();
     if(wanted_class)P("RAW audio=%u extended=%u name_match=%d\n",audioHits,extended,named);
-    if(observed && ((refresh && addr48(&audio)==bond_address()) ||
+    if(observed && ((refresh && addr48(&audio)==wanted_peer) ||
        (named && audio.class_of_device==wanted_class)) && !rc && !paged){
         paged=true;
         connect_trial();
@@ -1170,7 +1172,7 @@ static void connect_trial(void) {
     esp_sdr_share_take();
     sdr_busy_wait_us(ESP_SDR_SHARE_GUARD_US);
     if(scotest){
-        if(air || (resume && !refresh))gain=40;
+        if((air || resume) && !refresh)gain=40;
         else if(discovery_level<45 && gain<40)gain+=10;
         else if(discovery_level>300 && gain>20)gain-=10;
     }else if((resume && !refresh) || gain>30)gain=20;
@@ -1185,10 +1187,10 @@ static void connect_trial(void) {
     esp_sdr_fastlock_set_settle(18);
     struct br_central c;
     uint64_t start=sdr_cycles64()+1200*240;
-    uint32_t estimated=air || (resume && !refresh)?0:((audio.clk27_2<<2)+(start-observed)/75000)&0xfffffff;
+    uint32_t estimated=(air || resume) && !refresh?0:((audio.clk27_2<<2)+(start-observed)/75000)&0xfffffff;
     if(!br_page(&c,&local,&audio,(start/300000*4)&0xfffffff,estimated,8192))return;
     c.raw_voice=air_raw();
-    c.focus=estimated!=0;
+    c.focus=estimated!=0 && !sweep_only;
     unsigned sends=0,first=0,second=0,replies=0,peak=0,late=0,setup=0;
     int missed=0,min_lead=1250;
     unsigned nulls=0,requests=0,types=0;
@@ -1285,7 +1287,16 @@ static void connect_trial(void) {
         !!(c.remote_features[3]&128),!!(c.remote_features[6]&8));
 }
 
+// One 10 s search often hears nothing from a headset that is ready. Go on until it answers.
+static void search(void){
+    for(unsigned i=0;i<SEARCHES && !linked;i++){
+        paged=false;observed=0;gain=30;
+        if(i && esp_sdr_rx_set_gain(gain))break;
+        probe(0,NULL);
+    }
+}
 static bool command(char **w,int n){
+    if(n==1 && !strcmp(w[0],"sweep") && ready && !used){sweep_only=true;P("RAW sweep\n");return true;}
     if(n==1 && !strcmp(w[0],"compare") && ready && !used){compare_rx=true;P("RAW compare\n");return true;}
     if(n==1 && !strcmp(w[0],"wide") && ready && !used){
         lpf_wide=true;
@@ -1315,12 +1326,8 @@ static bool command(char **w,int n){
         voice=calltest=scotest=max_trial || long_trial || !strcmp(w[0],"scofresh");
         if(!select_sco_power())return false;
         used=resume=refresh=true;
-        // One 10 s search often hears nothing from a headset that is ready. Go on until it answers.
-        for(unsigned i=0;i<SEARCHES && !linked;i++){
-            paged=false;observed=0;gain=30;
-            if(i && esp_sdr_rx_set_gain(gain))break;
-            probe(0,NULL);
-        }
+        wanted_peer=bond_address();
+        search();
         pairing_end();
         return true;
     }
@@ -1360,7 +1367,8 @@ static bool command(char **w,int n){
         return true;
     }
     // air <address> <step or 0>: call a bench peer directly. See tools/air_peer.py.
-    if(n==3 && !strcmp(w[0],"air") && ready && !used && strlen(w[1])==12 &&
+    // airfind does the same after searching for it, as with a headset.
+    if(n==3 && (!strcmp(w[0],"air") || !strcmp(w[0],"airfind")) && ready && !used && strlen(w[1])==12 &&
        strspn(w[1],"0123456789ABCDEFabcdef")==12 && atoi(w[2])>=0 && atoi(w[2])<=SCO_RF_STEP_MAX){
         uint64_t peer=strtoull(w[1],NULL,16);
         air_fixed=atoi(w[2]);
@@ -1369,7 +1377,10 @@ static bool command(char **w,int n){
         if(!select_sco_power())return false;
         audio=(struct bt_fhs){.nap=peer>>32,.uap=peer>>24,.lap=peer&0xffffff,.sr=1};
         used=paged=true;
-        connect_trial();
+        wanted_peer=peer;
+        refresh=!strcmp(w[0],"airfind");
+        if(refresh)search();
+        else connect_trial();
         pairing_end();
         return true;
     }
