@@ -645,7 +645,35 @@ in each of the three calls with automatic gain, 1,881 to 2,529 against 1,411 to 
 comparison within calls does not show that: 48 to 60 had about as many as 44, or
 fewer. Its count for 40 is not usable, because that group also holds the start of the call.
 
-**No headset has tried this change.**
+### Seventeenth call: a cleaner signal, still popping
+
+The `echo` trial with automatic gain, which settled at 60. The wearer: "still has some
+static, it's popping". 5,102 of 5,601 frames arrived whole. In the first
+recording 851 of 1,067 frames had no uncertain bit, against 606 in the call before
+and 714 in the one before that. Another 86 had no access code. 2 transmissions were late.
+
+### Which direction pops?
+
+A headset does not report what it misses. `echo,replay` plays the first recording
+twice. Faults at the same places both times are in the recording. Those that move
+arise on the way back. With the bench peer the two plays were bit-identical in
+most 20 ms windows, and differed in 3 to about 14 places.
+
+**The robot was almost out of time in every frame.** Of 3.75 ms, 2.9 ms were gone on
+average before the next frame was ready, and up to 3.7 ms. Each late frame is a gap in the
+playback. `RAW PACE` and `RAW LATE` show the timing.
+
+- The cipher now takes four clocks at a time. It gives the same
+  stream as the old one for 20,000 random packets and passes the specification's
+  examples. Frames are ready 0.35 ms sooner.
+- With that time, transmit setup starts 110 us earlier beside Wi-Fi.
+- 3 to 63 frames per call left late in the ten bench calls before. In the five calls with both
+  changes it was 0, 1, 1, 2 and 0, one of them inside a sound.
+- Incoming losses varied as before, 29 to 168 frames per call. Two of the five calls lost more than any
+  of the thirteen before them, 103 and 168. Wi-Fi traffic was slow in both. The cause is not known.
+
+The headset calls had only 2 to 8 late frames, so this is not likely to be
+all of the popping. **No headset has tried `replay` or these changes.**
 
 Before its audio opens, the headset answers about ten polls in a row and then
 misses about six, every 60 ms. This happens on all channels, with Wi-Fi on or
