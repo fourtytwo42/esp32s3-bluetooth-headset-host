@@ -96,7 +96,19 @@ The current parser accepts a single name token up to 26 bytes.
 | `voice` | Request a short voice test on the bonded link. Keep the headset off your ears. |
 | `calltest` | Repeat the bonded test with simulated outgoing call indicators. No number is dialed. Keep the headset off your ears. |
 | `scotest` | Use the same simulated session on a bonded HV3-capable headset, with eSCO disabled. Keep the headset off your ears. |
+| `hv2` | Request HV2 with 20-byte CVSD frames every 2.5 ms on a bonded headset that supports it. No gain request. Keep the headset off your ears. |
 | `scofresh` | Refresh the saved peer's clock via inquiry before `scotest`. Requires a discoverable peer. Keep the headset off your ears. |
+| `scomax` | Off-ear test only. Requests maximum HFP speaker gain during one bonded SCO test. |
+| `freshmax` | Off-ear test only. Refresh the saved peer's clock before `scomax`. |
+| `repairmax CLASS NAME` | Off-ear test only. Same-peer repair followed by the maximum gain trial. |
+
+**Remove the headset before any audio trial.** Only the three explicit
+maximum gain commands request level 15. They require remote volume support
+and an actual gain report from the headset. The gateway queues the prior
+gain again after the tones. A dropped link may leave the headset at
+maximum. Check its volume before wearing it again. The two `queued`
+counters describe local requests. They cannot confirm the physical level.
+The generated PCM and microphone gain are unchanged.
 
 Look for `stored=1` on pairing. Then use `reset`, `prepare`, `resume`.
 The useful control milestones are `encryption stage=6` and `hfp=5`.

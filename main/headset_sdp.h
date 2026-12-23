@@ -23,6 +23,7 @@ struct sdp_client {
     bool echo;
 };
 bool rf_local_event(struct sdp_client *c,bool end);
+bool rf_speaker(struct sdp_client *c,unsigned value);
 bool rf_send(struct sdp_client *c,const uint8_t *frame,unsigned n);
 bool sdp_start(struct sdp_client *c);
 bool sdp_poll(struct sdp_client *c);

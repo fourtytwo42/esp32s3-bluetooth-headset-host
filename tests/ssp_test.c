@@ -31,6 +31,25 @@ static void sco_trial(void){
         }
     }
     puts("SCO startup ACK, first slot and 640 consecutive frame positions passed");
+    struct sco_stats hv={.hv2=true};
+    struct acl_security test_sec={.phase=ENC_VERIFIED};
+    struct bt_header hv_h={.lt_addr=1,.flow=1};
+    uint8_t encoded[366];
+    for(unsigned i=0;i<640;i++){
+        uint32_t previous=(0xffff800+4*i)&0xfffffff;
+        struct lmp_packet setup=hv2_setup(previous);
+        assert(setup.p[4]==4 && setup.p[5]==1 && setup.p[6]==2);
+        unsigned anchor=setup.p[3];
+        uint32_t poll=(previous+hv2_delay(previous,anchor,true))&0xfffffff;
+        uint32_t voice=(poll+hv2_delay(poll,anchor,false))&0xfffffff;
+        assert(((poll>>1)&3)==(anchor+2)%4 && ((voice>>1)&3)==anchor);
+        assert(hv2_delay(voice,anchor,false)==8);
+        assert(sco_generate(&hv,&test_sec,0x123456,42,voice,&hv_h,encoded)==366 && hv_h.type==6);
+        encoded[126+i%240]^=1;
+        assert(sco_level(&hv,&test_sec,voice,42,encoded+126));
+    }
+    assert(hv.received==640 && hv.fec_fixed==640 && !hv.fec_bad && hv.sum[2]>hv.sum[0]*5);
+    puts("HV2 timing and 640 encrypted single-bit corrections passed");
     struct sco_stats a={0};
     struct acl_security sec={0};
     struct bt_header h={.lt_addr=1,.flow=1};

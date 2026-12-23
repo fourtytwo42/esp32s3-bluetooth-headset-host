@@ -149,6 +149,38 @@ central saw 59 control headers but no responses to 24 eSCO polls or
 96 EV3 transmissions. Both tests reached codec confirmation. These
 results rule out a missing AFH request as the sole explanation.
 
+### Range and volume
+
+The SCO commands use RF step 3 within the driver's 0–8 limit. Other
+commands stay at step 0. A direct SCO reconnect uses RX gain index 40.
+Discovery alternates gains and uses the matched FHS signal level to
+avoid always dropping to index 20. These are radio settings only.
+
+At about one foot the initial step-0 attempts missed the headset.
+With the new settings a saved-key trial completed, with 347 NULLs,
+one DH1 and no HV3 in 640 voice windows. Some attempts still timed out.
+The listener heard the connect and disconnect prompts only. The central
+requests detachment at the end of a successful diagnostic.
+
+In a separate off-ear run the headset reported 14/15. The gateway queued
+15, then 14 after both tone bursts. It also allowed two seconds after
+service readiness before the simulated call. The 640 outbound frames
+yielded 371 NULL, three DM1 and one DH1. None carried HV3. After both
+bursts, 47 passive windows across the three possible response phases
+yielded no access-code match. The listener heard only prompts.
+
+### HV2 comparison
+
+The optional `hv2` trial offers a four-slot interval and 20 CVSD bytes
+with rate 2/3 forward error correction. Host tests injected and corrected
+one bit error in each of 640 encrypted synthetic frames. The T10 advertised
+HV2, authenticated and completed the simulated call setup twice. Both
+requests used offset 0. Both returned LMP_NOT_ACCEPTED with
+[status 0x20](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/Core-54/out/en/architecture%2C-mixing%2C-and-conventions/controller-error-codes.html).
+This indicates an unsupported parameter without identifying which one.
+Neither attempt reached voice transmission. The `hv2 supported` field
+reports the advertised feature, not the negotiation result.
+
 For reproducible reports include the board, ESP-IDF revision, headset,
 transport, control counts and voice counters. Omit addresses, private keys,
 flash images, raw speech and unrelated serial logs.

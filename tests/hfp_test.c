@@ -66,6 +66,16 @@ int main(void){
     assert(ag_local_event(&a,false,match,"\r\n+CIEV: 3,3\r\n"));
     assert(ag_local_event(&a,false,match,"\r\n+CIEV: 2,1\r\n"));
     assert(ag_local_event(&a,false,match,"\r\n+CIEV: 3,0\r\n"));
+    assert(!ag_set_speaker(&a,15,match,"\r\n+VGS: 15\r\n"));
+    assert(ag_feed(&a,(const uint8_t *)"AT+VGS=7\r",9,match,"\r\nOK\r\n"));
+    assert(!ag_set_speaker(&a,16,match,NULL));
+    for(unsigned v=0;v<16;v++){
+        char want[20];
+        snprintf(want,sizeof want,"\r\n+VGS: %u\r\n",v);
+        assert(ag_set_speaker(&a,v,match,want) && a.speaker==7);
+    }
+    a.hf_features&=~16u;
+    assert(!ag_set_speaker(&a,15,match,"\r\n+VGS: 15\r\n"));
     assert(ag_feed(&a,(const uint8_t *)"AT+CLCC\r",8,match,"\r\n+CLCC: 1,0,0,0,0\r\n\r\nOK\r\n"));
     assert(ag_feed(&a,(const uint8_t *)"AT+CHUP\r",8,match,"\r\nOK\r\n") && a.hangup);
     assert(ag_local_event(&a,true,match,"\r\n+CIEV: 2,0\r\n"));

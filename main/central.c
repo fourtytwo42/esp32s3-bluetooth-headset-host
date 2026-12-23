@@ -88,7 +88,7 @@ bool br_plan(const struct br_central *c,struct br_round *r) {
     // No unsupported capabilities advertised in this lab build.
     const uint8_t pdu[9]={FEATURES_REQ<<1,
 #ifdef BRLAB_SSP_TRIAL
-        [1]=4,[2]=0x28,[3]=1,[4]=128,[6]=8,[7]=8,
+        [1]=4,[2]=0x38,[3]=1,[4]=128,[6]=8,[7]=8,
 #endif
         [8]=0x80};
     if(c->state==BR_FEATURES && !c->request_acked) {

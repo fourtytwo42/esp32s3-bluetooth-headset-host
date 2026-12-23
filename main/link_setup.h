@@ -9,7 +9,7 @@
 #include "secure_acl.h"
 static inline void lm_trial_features(uint8_t *data,unsigned page){
     data[3]=1;
-    if(!page){data[4]=4;data[5]=0x28;data[6]=1;data[7]=128;data[9]=8;data[10]=8;data[11]=128;}
+    if(!page){data[4]=4;data[5]=0x38;data[6]=1;data[7]=128;data[9]=8;data[10]=8;data[11]=128;}
     if(page==1)data[4]=1;
 }
 #endif
@@ -131,7 +131,7 @@ static inline void lm_rx(struct lm_setup *l,const struct bt_header *h,
         memset(l->queued,0,sizeof(l->queued));
         l->queued[0]=81;l->queued[8]=128;l->length=9;
 #ifdef BRLAB_SSP_TRIAL
-        l->queued[1]=4;l->queued[2]=0x28;l->queued[3]=1;l->queued[4]=128;l->queued[6]=8;l->queued[7]=8;
+        l->queued[1]=4;l->queued[2]=0x38;l->queued[3]=1;l->queued[4]=128;l->queued[6]=8;l->queued[7]=8;
 #endif
     }else if(l->step==LM_ACCEPTED && l->delivered && n==6 && p[0]==75){
         // Experimental host, no assigned manufacturer number.

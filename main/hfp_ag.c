@@ -23,6 +23,17 @@ static bool decimal(const char *v,unsigned limit,unsigned *out){
     *out=x;
     return true;
 }
+// Sending an indication is not a report from the headset. Keep the last
+// peer value separate so the caller can request restoration after a test.
+bool ag_set_speaker(struct hfp_ag *a,unsigned value,ag_emit emit,void *ctx){
+    if(!a || a->stage!=AG_READY || !(a->hf_features&16) || !a->speaker_known ||
+       !a->local_call || a->call_step!=4 || a->hangup || !emit || value>15)return false;
+    char line[]="\r\n+VGS: 00\r\n";
+    if(value<10)memmove(line+8,line+9,4);
+    else line[8]='1';
+    line[8+(value>=10)]='0'+value%10;
+    return emit(ctx,line);
+}
 // Synthetic outgoing call indicators for a local audio test only.
 bool ag_local_event(struct hfp_ag *a,bool end,ag_emit emit,void *ctx){
     static const char *const event[]={"\r\n+CIEV: 3,2\r\n","\r\n+CIEV: 3,3\r\n",
@@ -104,7 +115,7 @@ static const char *command(struct hfp_ag *a){
         return OK;
     }
     if(!strncmp(s,"AT+VGS=",7) && decimal(s+7,15,&v)){
-        a->speaker=v;return OK;
+        a->speaker=v;a->speaker_known=true;return OK;
     }
     if(!strncmp(s,"AT+VGM=",7) && decimal(s+7,15,&v)){
         a->mic=v;return OK;

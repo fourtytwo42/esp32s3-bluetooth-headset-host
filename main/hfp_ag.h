@@ -8,7 +8,7 @@ struct hfp_ag {
     enum ag_stage stage;
     bool events,discard,assistant;
     bool negotiate,cvsd,selecting,selected;
-    bool local_call,hangup;
+    bool local_call,hangup,speaker_known;
     uint8_t call_step;
     uint8_t requests;
     uint16_t hf_features;
@@ -21,4 +21,5 @@ bool ag_open(struct hfp_ag *ag,bool authenticated,bool encrypted,bool owner_appr
 // Deliver only complete response records. Callback must copy or consume before returning.
 typedef bool (*ag_emit)(void *,const char *);
 bool ag_local_event(struct hfp_ag *a,bool end,ag_emit emit,void *ctx);
+bool ag_set_speaker(struct hfp_ag *a,unsigned value,ag_emit emit,void *ctx);
 bool ag_feed(struct hfp_ag *ag,const uint8_t *p,size_t n,ag_emit emit,void *ctx);

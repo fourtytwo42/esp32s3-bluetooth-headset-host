@@ -27,12 +27,21 @@ static inline unsigned sco_slot(uint32_t clock,unsigned init){
 static inline unsigned sco_align(unsigned current,unsigned desired){
     return 2*((desired+6-current)%6);
 }
-// One HV3 or EV3 CVSD transport on an encrypted BR connection.
+// HV2 uses four slots per frame. Keep the interleaved pair free for ACL.
+static inline unsigned hv2_delay(uint32_t previous,unsigned anchor,bool control){
+    unsigned target=(anchor+(control?2:0))%4;
+    return 8+2*((target+4-((previous>>1)&3))%4);
+}
+static inline struct lmp_packet hv2_setup(uint32_t clk){
+    return (struct lmp_packet){7,{43<<1,1,clk>>27?2:0,(clk>>1)&3,4,1,2}};
+}
+// One HV2, HV3 or EV3 CVSD transport on an encrypted BR connection.
 struct sco_stats {
     struct cvsd tx,rx;
     unsigned sent,received,peak,sum[4],frames[4],runs;
     unsigned bins[8];
-    bool ev,ack,short_ev;
+    bool ev,ack,short_ev,hv2;
+    unsigned fec_bad,fec_fixed;
     unsigned crc_errors,sequence;
 };
 static inline struct lmp_packet sco_setup(uint32_t clk){
@@ -51,12 +60,12 @@ static inline struct lmp_packet esco_short_setup(uint32_t clk){
 }
 static inline size_t sco_generate(struct sco_stats *a,const struct acl_security *sec,
                      uint32_t lap,uint8_t uap,uint32_t clk,struct bt_header *h,uint8_t *bits){
-    if(sec->phase!=ENC_VERIFIED)return 0;
-    h->type=7;
+    if(sec->phase!=ENC_VERIFIED || (a->ev && a->hv2))return 0;
+    h->type=a->hv2?6:7;
     if(a->ev){h->lt_addr=VOICE_ADDR;h->seqn=a->sequence&1;h->arqn=a->ack;}
     if(bt_encode_packet(lap,uap,(clk>>1)&63,h,NULL,0,NULL,0,bits)!=126)return 0;
     int16_t pcm[30]={0};
-    unsigned samples=a->ev && a->short_ev?20:30;
+    unsigned samples=a->hv2 || (a->ev && a->short_ev)?20:30;
     // Two short, quiet 1 kHz bursts at -36 dBFS. No microphone loopback.
     static const int16_t tone[8]={0,362,512,362,0,-362,-512,-362};
     if((a->sent>=344 && a->sent<408) || (a->sent>=472 && a->sent<536))
@@ -68,14 +77,27 @@ static inline size_t sco_generate(struct sco_stats *a,const struct acl_security 
     if(a->ev)bt_crc16(bits+126,samples*8,uap,bits+126+samples*8);
     if(!br_crypt_payload(sec->key,sec->addr,clk,bits+126,width))return 0;
     acl_whiten(bits+126,width,clk);
+    if(a->hv2){
+        uint8_t coded[240];
+        bt_fec23_encode(bits+126,160,coded);
+        memcpy(bits+126,coded,sizeof coded);
+        width=240;
+    }
     a->ack=false;
     a->sent++;
     return 126+width;
 }
 static inline bool sco_level(struct sco_stats *a,const struct acl_security *sec,
                              uint32_t clk,uint8_t uap,uint8_t *bits){
-    if(sec->phase!=ENC_VERIFIED)return false;
-    unsigned samples=a->ev && a->short_ev?20:30;
+    if(sec->phase!=ENC_VERIFIED || (a->ev && a->hv2))return false;
+    unsigned samples=a->hv2 || (a->ev && a->short_ev)?20:30;
+    if(a->hv2){
+        int fixed=0;
+        if(bt_fec23_decode(bits,240,bits,&fixed)){
+            a->fec_bad++;ssp_clear(bits,240);return true;
+        }
+        a->fec_fixed+=fixed;
+    }
     unsigned width=samples*8+(a->ev?16:0);
     acl_whiten(bits,width,clk);
     if(!br_crypt_payload(sec->key,sec->addr,clk,bits,width))return false;

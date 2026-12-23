@@ -59,6 +59,10 @@ bool rf_local_event(struct sdp_client *c,bool end){
     return c->verified_resume && c->rf.step==RF_DATA && !c->rf.used && !c->pending &&
            ag_local_event(&c->rf.ag,end,output,&c->rf);
 }
+bool rf_speaker(struct sdp_client *c,unsigned value){
+    return c->verified_resume && c->rf.step==RF_DATA && c->rf.credits &&
+           !c->rf.used && !c->pending && ag_set_speaker(&c->rf.ag,value,output,&c->rf);
+}
 bool rf_drain(struct sdp_client *c){
     struct rf_link *r=&c->rf;
     if(r->step<RF_MSC)return true;
