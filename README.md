@@ -7,9 +7,10 @@ USB carries console commands and counters. No PC Bluetooth stack, phone,
 cloud service, or companion application is required.
 
 **Status.** Two-way voice packets flow between the board and one test
-headset, with Wi-Fi off and, in one call so far, with Wi-Fi connected. The
-listener heard all five test tones in that call, **with static**. Nobody has
-judged speech yet. This is a radio development project for a dedicated bench board.
+headset, with Wi-Fi off and, in two calls so far, with Wi-Fi connected. The
+listener heard all five test tones in the first of those, **with static**.
+Skipping bad channels during a call is new and untested on a headset. Nobody
+has judged speech yet. This is a radio development project for a dedicated bench board.
 
 | Layer | Bench observation |
 | --- | --- |
@@ -130,7 +131,8 @@ All audio tests request CVSD when the headset negotiates codecs. Look for
 `selected=1` in that case. The test stops if the selection is unconfirmed.
 The simulated call tests negotiate adaptive hopping with all 79 channels
 when supported. Look for `ack=1`, `switched=1` and valid post-switch
-replies on the `afh_peer` line. The SCO test begins with one acknowledgment
+replies on the `afh_peer` line. The two-way tests then drop channels that
+lose voice. The `RAW MAP` lines show the effect. The SCO test begins with one acknowledgment
 poll. The `continuous` count measures outgoing frame scheduling.
 In all tests, `active=1` only means setup was accepted. Check the voice
 `rx` count and CRC results separately. The test can emit short tones and

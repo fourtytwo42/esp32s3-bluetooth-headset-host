@@ -83,6 +83,11 @@ Wi-Fi on the other core can delay your transmit setup past its start time. The
 send call then returns `-ETIME` and nothing goes out. Treat it as a missed
 slot and retry the same data.
 
+[channel_map.h](../main/channel_map.h) drops Bluetooth channels that lose
+voice, based on replies and not on the Wi-Fi channel. Our bench data did not
+show that avoiding the Wi-Fi channel alone would be enough. It needs a peer
+that supports adaptive hopping.
+
 ## Limits
 
 - Plan for a voice stream, not bulk transfers. Pause large downloads during a

@@ -13,7 +13,8 @@ leave the main goal unfinished.
 > `scotalk`, `freshtalk` or `repairtalk` for the two-way check. The
 > "First engineering task" below is complete. Open work is static
 > on received audio, intelligible speech, connection reliability, EV3 and
-> A2DP. One call has completed with Wi-Fi connected. See
+> A2DP. Two calls have completed with Wi-Fi connected. Skipping bad
+> channels during a call has not been tried on a headset. See
 > [Wi-Fi and Bluetooth](wifi-sharing.md). Statements below that Wi-Fi is
 > disabled describe the earlier trials.
 

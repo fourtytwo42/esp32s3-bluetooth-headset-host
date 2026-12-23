@@ -29,9 +29,39 @@ Such an exchange is now skipped and tried again.
 **The static is unexplained.** The headset sent `LMP_INCR_POWER_REQ` 7 times
 in this call and 10 times in the earlier Wi-Fi-off one. The central answered
 that it was at maximum power while at step 3 of its 0 to 8 range. It now moves
-one step per request and stays within that range. **This change has passed host
-tests only.** HV3 has no error correction, so a weak signal is a plausible
-cause.
+one step per request and stays within that range. HV3 has no error correction,
+so a weak signal is a plausible cause.
+
+### Second call: more power, and a band of bad channels
+
+The next `freshtalk` run raised its power from step 3 to step 8. The headset
+asked 13 times, so it still wanted more at the limit. The call completed with
+2,942 of 5,601 intervals (53%), 13 late transmit slots and an orderly removal.
+Wi-Fi did not disconnect and returned 555 of 564 pings, with 141 ms for the
+slowest echo. No listener report was recorded for this run. The two runs can't
+be compared for power alone, because the levels received from both the headset
+and the access point were lower from the start of the second one.
+
+Loss depended strongly on the channel in this run. These figures count traced
+voice intervals that had an access code:
+
+| Channels | 0-7 | 8-15 | 16-23 | 24-31 | 32-39 | 40-47 | 48-55 | 56-63 | 64-71 | 72-78 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Received | 92% | 88% | 90% | 77% | 62% | 32% | 9% | 13% | 47% | 73% |
+
+The first call had no such pattern. Wi-Fi was centred on Bluetooth channel 60
+in both. The missing intervals had little energy, which suggests a multipath
+null more than interference, but neither is proven.
+
+The central used to announce adaptive hopping with all 79 channels, which
+avoids nothing. [channel_map.h](../main/channel_map.h) now compares voice
+replies per channel every 400 frames. It drops channels that do clearly worse
+than the better ones, keeps at least 24, and tries dropped ones again later.
+In a replay of the recorded trace with a similar rule, the kept channels had
+74 to 91% in the next stretch, against 57 to 60% for all channels. In the
+steady part of the first call it dropped nothing. **This has passed host tests
+and that replay only.** Look for `RAW MAP` lines, which list the reply
+percentage of each window and every announced map.
 
 Before its audio opens, the headset answers about ten polls in a row and then
 misses about six, every 60 ms. This happens on all channels, with Wi-Fi on or
