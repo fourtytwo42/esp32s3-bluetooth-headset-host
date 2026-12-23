@@ -54,9 +54,9 @@ struct br_read {
     int match,mean,swing;       // start in groups, middle of the two tones, and half their distance
     uint8_t doubt[30];          // the same count for every 8 payload bits of an HV3 frame
 };
-static inline bool br_unsure(int v,int swing){
+static inline bool br_unsure(int v,int low,int high){
     const int size=v<0?-v:v;
-    return size<swing/3 || size/3>swing;
+    return size<low || size>high;
 }
 static inline int br_decide(const struct br_iq *d,unsigned g){      // g>=2
     const int32_t *i=d->i+g-2,*q=d->q+g-2;
@@ -104,10 +104,11 @@ static inline bool br_filtered_rx(const struct br_iq *d,unsigned slack,
     memcpy(out,expected,68);
     if(read)*read=(struct br_read){.match=match,.mean=mean,.swing=swing};
     unsigned near=0;
+    const int low=swing/3,high=3*swing;
     for(unsigned j=68;j<n;j++){
         const int v=br_decide(d,match+4*j)-mean;
         out[j]=v>0;
-        const bool unsure=br_unsure(v,swing);
+        const bool unsure=br_unsure(v,low,high);
         near+=unsure;
         if(read && j>=126 && j<366)read->doubt[(j-126)/8]+=unsure;
     }
@@ -133,8 +134,9 @@ static inline bool br_blind_rx(const struct br_iq *d,int match,int ratio,uint8_t
     }
     const int swing=size[7],mean=(int)((int64_t)swing*ratio/256);
     if(!swing)return false;
+    const int low=swing/3,high=3*swing;
     for(unsigned j=0;j<240;j++){
-        const bool unsure=br_unsure(v[j]-mean,swing);
+        const bool unsure=br_unsure(v[j]-mean,low,high);
         out[j]=v[j]>mean;read->weak+=unsure;read->doubt[j/8]+=unsure;
     }
     read->mean=mean;read->swing=swing;

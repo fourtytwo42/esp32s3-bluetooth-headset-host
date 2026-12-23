@@ -28,7 +28,10 @@
 #include <strings.h>
 #include <math.h>
 #include <errno.h>
+#include <stdatomic.h>
 #include <stdlib.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "lab_shell.h"
 
 #define P sdr_console_printf
@@ -418,6 +421,52 @@ static bool tx_skipped(int rc,const struct bt_tx_report *t){
     return rc==-ETIME && t->rc_fire==-ETIME && !t->rc_end && !t->watchdog_fired &&
            !t->session_over_limit && t->t_front_off>=t->t_front_on;
 }
+// Incoming sound goes to the core that runs Wi-Fi. This one only has time for the radio.
+enum { SOUND_QUEUE=32 };
+static struct {
+    struct sco_sound frame[SOUND_QUEUE];
+    atomic_uint in,out;
+    atomic_bool stop;
+    unsigned dropped,deepest;
+    struct sco_stats *stats;
+    TaskHandle_t task,owner;
+} sound;
+static void sound_task(void *arg){
+    (void)arg;
+    for(;;){
+        const unsigned at=atomic_load(&sound.out);
+        if(at!=atomic_load(&sound.in)){
+            struct sco_sound *f=&sound.frame[at%SOUND_QUEUE];
+            sco_decode(sound.stats,f);
+            ssp_clear(f,sizeof *f);
+            atomic_store(&sound.out,at+1);
+        }else if(atomic_load(&sound.stop))break;
+        else ulTaskNotifyTake(pdTRUE,1);
+    }
+    xTaskNotifyGive(sound.owner);
+    vTaskDelete(NULL);
+}
+static void sound_post(const struct sco_sound *f){
+    const unsigned at=atomic_load(&sound.in),depth=at-atomic_load(&sound.out);
+    if(depth>=SOUND_QUEUE){sound.dropped++;return;}
+    if(depth>sound.deepest)sound.deepest=depth;
+    sound.frame[at%SOUND_QUEUE]=*f;
+    atomic_store(&sound.in,at+1);
+}
+static bool sound_start(struct sco_stats *stats){
+    memset(&sound,0,sizeof sound);
+    sound.stats=stats;sound.owner=xTaskGetCurrentTaskHandle();
+    if(xTaskCreatePinnedToCore(sound_task,"sound",4096,NULL,6,&sound.task,0)!=pdPASS)return false;
+    stats->post=sound_post;
+    return true;
+}
+static void sound_stop(struct sco_stats *stats){
+    if(!stats->post)return;
+    atomic_store(&sound.stop,true);
+    ulTaskNotifyTake(pdTRUE,portMAX_DELAY);
+    stats->post=NULL;
+    ssp_clear(sound.frame,sizeof sound.frame);
+}
 static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac) {
     unsigned sent=0,ok=0,miss=0,worst=0,firstData=0,detach=0,peak=0;
     const uint32_t addr=((c->local.uap&15u)<<24)|c->local.lap;
@@ -471,6 +520,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     stats_sco.mix=mix_trial;
     stats_sco.air=air_raw();     // after `mix` or `echo`, send real CVSD audio
     stats_sco.echo=echo.ready?&echo:NULL;
+    if(talk_trial && !sound_start(&stats_sco))P("RAW sound task failed\n");
 #ifdef BRLAB_VOICE_CLIP
     stats_sco.clip=(const int16_t *)clip_start;
     stats_sco.clip_length=(size_t)(clip_end-clip_start)/2;
@@ -1089,6 +1139,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         }
     }
     esp_sdr_share_give();
+    sound_stop(&stats_sco);
     wifi_mark(1);
     print_trace(anchor);
     P("RAW late_tx=%u entry=%u begun=%u in_sound=%u polls_in_sound=%u slowest_begin_us=%u tx_step=%u\n",
@@ -1119,6 +1170,9 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             stats_sco.kept_samples[i],30*stats_sco.kept_frames[i],stats_sco.kept_wrong[i]);
         P("RAW KEPT lost=%u repairs=%u avg_us=%u peak_us=%u ratio=%d\n",stats_sco.lost_frames,repaired,
           repaired?repair_us/repaired:0,repair_peak,reply_ratio);
+        P("RAW SOUND dropped=%u deepest=%u\n",sound.dropped,sound.deepest);
+        for(unsigned i=0;i<3;i++)for(unsigned g=0;g<8;g++)if(stats_sco.trust[i][g][0])
+            P("RAW TRUST %s replaced=%u.. kept=%u wrong_bits=%u\n",names[i],4*g,stats_sco.trust[i][g][0],stats_sco.trust[i][g][1]);
         for(unsigned i=0;i<2;i++){
             P("RAW PREDICTED %s",i?"delayed":"on_time");
             for(unsigned j=0;j<9;j++)P(" %u",predicted[i][j]);
