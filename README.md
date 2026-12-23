@@ -102,6 +102,10 @@ Look for `stored=1` on pairing. Then use `reset`, `prepare`, `resume`.
 The useful control milestones are `encryption stage=6` and `hfp=5`.
 All audio tests request CVSD when the headset negotiates codecs. Look for
 `selected=1` in that case. The test stops if the selection is unconfirmed.
+The simulated call tests negotiate adaptive hopping with all 79 channels
+when supported. Look for `ack=1`, `switched=1` and valid post-switch
+replies on the `afh_peer` line. The SCO test begins with one acknowledgment
+poll. The `continuous` count measures outgoing frame scheduling.
 In all tests, `active=1` only means setup was accepted. Check the voice
 `rx` count and CRC results separately. The test can emit short tones and
 reports aggregate input levels. It does not record speech.

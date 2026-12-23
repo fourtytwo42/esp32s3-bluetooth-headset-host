@@ -9,6 +9,28 @@
 #include "headset_sdp.h"
 #include "headset_sco.h"
 static void sco_trial(void){
+    for(unsigned i=0;i<256;i++){
+        uint32_t req=((i&1?0x8000000u:0u)+4*i-256)&0xfffffff;
+        struct lmp_packet sw=sco_afh(req);
+        uint32_t instant=sw.p[1]|(sw.p[2]<<8)|(sw.p[3]<<16)|(sw.p[4]<<24);
+        assert(sw.n==16 && sw.p[0]==120 && sw.p[5]==1 && !(instant&1));
+        assert(((instant*2-req)&0xfffffff)==2*AFH_DELAY);
+        for(int j=6;j<15;j++)assert(sw.p[j]==255);
+        assert(sw.p[15]==127 && reply_hop_clock(req,true)==req);
+        assert(reply_hop_clock(req,false)==((req+2)&0xfffffff));
+        unsigned init=req>>27?2:0;
+        unsigned anchor=sco_slot(req+2*SCO_TURN,init);
+        for(unsigned retry=0;retry<4;retry++){
+            unsigned ticks=retry*SCO_PERIOD;
+            for(unsigned pos=0;pos<=640;pos++){
+                ticks+=sco_start_delay(pos);
+                unsigned slot=sco_slot(req+ticks,init);
+                assert(sco_align(slot,pos?anchor:(anchor+2)%6)==0);
+                assert(ticks==retry*SCO_PERIOD+(pos?16+12*(pos-1):8));
+            }
+        }
+    }
+    puts("SCO startup ACK, first slot and 640 consecutive frame positions passed");
     struct sco_stats a={0};
     struct acl_security sec={0};
     struct bt_header h={.lt_addr=1,.flow=1};

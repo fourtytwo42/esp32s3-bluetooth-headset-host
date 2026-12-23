@@ -95,8 +95,9 @@ confirm which slots the headset used or whether it decoded the payload.
   setting. This agrees with the proposal here. The lab has no working
   retransmission scheduler yet.
 * Following [Core Vol 2 Part B §8.6.2](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/Core-60/out/en/br-edr-controller/baseband-specification.html),
-  compare valid replies after POLL to receive-only windows at all
-  three slot-pair positions during the SCO test. A peripheral can send
+  [the earlier probe](https://github.com/fourtytwo42/esp32s3-classic-headset/tree/21911ffa0fcdf10a5734376000abf76902bbfc2f)
+  compared replies after POLL to receive-only windows at all
+  three slot-pair positions. A peripheral can send
   HV3 in a reserved slot even when the central is silent. A quiet window
   is inconclusive. Inspect the actual HV3 counts separately from NULLs.
 
@@ -112,10 +113,41 @@ two DM1 packets. The post-selection command mask included speaker gain.
 The listener heard a connection prompt only, without either test tone.
 
 These data do not isolate the failure to the headset or to the central.
-An incorrect slot offset alone appears less likely. The next comparison
-should check the transition from acknowledging LMP acceptance to the
-first synchronous slot, including the current 16-round control warmup.
+An incorrect slot offset alone appears less likely.
 The receiver also reported a PLL calibration delay before link setup.
+
+### SCO startup
+
+The SCO test now acknowledges acceptance with a single POLL and starts
+HV3 without a warmup, echo request or slot sweep. The target times are
+2.5 and 5 ms from the start of the transaction that returned acceptance.
+The first HV3 transmission should log `first_ticks=16` (312.5 us per tick).
+`gaps` counts departures from the 12-tick frame period between scheduled
+transmissions. `continuous` is the longest uninterrupted run of outgoing
+frames. Both counters describe the central's local schedule.
+
+The first completed fast-start trial used basic hopping. The POLL got a
+valid reply and the first voice transmission was scheduled at tick 16.
+An inbound speaker gain command led to one break. The remaining 589
+frames ran continuously. The listener heard nothing and the return
+windows contained 386 NULLs, one DH1 and no HV3.
+
+### Adaptive hopping comparison
+
+Simulated call tests request AHS(79) if the peer advertises peripheral
+AFH support. The request goes out after authentication and encryption,
+at an ACL-U frame boundary. A 480-slot delay precedes the switch. The
+response moves to the central's channel for that exchange. Header and
+payload clocks still advance to the peripheral's slot. The `voice`
+command retains the basic hopping path. AHS(79) keeps all channels in
+use and does not implement simultaneous Wi-Fi operation.
+
+The T10 acknowledged the switch. The SCO trial had 465 valid headers
+in 734 post-switch exchanges. During the 640 outbound voice frames the
+central saw 408 NULLs, one DH1 and no HV3. In a separate EV3 trial the
+central saw 59 control headers but no responses to 24 eSCO polls or
+96 EV3 transmissions. Both tests reached codec confirmation. These
+results rule out a missing AFH request as the sole explanation.
 
 For reproducible reports include the board, ESP-IDF revision, headset,
 transport, control counts and voice counters. Omit addresses, private keys,

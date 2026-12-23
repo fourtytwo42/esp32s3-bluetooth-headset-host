@@ -177,12 +177,16 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     bool ack_slot=false;
     unsigned acl_checks=0,acl_returns=0,voice_miss=0;
     unsigned listen_hits[3]={0},listen_voice[3]={0},control_phase=0;
-    unsigned sampled[3]={0},polled[3]={0},poll_hits[3]={0},poll_voice[3]={0};
     bool echo_sent=false;
     unsigned acl_acks=0,post_data=0,remove_wait=0,remove_ack=0;
     unsigned ev_polls=0,ev_poll_rx=0,ev_packets=0,ev_bad=0,first_ev=0;
     bool ev=!scotest && (c->remote_features[3]&128)!=0;
     unsigned anchor=0,off_slot=0;
+    bool afh_peer=(c->remote_features[4]&8)!=0,afh_ack=false,adapted=false;
+    unsigned switch_tick=0,adapted_tx=0,adapted_rx=0;
+    unsigned sco_init=0,accepted_tick=0,first_tick=0,last_tick=0,gaps=0;
+    unsigned ack_tx=0,ack_rx=0,first_ack=0,longest=0,run=0;
+    unsigned first_null=0,first_other=0,first_empty=0;
     unsigned data_llid[4]={0},first_control=0,first_cid=0;
     bool can_voice=voice && (resume || (persist && scotest && bond_known())) &&
                    (ev || (c->remote_features[1]&0x28)==0x28) && (c->remote_features[2]&1);
@@ -208,15 +212,14 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         // Leave the next exchange fast whenever a control reply is queued.
         if(k>1 && s->phase>SSP_IDLE && lm.delivered && !lm.length && !done &&
            !lm.sco_pending && !lm.sco_active && (!sd.started || !sd.pending))extra+=36;
-        bool observe=false,phase_poll=false;
+        bool observe=false;
         unsigned offset=0;
         // Verify control after LMP_ACCEPTED. If early EV3 attempts
         // fail, sample all three return phases without transmitting.
         if(lm.sco_active && !done){
             if(!voice_start)voice_start=k;
-            // Briefly maintain ACL while the headset starts its codec.
-            // After three unanswered voice packets, sample the ACL again.
-            // Allow at least 3.75 ms for radio turnaround on each path.
+            // Use a single POLL to ACK SCO setup before the first HV3.
+            // The separate eSCO diagnostic still probes return phases.
             unsigned pos=k-voice_start;
             // HV3 has no payload acknowledgement. Keep a responsive SCO
             // link alive for the two quiet bursts even if it returns NULL.
@@ -226,18 +229,13 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             bool probe=!lm.removing && lm.extended_voice && !stats_sco.short_ev && pos>=48 && pos<144 &&
                        !stats_sco.received && !voice_ack;
             observe=probe && (pos%4!=0);
-            bool poll=probe?!observe:(pos<16 || voice_miss>=3 || lm.removing || lm.length || sd.pending || sd.rf.used);
+            bool poll=probe?!observe:(pos<(scotest?1u:16u) || voice_miss>=3 || lm.removing || lm.length || sd.pending || sd.rf.used);
             offset=observe?(pos%4-1)*4:(poll?0:4);
-            // SCO uses the primary address. Compare a POLL against a
-            // receive-only interval at each phase, before the tone bursts.
-            if(scotest && !lm.removing && !lm.length && lm.delivered &&
-               !sd.pending && !sd.rf.used && !stats_sco.received && pos>=80 && pos<176){
-                phase_poll=!(pos&1);
-                observe=!phase_poll;
-                poll=phase_poll;
-                offset=4*(((pos-80)/2+1)%3);
-            }
-            if(stats_sco.short_ev){
+            if(scotest){
+                extra+=(int)sco_start_delay(pos)-SCO_PERIOD;
+                unsigned current=sco_slot(c->start+c->elapsed-4+12*k+extra,sco_init);
+                extra+=sco_align(current,poll?(anchor+2)%6:anchor);
+            }else if(stats_sco.short_ev){
                 // Reserve slot zero modulo four. Keep ACL on slot two.
                 unsigned phase=(c->start+c->elapsed-4+12*k+extra)&7;
                 if(phase!=(poll?4u:0u))extra+=k==voice_start?4:-4;
@@ -252,6 +250,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         }
         const uint32_t tick=c->elapsed-4+12*k+extra;
         const uint32_t clk=(c->start+tick)&0xfffffff;
+        if(switch_tick && tick>=switch_tick)adapted=true;
         const uint64_t at=start+(uint64_t)tick*75000;
         if(!done && !lm.sco_active && lm.step==LM_ACCEPTED && lm.delivered && !lm.length){
             struct lmp_packet out={0};
@@ -303,13 +302,29 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                             ag->selecting=true;
                         }
                         if(sd.failed || (sd.service && !sd.verified_resume && ++finish_polls>=6))done=true;
+                        else if(can_voice && calltest && afh_peer && !switch_tick && ag->stage==AG_READY &&
+                                sd.verified_resume && !sd.pending && !sd.rf.used && finish_polls>=6){
+                            // Stop ACL-U at a frame boundary. Reserve 300 ms for
+                            // the switch at the default poll interval.
+                            out=sco_afh(clk);
+                            switch_tick=tick+2*AFH_DELAY;
+                            lm.user_llid=0;
+                        }
+                        else if(switch_tick && !adapted){
+                            // Wait on the old sequence. Still receive and ACK control.
+                        }
                         else if(sd.rf.ag.stage==AG_READY && !sd.rf.used && !sd.pending &&
                                 ++finish_polls>=(persist?74:36) && !lm.sco_pending){
                             if(ag->negotiate && !ag->selected){
                                 if(finish_polls>=80)done=true;
                             }else if(can_voice && sd.verified_resume && sd.rf.step==RF_DATA && sd.rf_conf && sd.rf_req){
-                                uint32_t first=(clk+4)&0xfffffff;
+                                uint32_t first=(clk+(scotest?2*SCO_TURN:4))&0xfffffff;
                                 out=stats_sco.short_ev?esco_short_setup(first):(ev?esco_setup(first):sco_setup(first));
+                                if(scotest){
+                                    sco_init=clk>>27?2:0;
+                                    out.p[2]=sco_init;
+                                    out.p[3]=sco_slot(first,sco_init);
+                                }
                                 if(ev && calltest)out.p[5]=2;
                                 anchor=out.p[ev?5:3];
                                 lm.sco_pending=true;
@@ -328,7 +343,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             lm.user_llid=sdp_next(&sd,&out);
             lm_queue(&lm,&out);
         }
-        if(lm.sco_active && ack_slot && !echo_sent && lm.delivered && !lm.length && !done){
+        if(!scotest && lm.sco_active && ack_slot && !echo_sent && lm.delivered && !lm.length && !done){
             struct lmp_packet echo={10,{6,0,1,0,8,0x70,2,0,0x41,0x47}};
             lm.user_llid=2;lm_queue(&lm,&echo);echo_sent=true;
         }
@@ -360,9 +375,8 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         if(lm.issue==7)break;
         if(lm.step==LM_ACCEPTED && !close)connected++;
         if(observe && !close){
-            sampled[offset/4]++;
             uint32_t rclk=(clk+2)&0xfffffff;
-            if(esp_sdr_set_freq(2402+bt_hop_connection(addr,rclk))){rc=-54;break;}
+            if(esp_sdr_set_freq(2402+bt_hop_connection(addr,reply_hop_clock(clk,adapted)))){rc=-54;break;}
             struct esp_sdr_rx_burst probe;
             uint64_t armed=0;
             while(sdr_cycles64()<at+515*240){}
@@ -387,7 +401,8 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         struct bt_header h={.lt_addr=1,.type=n?BT_TYPE_DM1:BT_TYPE_POLL,
                             .flow=1,.arqn=lm.ack,.seqn=lm_tx_seq(&lm,n!=0)};
         size_t len;
-        if(lm.sco_active && !ack_slot && !stats_sco.short_ev && ((clk&0x7ffffff)>>1)%6!=anchor){
+        if(lm.sco_active && !ack_slot && !stats_sco.short_ev &&
+           (scotest?sco_slot(clk,sco_init):((clk&0x7ffffff)>>1)%6)!=anchor){
             off_slot++;rc=-55;break;
         }
         if(lm.sco_active && lm.extended_voice && !ack_slot){
@@ -410,7 +425,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         struct bt_tx_report t={0};
         if(!len || bt_tx_stage(bits,len,2402+bt_hop_connection(addr,clk),&t) ||
            t.power_step || t.air_cycles>400*240){rc=-50;break;}
-        uint32_t freq=2402+bt_hop_connection(addr,(clk+2)&0xfffffff);
+        uint32_t freq=2402+bt_hop_connection(addr,reply_hop_clock(clk,adapted));
         while(sdr_cycles64()+180*240<at){}
         if(sdr_cycles64()+110*240>=at){rc=-51;break;}
         rc=bt_tx_send((uint32_t)at,freq,&t);
@@ -418,6 +433,15 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
            t.t_front_off<t.t_front_on || t.session_us>630){rc=-52;break;}
         if(t.session_us>peak)peak=t.session_us;
         if(close){detach=1;break;}
+        if(scotest && lm.sco_active){
+            if(k==voice_start)ack_tx=h.arqn && h.type==BT_TYPE_POLL;
+            if(h.type==7){
+                if(!first_tick){first_tick=tick;first_ack=h.arqn;}
+                if(last_tick && tick-last_tick!=SCO_PERIOD){gaps++;run=0;}
+                last_tick=tick;
+                if(++run>longest)longest=run;
+            }
+        }
         sent++;
         struct esp_sdr_rx_burst b;
         uint64_t armed=0;
@@ -440,11 +464,13 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         }
         else empty++;
         if(diagnostic)br_measure(&windows[ack_slot?0:ev_poll?1:2],b.words,b.count,hit,sample,checked);
-        if(phase_poll && !n){
-            polled[offset/4]++;
-            if(checked && hdr.lt_addr==1){
-                poll_hits[offset/4]++;
-                poll_voice[offset/4]+=hdr.type==7;
+        if(adapted){adapted_tx++;adapted_rx+=checked && hdr.lt_addr==target;}
+        if(scotest && diagnostic){
+            if(k==voice_start)ack_rx=checked && hdr.lt_addr==1;
+            if(h.type==7 && stats_sco.sent<=32){
+                if(!checked || hdr.lt_addr!=1)first_empty++;
+                else if(hdr.type==BT_TYPE_NULL)first_null++;
+                else first_other++;
             }
         }
         if(diagnostic && ack_slot){
@@ -459,6 +485,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             if(checked && hdr.lt_addr!=target)other_header++;
         }
         if(checked && hdr.lt_addr==target){
+            if(switch_tick && !afh_ack && hdr.arqn && n==16 && !lm.user_llid && data[0]==(60<<1))afh_ack=true;
             if(ev_poll)ev_poll_rx++;
             if(lm.sco_active){
                 if(ack_slot){
@@ -508,7 +535,11 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                 }else{
                     lm.last=hdr.seqn;lm.ack=1;
                 }
-            }else lm_rx(&lm,&hdr,data,size);
+            }else{
+                bool before=lm.sco_active;
+                lm_rx(&lm,&hdr,data,size);
+                if(!before && lm.sco_active)accepted_tick=tick;
+            }
             // Default diagnostic mode never sends a final SSP acceptance.
             if(!persist && !resume && s->phase==SSP_KEY_READY){
                 ssp_clear(lm.queued,sizeof lm.queued);
@@ -544,9 +575,10 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         }
     }
     bool stored=persist && proof->phase==AUTH_FINISHED && lm.issue!=7 && bond_commit(s);
-    if(scotest)for(unsigned i=0;i<3;i++)
-        P("RAW SCO slot=%u poll=%u/%u hv3=%u passive=%u/%u hv3=%u\n",
-          (anchor+4+2*i)%6,poll_hits[i],polled[i],poll_voice[i],listen_hits[i],sampled[i],listen_voice[i]);
+    P("RAW SCO afh_peer=%d requested=%d ack=%d switched=%d replies=%u/%u\n",
+      afh_peer,switch_tick!=0,afh_ack,adapted,adapted_rx,adapted_tx);
+    if(scotest)P("RAW SCO startup poll_ack=%u reply=%u first_ticks=%u arqn=%u early_null=%u other=%u lost=%u gaps=%u continuous=%u\n",
+       ack_tx,ack_rx,first_tick?first_tick-accepted_tick:0,first_ack,first_null,first_other,first_empty,gaps,longest);
     for(unsigned i=0;i<4;i++){
         struct br_window *m=windows+i;
         unsigned n=m->total;
@@ -612,7 +644,7 @@ static void connect_trial(void) {
     if(esp_read_mac(a,ESP_MAC_BT)!=ESP_OK)return;
     // Discovery tries several gains. Direct paging has no prior discovery
     // to choose a gain, so start with the one used by the bond trial.
-    if(resume && !refresh){
+    if((resume && !refresh) || gain>30){
         gain=20;
         if(esp_sdr_rx_set_gain(gain))return;
     }

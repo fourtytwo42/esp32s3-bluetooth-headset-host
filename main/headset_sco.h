@@ -3,6 +3,30 @@
 #include "secure_acl.h"
 #include "cvsd.h"
 enum { VOICE_ADDR=2 };
+// Core Vol 2 Part C 4.1.4. Basic hopping until the agreed instant.
+// AHS(79) preserves the central's hop. Only the response frequency changes.
+enum { AFH_DELAY=480 };
+static inline struct lmp_packet sco_afh(uint32_t clk){
+    uint32_t when=((clk>>1)+AFH_DELAY)&0x7ffffff;
+    return (struct lmp_packet){16,{60<<1,when,when>>8,when>>16,when>>24,1,
+                         255,255,255,255,255,255,255,255,255,127}};
+}
+static inline uint32_t reply_hop_clock(uint32_t clk,bool afh){
+    return afh?clk:(clk+2)&0xfffffff;
+}
+// A tick is half of a 625 us slot. The first POLL acknowledges the
+// accepted PDU on the primary address. The two 4-slot turnarounds leave
+// room for single-bank RX, processing and TX in the next exchange.
+enum { SCO_TURN=8, SCO_PERIOD=12 };
+static inline unsigned sco_start_delay(unsigned position){
+    return position<2 ? SCO_TURN : SCO_PERIOD;
+}
+static inline unsigned sco_slot(uint32_t clock,unsigned init){
+    return (((clock^((init&2u)<<26))&0xfffffff)>>1)%6;
+}
+static inline unsigned sco_align(unsigned current,unsigned desired){
+    return 2*((desired+6-current)%6);
+}
 // One HV3 or EV3 CVSD transport on an encrypted BR connection.
 struct sco_stats {
     struct cvsd tx,rx;
