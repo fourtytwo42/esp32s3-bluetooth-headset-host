@@ -478,6 +478,38 @@ and 273 in two earlier ones. Two to five percent of the replies are still lost
 because Wi-Fi delays the capture too long. **No headset call has used the
 narrow filter yet.**
 
+### Finding and paging a headset beside Wi-Fi
+
+The next headset trials never opened a voice link. Fifteen of the eighteen pages
+did not lead to a connection. Searches found the headset 2 times in 16. In the three
+links that did start, 3 to 11% of the exchanges were answered. The wide and
+the narrow filter failed alike.
+
+| Cause | Change |
+| --- | --- |
+| A pause for Wi-Fi every 80 ms divides 1.28 s and 2.56 s, the intervals at which peers listen. A pause over one 11.25 ms window covered them all. | A pause every 86.25 ms. |
+| One ID per slot pair takes 20 ms for a train of 16 channels, longer than a window. | After a search, page the channel the peer's clock predicts, every 2.5 ms, and its two neighbours. |
+| A trial gave up after one 10 s search. | Up to four searches, each with its own page. |
+| Only voice slots used the channel filter. | Search, paging and setup use it too. |
+| Setup gave up after 1.5 s without progress, or 1.2 s of waiting for the codec answer. | Up to 6 s without a reply, and 9 s for the codec. |
+
+With `headset` as its last argument, `tools/air_peer.py` can be found by a
+search and listens only for 11.25 ms at a time. `airfind` searches for it, then
+calls. `answers` before `airfind` pages for 15 s without connecting and logs
+each answer. All with the bench peer:
+
+- Without Wi-Fi it answered 855 of 12,000 pages, on the predicted channel.
+- With Wi-Fi and the 80 ms pauses it answered none of 9,008. With the new
+  pauses it answered in each of three runs.
+- Full calls with Wi-Fi: 5 of 11 aimed pages connected before the change of
+  rhythm, and 1 of 5 sweeps. Afterwards 4 of 4 connected at the first page.
+- `compare` runs both decoders on the same captures. In setup the filter read
+  a reply in 209 of 271 exchanges, the plain
+  decoder in 171, all of them among the 209.
+
+Searching is still slow: 1 to 9 replies from all devices nearby in 10 s. This
+peer is strong and close. **No headset has been tried with these changes.**
+
 Before its audio opens, the headset answers about ten polls in a row and then
 misses about six, every 60 ms. This happens on all channels, with Wi-Fi on or
 off. It looks like the headset's own schedule and is not a measure of loss.
