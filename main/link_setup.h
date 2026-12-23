@@ -17,7 +17,8 @@ static inline void lm_trial_features(uint8_t *data,unsigned page){
 enum lm_step { LM_EXT1=1, LM_EXT2, LM_CONNECT, LM_ACCEPTED, LM_STOP };
 struct lm_setup {
     enum lm_step step;
-    uint8_t seq,last,ack,issue,reason,wait;
+    uint8_t seq,last,ack,issue,reason;
+    uint16_t wait;
     uint8_t host[8],controller[8],pages;
     bool delivered,peer_complete,local_complete;
     uint8_t queued[17],length;
