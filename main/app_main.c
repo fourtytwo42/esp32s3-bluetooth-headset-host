@@ -562,7 +562,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     unsigned gain_wait=0,gain_changes=0;
     // Where the time went before a transmission that left late, in us after the previous one.
     struct {uint16_t frame,armed,captured,next,ready,begin;} late_at[24];
-    unsigned late_n=0;
+    unsigned late_n=0,pace_n=0,pace_ready=0,pace_next=0,pace_peak=0;     // the same for all voice frames
     uint64_t mark_at=0,mark_armed=0,mark_captured=0,mark_next=0;
     unsigned usual=0,weak_n[10]={0},weak_found[10]={0},weak_clean[10]={0},weak_bits[10]={0};
     bool was_parked=false;
@@ -870,13 +870,18 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         if(!len || bt_tx_stage(bits,len,2402+channel,&t) ||
            t.power_step!=expected_step() || t.air_cycles>400*240){rc=-50;break;}
         uint32_t freq=2402+(adapted?channel:bt_hop_connection(addr,reply_hop_clock(clk,false)));
+        const uint64_t mark_ready=sdr_cycles64();
+        if(lm.sco_active && stats_sco.received && mark_at){
+            const unsigned ready=(unsigned)((mark_ready-mark_at)/240);
+            pace_n++;pace_ready+=ready;pace_next+=(unsigned)((mark_next-mark_at)/240);
+            if(ready>pace_peak && ready<3750)pace_peak=ready;
+        }
         // Already past the start time here means the previous exchange ran long.
         bool entry_late=sdr_cycles64()+(tx_lead(180)+(esp_sdr_share_active()?ESP_SDR_SHARE_GUARD_US:0))*240>at;
         if(esp_sdr_share_active()){
             while(sdr_cycles64()+(tx_lead(180)+ESP_SDR_SHARE_GUARD_US)*240<at){}
             esp_sdr_share_take();
         }
-        const uint64_t mark_ready=sdr_cycles64();
         while(sdr_cycles64()+tx_lead(180)*240<at){}
         rc=sdr_cycles64()+110*240>=at?-ETIME:bt_tx_send((uint32_t)at,freq,&t);
         unsigned begin=(unsigned)((t.t_begin_done-t.t_begin_start)/240);
@@ -1190,6 +1195,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     print_trace(anchor);
     for(unsigned i=0;i<late_n;i++)P("RAW LATE frame=%u armed=%u captured=%u next=%u ready=%u begin=%u\n",late_at[i].frame,
         late_at[i].armed,late_at[i].captured,late_at[i].next,late_at[i].ready,late_at[i].begin);
+    if(pace_n)P("RAW PACE n=%u processed_us=%u ready_us=%u ready_peak=%u\n",pace_n,pace_next/pace_n,pace_ready/pace_n,pace_peak);
     P("RAW late_tx=%u entry=%u begun=%u in_sound=%u polls_in_sound=%u slowest_begin_us=%u tx_step=%u\n",
       late_tx,late_entry,late_begin,late_sound,polls_in_sound,slowest_begin,lm.power);
     P("RAW POWER changes=%u",step_n);
