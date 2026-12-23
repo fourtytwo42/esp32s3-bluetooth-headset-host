@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#pragma once
+#include "ssp.h"
+#include "headset_rf.h"
+// Bounded, encrypted L2CAP basic-mode channels for SDP and RFCOMM.
+struct sdp_client {
+    bool started,local_ok,remote_ok,queried,failed;
+    uint16_t cid,received,needed;
+    uint8_t service,signal,reason,pending,head;
+    struct lmp_packet queue[12];
+    uint8_t llid[12],rx[676];
+    unsigned frames;
+    unsigned wait,features,attempt;
+    uint16_t peer_psm[3];
+    unsigned incoming;
+    uint16_t inbound;
+    uint8_t inbound_stage,search_type,searches;
+    bool inbound_conf,inbound_req;
+    uint16_t rf_cid;
+    bool rf_requested,rf_conf,rf_req,closing,closed,verified_resume;
+    struct rf_link rf;
+    bool assistant;
+    bool echo;
+};
+bool rf_send(struct sdp_client *c,const uint8_t *frame,unsigned n);
+bool sdp_start(struct sdp_client *c);
+bool sdp_poll(struct sdp_client *c);
+bool sdp_receive(struct sdp_client *c,unsigned llid,const uint8_t *data,size_t count);
+unsigned sdp_next(struct sdp_client *c,struct lmp_packet *packet);

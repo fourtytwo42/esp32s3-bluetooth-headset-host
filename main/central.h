@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#pragma once
+#include "bt_br/bt_bb.h"
+
+// Controller clock units are 312.5 us. All scheduled rounds begin at CLK[1:0]=0.
+// Each round has one or two ID opportunities, or a single normal packet.
+enum br_state { BR_IDLE, BR_INQUIRY, BR_FOUND, BR_PAGE, BR_FHS, BR_POLL,
+                BR_FEATURES, BR_FEATURE_ACK, BR_NEEDS_SECURITY, BR_TIMEOUT, BR_STOPPED };
+struct br_round {
+    uint32_t tick;                  // relative to the start of this operation
+    uint8_t count, tx[2], rx[2];    // 0..78, plus 2402 MHz
+    uint16_t length;
+    uint8_t bits[400];              // repeated when count == 2
+};
+struct br_rx {
+    uint32_t tick;
+    uint8_t channel;
+    const uint8_t *bits;
+    size_t length;
+};
+struct br_central {
+    enum br_state state;
+    struct bt_fhs local, peer;
+    uint32_t start, offset, elapsed, timeout, attempts;
+    uint8_t frozen, remote_features[8], remote_seq;
+    bool request_acked, response_ok;
+};
+bool br_inquiry(struct br_central *c,uint32_t clock,uint32_t timeout_slots);
+// Explicit selection of a previously discovered peer. Never page by display name.
+bool br_page(struct br_central *c,const struct bt_fhs *local,const struct bt_fhs *peer,
+             uint32_t clock,uint32_t estimated_peer_clock,uint32_t timeout_slots);
+bool br_plan(const struct br_central *c,struct br_round *r);
+// Predict FHS for either possible ID response before receiving it. This
+// never advances the link. Only br_finish can accept a matching reply.
+bool br_predict_fhs(const struct br_central *c,unsigned half,struct br_round *r);
+// Call exactly once for each planned round. NULL means no response.
+// 'sent' must be false if the radio could not be granted for this round.
+bool br_finish(struct br_central *c,bool sent,const struct br_rx *rx);
+void br_cancel(struct br_central *c);

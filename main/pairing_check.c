@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Local-only compatibility check of ESP-IDF's own TinyCrypt backend.
+// Never retains, exports or reuses material from the test.
+#include "bootloader_random.h"
+#include "esp_random.h"
+#include "esp_timer.h"
+#include "tinycrypt/ecc.h"
+#include "tinycrypt/ecc_dh.h"
+#include "tinycrypt/constants.h"
+#include "sdr_os.h"
+#include "ssp.h"
+#include "bond_store.h"
+#include <string.h>
+
+// Single connection per boot. Only the worker can read the private key
+// during ECDH. A release/acquire transition publishes the result.
+static struct ssp session;
+static uint8_t priv[24],peer[48],shared[24];
+static TaskHandle_t task;
+enum { DH_IDLE,DH_RUNNING,DH_OK,DH_FAILED };
+static unsigned state;
+static unsigned dh_us;
+static void agree(void *unused){
+    ulTaskNotifyTake(pdTRUE,portMAX_DELAY);
+    int64_t t=esp_timer_get_time();
+    uECC_Curve c=uECC_secp192r1();
+    bool ok=c && uECC_valid_public_key(peer,c)==0 &&
+        uECC_shared_secret(peer,priv,shared,c)==TC_CRYPTO_SUCCESS;
+    ssp_clear(priv,sizeof priv);
+    dh_us=(unsigned)(esp_timer_get_time()-t);
+    __atomic_store_n(&state,ok?DH_OK:DH_FAILED,__ATOMIC_RELEASE);
+    vTaskDelete(NULL);
+}
+void pairing_start_dh(void){
+    if(!task || __atomic_load_n(&state,__ATOMIC_ACQUIRE)!=DH_IDLE)return;
+    memcpy(peer,session.peer,48);
+    __atomic_store_n(&state,DH_RUNNING,__ATOMIC_RELEASE);
+    xTaskNotifyGive(task);
+}
+bool pairing_result(struct lmp_packet *out){
+    unsigned ready=__atomic_load_n(&state,__ATOMIC_ACQUIRE);
+    if(ready==DH_RUNNING || ready==DH_IDLE)return false;
+    ssp_finish_dh(&session,ready==DH_OK?shared:NULL,out);
+    ssp_clear(shared,sizeof shared);
+    return true;
+}
+void pairing_end(void){
+    unsigned phase=session.phase;
+    while(__atomic_load_n(&state,__ATOMIC_ACQUIRE)==DH_RUNNING)vTaskDelay(1);
+    if(task && __atomic_load_n(&state,__ATOMIC_ACQUIRE)==DH_IDLE)vTaskDelete(task);
+    task=NULL;
+    uECC_set_rng(NULL);
+    ssp_clear(priv,sizeof priv);
+    ssp_clear(shared,sizeof shared);
+    ssp_clear(&session,sizeof session);
+    bond_clear_ram();
+    sdr_console_printf("RAW SSP end phase=%u dh_us=%u\n",phase,dh_us);
+}
+struct ssp *pairing_session(void){return &session;}
+
+static int rng(uint8_t *dst,unsigned n) {
+    esp_fill_random(dst,n);
+    return 1;
+}
+static void erase_test(void *data,size_t n) {
+    volatile uint8_t *p=data;
+    while(n--)*p++=0;
+}
+int pairing_check(void) {
+    if(!ssp_kat())return -2;
+    struct {
+        uint8_t pub[2][48],key[2][24],shared[2][24];
+    } test={0};
+    const uECC_Curve curve=uECC_secp192r1();
+    int status=-1;
+    unsigned gen=0,dh=0;
+    // Only before SDR initialization. ADC and I2S are off.
+    bootloader_random_enable();
+    uECC_set_rng(rng);
+    if(!bond_prepare())goto cleanup;
+    sdr_console_printf("RAW auth vectors=ok saved_peer=%d\n",bond_known());
+    for(unsigned i=0;i<2;i++){
+        int64_t t=esp_timer_get_time();
+        if(!curve || uECC_make_key(test.pub[i],test.key[i],curve)!=TC_CRYPTO_SUCCESS ||
+           uECC_valid_public_key(test.pub[i],curve)<0)goto cleanup;
+        gen+=(unsigned)(esp_timer_get_time()-t);
+    }
+    for(unsigned i=0;i<2;i++){
+        int64_t t=esp_timer_get_time();
+        if(uECC_shared_secret(test.pub[1-i],test.key[i],test.shared[i],curve)!=TC_CRYPTO_SUCCESS)
+            goto cleanup;
+        dh+=(unsigned)(esp_timer_get_time()-t);
+    }
+    unsigned difference=0,nonzero=0;
+    for(unsigned j=0;j<24;j++) {
+        difference|=test.shared[0][j]^test.shared[1][j];
+        nonzero|=test.shared[0][j];
+    }
+    if(!difference && nonzero &&
+       uECC_make_key(session.pub,priv,curve)==TC_CRYPTO_SUCCESS &&
+       uECC_valid_public_key(session.pub,curve)==0){
+        esp_fill_random(session.nonce,sizeof session.nonce);
+        if(xTaskCreatePinnedToCore(agree,"ssp_dh",8192,NULL,4,&task,0)==pdPASS)status=0;
+    }
+cleanup:
+    if(status)pairing_end();
+    bootloader_random_disable();
+    erase_test(&test,sizeof(test));
+    sdr_console_printf("RAW local_pair_check rc=%d gen_pair_us=%u agreement_pair_us=%u\n",status,gen,dh);
+    return status;
+}

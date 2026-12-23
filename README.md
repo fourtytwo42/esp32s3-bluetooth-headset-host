@@ -1,0 +1,117 @@
+# ESP32-S3 Classic headset lab
+
+A standalone ESP-IDF experiment that uses the ESP32-S3 radio as a software
+Bluetooth Classic **Basic Rate central**. The board initiates a connection
+to a headset and implements the audio gateway side of Hands-Free Profile.
+USB carries console commands and counters. No PC Bluetooth stack, phone,
+cloud service, or companion application is required.
+
+**Current limit** — hands-free control works on the test headset. Bidirectional
+audio is unresolved. Wi-Fi is disabled throughout this firmware. This is a
+radio development project for a dedicated bench board.
+
+| Layer | Bench observation |
+| --- | --- |
+| Inquiry, paging and link setup | Discovered and connected to a T10 by name and class |
+| Pairing and reconnect | Secure Simple Pairing, mutual authentication and encrypted reconnect worked. The headset sometimes lost its bond after powering off. |
+| SDP and RFCOMM | Discovered the HFP channel dynamically and exchanged AT commands |
+| SCO and eSCO | Headset accepted setup. No valid incoming voice packets, speaker playback unconfirmed. |
+| Codec and payload tests | CVSD and encrypted voice frames pass synthetic loopback |
+
+These observations came from the development hardware. The generic port
+removes board-specific power control and uses its own partition table.
+See [bench notes](docs/bench.md) for measurements and open questions.
+
+## Build and test
+
+Use a dual-core ESP32-S3 development board with at least 4 MB of flash,
+native USB Serial/JTAG, and a working recovery path. The target runs at
+240 MHz. The radio driver reserves a single 64 KiB internal memory bank.
+Use ESP-IDF release/v6.1 with its TinyCrypt sources available.
+
+From an activated ESP-IDF environment, run
+
+```sh
+bash test.sh
+idf.py build
+```
+
+For a container build on Linux, run
+
+```sh
+docker run --rm --network none -v "$PWD:/project" -w /project \
+  espressif/idf:release-v6.1 bash -ec 'bash test.sh && idf.py build'
+```
+
+The host tests need Bash and a C11 compiler. Without `IDF_PATH`, the
+script runs the baseband, codec, link and HFP tests and reports the
+skipped TinyCrypt-dependent suite. Building alone never starts the radio.
+The first configure creates an installation-specific key in
+`.local/private_wrap.h`. Keep that file and all binaries private.
+
+## Try a bench session
+
+This example uses experimental PHY access. Use owned equipment in an
+appropriate RF test environment. Check the [partition layout](partitions.csv)
+before flashing. A full flash replaces the board's bootloader, partition
+table and application. Use a dedicated board and back it up first.
+
+```sh
+idf.py -p /dev/ttyACM0 flash monitor
+```
+
+Substitute the native USB serial port for your system. At the
+`headset>` prompt, enter one command per line. Each boot allows one
+bounded operation after `prepare`. Put the intended headset in pairing
+mode immediately before the pair command. For example, a T10 advertising
+class 0x240404 uses
+
+```text
+prepare
+pair 240404 T10
+```
+
+The example arguments are supplied at the console. Use your headset's
+actual six-digit hexadecimal class and complete advertised name.
+The current parser accepts a single name token up to 26 bytes.
+
+| Command | Purpose |
+| --- | --- |
+| `version` | Identify this console build |
+| `reset` | Restart before another trial |
+| `prepare` | Run local checks and initialize the radio |
+| `inquire` | Count discovery replies without connecting |
+| `headset CLASS NAME` | Exercise setup before saving a first bond, without committing one |
+| `pair CLASS NAME` | Authenticate and store the first matching peer |
+| `resume` | Use the stored peer and attempt encrypted HFP control |
+| `refresh` | Refresh the stored peer's clock through discovery |
+| `repair CLASS NAME` | Re-pair only the saved headset after fresh authentication |
+| `voice` | Request a short voice test on the bonded link. Keep the headset off your ears. |
+
+Look for `stored=1` on pairing. Then use `reset`, `prepare`, `resume`.
+The useful control milestones are `encryption stage=6` and `hfp=5`.
+For `voice`, `active=1` only means setup was accepted. Check the voice
+`rx` count and CRC results separately. The test can emit short tones and
+reports aggregate input levels. It does not record speech.
+
+## Security and scope
+
+The experimental implementation targets legacy BR/EDR SSP Just Works with
+P-192 and full-size link encryption. It declines peers requiring Secure
+Connections. Just Works provides no user-verified identity check. Pair in
+a controlled setting. The single stored peer record is sealed using
+AES-CCM in NVS. The firmware contains its wrapping key, so this design
+does not protect against full flash extraction. Losing the local key
+prevents a rebuild from reading the previous record.
+
+## Source map
+
+- [Scheduler and console](main/app_main.c) coordinate timed radio exchanges.
+- [Baseband](components/bt_br) and [SDR](components/esp_sdr) handle packet and radio operations.
+- [Link setup](main/link_setup.h), [pairing](main/ssp.c) and [bond storage](main/bond_store.c) manage session state.
+- [SDP](main/headset_sdp.c), [RFCOMM](main/headset_rf.c) and [HFP](main/hfp_ag.c) implement the control path.
+- [Voice transport](main/headset_sco.h) and [CVSD](main/cvsd.c) implement the experimental voice path.
+
+Based on [yu1745/esp32s3-classic-bt](https://github.com/yu1745/esp32s3-classic-bt/tree/74aadb3938120017b07fa8630664fa48ef27ea7b).
+See [NOTICE](NOTICE.md) for component provenance and [LICENSE](LICENSE)
+for the GNU Affero General Public License.

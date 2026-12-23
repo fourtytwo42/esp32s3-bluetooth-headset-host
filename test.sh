@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+set -euo pipefail
+cd "$(dirname "$0")"
+work="$(mktemp -d)"
+trap 'rm -f "$work"/{voice,central,hfp,security,sdkconfig.h,soc/soc_caps.h}; rmdir "$work/soc" "$work"' EXIT
+mkdir "$work/soc"
+flags=(-O2 -std=c11 -Wall -Wextra -Werror -Imain -Itests -Icomponents/bt_br/include)
+bb=components/bt_br/src
+"${CC:-cc}" "${flags[@]}" main/{voice_packet,voice_pcm,cvsd}.c tests/loopback.c \
+  "$bb"/{bt_bb,bt_rx,bt_gfsk}.c -lm -o "$work/voice"
+"$work/voice"
+"${CC:-cc}" "${flags[@]}" main/central.c tests/central_{trial,test}.c "$bb/bt_bb.c" -o "$work/central"
+"$work/central"
+"${CC:-cc}" "${flags[@]}" main/hfp_ag.c tests/hfp_test.c -o "$work/hfp"
+"$work/hfp"
+if [[ -z "${IDF_PATH:-}" ]]; then
+    echo 'ESP-IDF not active. Skipping the TinyCrypt-dependent suite.'
+    exit 0
+fi
+tc="$IDF_PATH/components/bt/common/tinycrypt"
+touch "$work/sdkconfig.h"
+echo '#define SOC_ECC_SUPPORTED 0' > "$work/soc/soc_caps.h"
+"${CC:-cc}" "${flags[@]}" -DBRLAB_SSP_TRIAL=1 -DuECC_SUPPORTS_secp192r1=1 \
+  -I"$work" -I"$tc/port" -I"$tc/include" main/{ssp,br_auth,br_cipher}.c tests/{ssp,br_auth}_test.c \
+  "$tc"/src/{hmac,sha256,utils,ecc,ecc_dh,aes_encrypt,ccm_mode}.c "$bb/bt_bb.c" \
+  main/{headset_sdp,headset_rf,hfp_ag,cvsd}.c -o "$work/security"
+"$work/security"

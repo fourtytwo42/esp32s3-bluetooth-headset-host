@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#pragma once
+#include "secure_acl.h"
+#include "cvsd.h"
+enum { VOICE_ADDR=5 };
+// One HV3 or EV3 CVSD transport on an encrypted BR connection.
+struct sco_stats {
+    struct cvsd tx,rx;
+    unsigned sent,received,peak,sum[4],frames[4],runs;
+    unsigned bins[8];
+    bool ev,ack,short_ev;
+    unsigned crc_errors,sequence;
+};
+static inline struct lmp_packet sco_setup(uint32_t clk){
+    // All control rounds share the same phase modulo six slots.
+    unsigned flags=clk>>27?2:0;
+    unsigned d=((clk&0x7ffffff)>>1)%6;
+    return (struct lmp_packet){7,{43<<1,1,flags,d,6,2,2}};
+}
+static inline struct lmp_packet esco_setup(uint32_t clk){
+    struct lmp_packet sco=sco_setup(clk);
+    // Anchor on even slot zero of the six-slot period.
+    return (struct lmp_packet){16,{254,12,1,VOICE_ADDR,sco.p[2],0,6,2,7,7,30,0,30,0,2,0}};
+}
+static inline struct lmp_packet esco_short_setup(uint32_t clk){
+    return (struct lmp_packet){16,{254,12,1,VOICE_ADDR,clk>>27?2:0,0,4,0,7,7,20,0,20,0,2,0}};
+}
+static inline size_t sco_generate(struct sco_stats *a,const struct acl_security *sec,
+                     uint32_t lap,uint8_t uap,uint32_t clk,struct bt_header *h,uint8_t *bits){
+    if(sec->phase!=ENC_VERIFIED)return 0;
+    h->type=7;
+    if(a->ev){h->lt_addr=VOICE_ADDR;h->seqn=a->sequence&1;h->arqn=a->ack;}
+    if(bt_encode_packet(lap,uap,(clk>>1)&63,h,NULL,0,NULL,0,bits)!=126)return 0;
+    int16_t pcm[30]={0};
+    unsigned samples=a->ev && a->short_ev?20:30;
+    // Two short, quiet 1 kHz bursts at -36 dBFS. No microphone loopback.
+    static const int16_t tone[8]={0,362,512,362,0,-362,-512,-362};
+    if((a->sent>=344 && a->sent<408) || (a->sent>=472 && a->sent<536))
+        for(unsigned i=0;i<samples;i++)pcm[i]=tone[(a->sent*samples+i)%8];
+    uint8_t octets[30];
+    cvsd_encode(&a->tx,pcm,octets,samples);
+    for(unsigned i=0;i<samples*8;i++)bits[126+i]=(octets[i/8]>>(i%8))&1;
+    unsigned width=samples*8+(a->ev?16:0);
+    if(a->ev)bt_crc16(bits+126,samples*8,uap,bits+126+samples*8);
+    if(!br_crypt_payload(sec->key,sec->addr,clk,bits+126,width))return 0;
+    acl_whiten(bits+126,width,clk);
+    a->ack=false;
+    a->sent++;
+    return 126+width;
+}
+static inline bool sco_level(struct sco_stats *a,const struct acl_security *sec,
+                             uint32_t clk,uint8_t uap,uint8_t *bits){
+    if(sec->phase!=ENC_VERIFIED)return false;
+    unsigned samples=a->ev && a->short_ev?20:30;
+    unsigned width=samples*8+(a->ev?16:0);
+    acl_whiten(bits,width,clk);
+    if(!br_crypt_payload(sec->key,sec->addr,clk,bits,width))return false;
+    if(a->ev && !bt_crc16_check(bits,samples*8,bits+samples*8,uap)){
+        a->crc_errors++;ssp_clear(bits,width);return true;
+    }
+    a->ack=true;
+    uint8_t octets[30]={0};
+    int16_t pcm[30];
+    for(unsigned i=0;i<samples*8;i++){
+        octets[i/8]|=bits[i]<<(i%8);
+        if(i>=3 && bits[i]==bits[i-1] && bits[i]==bits[i-2] && bits[i]==bits[i-3])a->runs++;
+    }
+    cvsd_decode(&a->rx,octets,pcm,samples);
+    unsigned block=a->sent?(a->sent-1)/160:0;
+    if(a->sent && a->sent<=640)a->bins[(a->sent-1)/80]++;
+    if(block>3)block=3;
+    a->frames[block]++;
+    for(unsigned i=0;i<samples;i++){
+        unsigned magnitude=pcm[i]<0?-pcm[i]:pcm[i];
+        a->sum[block]+=magnitude;
+        if(magnitude>a->peak)a->peak=magnitude;
+    }
+    a->received++;
+    ssp_clear(pcm,sizeof pcm);ssp_clear(octets,sizeof octets);ssp_clear(bits,width);
+    return true;
+}

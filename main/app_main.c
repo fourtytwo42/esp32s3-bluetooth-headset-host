@@ -1,0 +1,667 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Dedicated ESP32-S3 test. Only explicit pair and repair commands may store an
+// authenticated bond. No Wi-Fi, arbitrary data or automatic transmissions.
+#include <string.h>
+#include <stdint.h>
+#include <stdbool.h>
+#include "esp_log.h"
+#include "esp_mac.h"
+#include "esp_random.h"
+#include "esp_sdr/esp_sdr.h"
+#include "sdr_os.h"
+#include "bt_br/bt_bb.h"
+#include "bt_br/bt_tx.h"
+#include "scheduled_rx.h"
+#include "central.h"
+#include "link_setup.h"
+#include "ssp.h"
+#include "pair_stats.h"
+#include "headset_sdp.h"
+#include "headset_sco.h"
+#include "short_eir.h"
+#include <strings.h>
+#include <errno.h>
+#include <stdlib.h>
+#include "lab_shell.h"
+
+#define P sdr_console_printf
+static uint16_t tx[32],rx[32];
+static uint8_t id[68];
+static bool ready,used,persist,resume,refresh;
+static bool voice;
+static int gain=30;
+static struct bt_fhs audio;
+static uint64_t observed;
+static bool paged;
+static void connect_trial(void);
+static uint64_t addr48(const struct bt_fhs *f){
+    return ((uint64_t)f->nap<<32)|((uint64_t)f->uap<<24)|f->lap;
+}
+
+extern int pairing_check(void);
+static int prepare(void) {
+    if(pairing_check())return -9;
+    if(sdr_cycles_per_sec()!=240000000 || bt_id_packet(BT_LAP_GIAC,id)!=68)
+        return -10;
+    if(esp_sdr_init() || esp_sdr_rx_set_lpf(0) || esp_sdr_rx_set_gain(gain) ||
+       esp_sdr_set_freq(2402) || bt_tx_init() || bt_tx_set_power(0))return -11;
+    esp_sdr_fastlock_reset();
+    esp_sdr_fastlock_enable(1);
+    esp_sdr_fastlock_set_settle(50);
+    for(unsigned k=0;k<32;k++){
+        tx[k]=2402+bt_hop_inquiry_scan(k<<12);
+        rx[k]=2402+bt_hop_inquiry_response(k<<12,0);
+        if(tx[k]>2480 || rx[k]>2480 || esp_sdr_set_freq(tx[k]) ||
+           esp_sdr_set_freq(rx[k]))return -12;
+    }
+    struct bt_tx_report t={0};
+    size_t cap=0;
+    if((uintptr_t)esp_sdr_tx_loop_buf(0,&cap)!=0x3fcd0000 ||
+       (uintptr_t)esp_sdr_tx_loop_buf(1,&cap)!=0 ||
+       (uintptr_t)esp_sdr_tx_loop_buf(2,&cap)!=0)return -14;
+    if(bt_tx_stage(id,68,tx[0],&t) || t.power_step || !t.air_cycles ||
+       t.air_cycles>100*240 || tx[7]!=2402 || rx[7]!=2452)return -13;
+    P("RAW staged samples=%u air_cycles=%u step=0\n",(unsigned)t.total_samples,(unsigned)t.air_cycles);
+    return 0;
+}
+
+// One 68-bit inquiry per slot pair. Use the other half of the TX slot
+// to retune. Each 40 ms sweep visits all 32 scan frequencies. The step
+// between sweeps moves the time of a visit relative to periodic scanners.
+static bool eir(uint64_t when,uint8_t seed,const char *wanted) {
+    uint8_t bits[400];
+    char name[28];
+    uint64_t armed=0;
+    struct esp_sdr_rx_burst b;
+    if(sdr_cycles64()>=when || esp_sdr_rx_capture_at(ESP_SDR_RATE_16MSPS,6752,&b,when-10*240,1400,&armed) ||
+       armed>when || !br_scheduled_rx(b.words,b.count,20,id,400,bits,sizeof(bits)))return false;
+    return short_eir_name(bits,sizeof(bits),seed,name,sizeof(name)) && !strcasecmp(name,wanted);
+}
+static void probe(uint32_t wanted_class,const char *wanted) {
+    unsigned sent=0,late=0,captured=0,sync=0,valid=0,verified=0,peak=0,lag=0;
+    uint8_t bits[366];
+    int rc=0;
+    uint64_t start=sdr_cycles64(),next=start;
+    bool named=false;
+    unsigned extended=0,audioHits=0;
+    for(unsigned j=0;j<8192 && !(wanted_class?named:verified!=0);j++){
+        if(wanted_class && j && !(j%1024)){
+            static const int gains[]={30,20,30,10,20,30,40,20};
+            gain=gains[j/1024];
+            if(esp_sdr_rx_set_gain(gain)){rc=-24;break;}
+        }
+        unsigned x=(j+(j>>5)*5)&31;
+        struct bt_tx_report t={0};
+        if(bt_tx_stage(id,68,tx[x],&t) || t.power_step || t.air_cycles>100*240){rc=-20;break;}
+        while(sdr_cycles64()<next){}
+        uint64_t now=sdr_cycles64();
+        if(now-start>=10240000ULL*240)break;
+        next=now+1250*240;
+        rc=bt_tx_send(0,rx[x],&t);
+        if(t.session_us>peak)peak=t.session_us;
+        if(rc || t.watchdog_fired || t.session_over_limit || !t.t_front_off ||
+           t.t_front_off<t.t_front_on || t.session_us>500){
+            P("RAW stop send=%d watchdog=%d session=%u\n",rc,(int)t.watchdog_fired,(unsigned)t.session_us);
+            rc=-21;break;
+        }
+        sent++;
+        // Subtract modulo 2^32 so a CCOUNT wrap can't move the receive slot.
+        const uint64_t target=t.t_end_done-(uint32_t)(t.t_end_done-t.target_cycle);
+        unsigned us=(unsigned)((t.t_end_done-target)/240);
+        if(us>lag)lag=us;
+        if(us>=615){rc=-22;break;}
+        struct esp_sdr_rx_burst b;
+        uint64_t armed=0;
+        rc=esp_sdr_rx_capture_at(ESP_SDR_RATE_16MSPS,6208,&b,target+615*240,650,&armed);
+        if(rc)break;
+        if(armed>target+625*240){late++;continue;}
+        captured++;
+        if(!br_scheduled_rx(b.words,b.count,20,id,366,bits,sizeof(bits)))continue;
+        sync++;
+        struct bt_header h;
+        struct bt_fhs f;
+        uint8_t uap,seed;
+        if(!bt_decode_fhs(bits+72,294,&h,&f,&uap,&seed) || h.lt_addr || f.lt_addr ||
+            uap!=BT_DCI)continue;
+        valid++;
+        if(refresh){
+            if(addr48(&f)!=bond_address())continue;
+            audio=f;
+            observed=target+625*240;
+            verified=1;
+            break;
+        }
+        if(wanted_class && (f.class_of_device&0x1f00)==0x0400 && addr48(&f) &&
+           (!bond_known() || addr48(&f)==bond_address())){
+            audioHits++;
+            if(f.eir){
+                extended++;
+                named=eir(target+1875*240,seed,wanted);
+            }
+            if(named || f.class_of_device==wanted_class){
+                audio=f;
+                observed=target+625*240;
+                if(named)break;
+            }
+        }
+    }
+    P("RAW done rc=%d sent=%u captured=%u late=%u peak_us=%u ready_us=%u sync=%u valid=%u saved_match=%u\n",
+        rc,sent,captured,late,peak,lag,sync,valid,verified);
+    if(wanted_class)P("RAW audio=%u extended=%u name_match=%d\n",audioHits,extended,named);
+    if(observed && ((refresh && addr48(&audio)==bond_address()) ||
+       (named && audio.class_of_device==wanted_class)) && !rc && !paged){
+        paged=true;
+        connect_trial();
+    }
+}
+
+// Only the voice command can request a bounded encrypted HV3/EV3 test.
+static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac) {
+    unsigned sent=0,ok=0,miss=0,worst=0,firstData=0,detach=0,peak=0;
+    const uint32_t addr=((c->local.uap&15u)<<24)|c->local.lap;
+    int rc=0;
+    bool done=false;
+    uint8_t bits[400],reply[382],data[27];
+    struct lm_setup lm;
+    lm_start(&lm,c->remote_features[7]&128,c->remote_seq);
+    struct ssp *s=pairing_session();
+    s->local_auth=persist?2:0;
+    struct br_proof *proof=auth_session();
+    struct acl_security *sec=&lm.security;
+    memcpy(sec->random,proof->enc_random,16);
+    unsigned secure_rx=0,secure_bad=0,secure_tx=0;
+    struct sdp_client sd={0};
+    struct sco_stats stats_sco={0};
+    unsigned voice_types[16]={0},voice_start=0,pre_voice=0,voice_ack=0;
+    bool ack_slot=false;
+    unsigned acl_checks=0,acl_returns=0,voice_miss=0;
+    unsigned listen_hits[3]={0},listen_voice[3]={0},control_phase=0;
+    bool echo_sent=false;
+    unsigned acl_acks=0,post_data=0,remove_wait=0,remove_ack=0;
+    unsigned ev_polls=0,ev_poll_rx=0,ev_packets=0,ev_bad=0,first_ev=0;
+    bool ev=(c->remote_features[3]&128)!=0;
+    bool can_voice=voice && resume && (ev || (c->remote_features[1]&0x28)==0x28) && (c->remote_features[2]&1);
+    lm.extended_voice=stats_sco.ev=can_voice && ev;
+    sd.assistant=can_voice;
+    bool announced=false;
+    unsigned finish_polls=0;
+    unsigned connected=0,bad=0,empty=0,unmatched=0,peak_loss=0;
+    unsigned parks=0,slowest=0,least=3750,loss_at=0;
+    unsigned arm_counts[2]={0},arm_good[2]={0},late_capture=0,other_header=0;
+    unsigned block_loss[32]={0};
+    const unsigned limit=can_voice?1024:384;
+    int32_t extra=0;
+    unsigned reached[18]={0};
+    struct pair_stats stats={0};
+    bool was_parked=false;
+    for(unsigned k=1;k<=limit+33;k++){
+        // While waiting for the peer's SSP work, use a 15 ms interval.
+        // Leave the next exchange fast whenever a control reply is queued.
+        if(k>1 && s->phase>SSP_IDLE && lm.delivered && !lm.length && !done &&
+           !lm.sco_pending && !lm.sco_active && (!sd.started || !sd.pending))extra+=36;
+        bool observe=false;
+        unsigned offset=0;
+        // Verify control after LMP_ACCEPTED. If early EV3 attempts
+        // fail, sample all three return phases without transmitting.
+        if(lm.sco_active && !done){
+            if(!voice_start)voice_start=k;
+            // Briefly maintain ACL while the headset starts its codec.
+            // After three unanswered voice packets, sample the ACL again.
+            // Allow at least 3.75 ms for radio turnaround on each path.
+            unsigned pos=k-voice_start;
+            if(stats_sco.sent>=640 || (stats_sco.sent>=96 && !stats_sco.received && !voice_ack))lm.removing=true;
+            bool probe=!lm.removing && lm.extended_voice && !stats_sco.short_ev && pos>=48 && pos<144 &&
+                       !stats_sco.received && !voice_ack;
+            observe=probe && (pos%4!=0);
+            bool poll=probe?!observe:(pos<16 || voice_miss>=3 || lm.removing || lm.length);
+            offset=observe?(pos%4-1)*4:(poll?0:4);
+            if(stats_sco.short_ev){
+                // Reserve slot zero modulo four. Keep ACL on slot two.
+                unsigned phase=(c->start+c->elapsed-4+12*k+extra)&7;
+                if(phase!=(poll?4u:0u))extra+=k==voice_start?4:-4;
+            }else{
+                unsigned relative=(c->start+c->elapsed-4+12*k+extra)%12;
+                if(k==voice_start)control_phase=lm.extended_voice?8:relative;
+                unsigned phase=(control_phase+offset)%12;
+                extra+=(phase+12-relative)%12;
+            }
+            ack_slot=poll;
+            if(poll){acl_checks++;voice_miss=0;}
+        }
+        const uint32_t tick=c->elapsed-4+12*k+extra;
+        const uint32_t clk=(c->start+tick)&0xfffffff;
+        const uint64_t at=start+(uint64_t)tick*75000;
+        if(!done && !lm.sco_active && lm.step==LM_ACCEPTED && lm.delivered && !lm.length){
+            struct lmp_packet out={0};
+            if(s->phase==SSP_IDLE && connected>=8 && lm_post_setup(&lm)){
+                // P-192 only for peers without Secure Connections.
+                if(!(c->remote_features[6]&8) || !(lm.host[0]&1) ||
+                   (lm.host[0]&8) || (lm.controller[1]&1) ||
+                   (resume?!bond_resume(s,addr48(&c->local),addr48(&c->peer)):
+                   !ssp_begin(s,addr48(&c->local),addr48(&c->peer),&out)))done=true;
+            }else if(s->phase==SSP_CALCULATE){
+                pairing_result(&out);
+            }else if(s->phase==SSP_KEY_READY){
+                if(proof->phase==AUTH_IDLE){
+                    if((!resume && !lm.final_ack) || !auth_begin(proof,s,&out))done=true;
+                }else if((resume && proof->phase==AUTH_WAIT_CHALLENGE) || proof->phase==AUTH_FINISHED){
+                    if(sec->phase==ENC_IDLE){
+                        if(c->remote_features[0]&4)enc_request(sec,&out);
+                        else done=true;
+                    }else if(sec->phase==ENC_ACTIVE){
+                        out=(struct lmp_packet){6,{74,4,255,255,1,0}};
+                        sec->phase=ENC_VERSION;
+                    }else if(sec->phase==ENC_VERIFIED){
+                        // Pairing requires mutual authentication. A reconnect has
+                        // verified the saved peer's challenge response. Both paths
+                        // have exchanged and verified encrypted version messages.
+                        sd.verified_resume=(resume && proof->phase==AUTH_WAIT_CHALLENGE) ||
+                            ((persist || resume) && proof->phase==AUTH_FINISHED);
+                        if(!sd.started && !sdp_start(&sd))sd.failed=true;
+                        if(!sdp_poll(&sd))sd.failed=true;
+                        if(can_voice && !announced && sd.rf.ag.stage==AG_READY && (sd.rf.ag.hf_features&8) &&
+                           !sd.pending && !sd.rf.used && finish_polls>=28){
+                            static const char indication[]="\r\n+BVRA: 1\r\n";
+                            memcpy(sd.rf.buffer,indication,sizeof indication-1);
+                            sd.rf.used=sizeof indication-1;
+                            announced=true;
+                        }
+                        if(sd.failed || (sd.service && !sd.verified_resume && ++finish_polls>=6))done=true;
+                        else if(sd.rf.ag.stage==AG_READY && !sd.rf.used && !sd.pending &&
+                                ++finish_polls>=(persist?74:36) && !lm.sco_pending){
+                            if(can_voice && sd.verified_resume && sd.rf.step==RF_DATA && sd.rf_conf && sd.rf_req){
+                                uint32_t first=(clk+4)&0xfffffff;
+                                out=stats_sco.short_ev?esco_short_setup(first):(ev?esco_setup(first):sco_setup(first));
+                                lm.sco_pending=true;
+                            }else done=true;
+                        }
+                        else lm.user_llid=sdp_next(&sd,&out);
+                    }
+                }else if(proof->phase==AUTH_FAILED)done=true;
+            }else if(s->phase==SSP_FAILED)done=true;
+            lm_queue(&lm,&out);
+        }
+        if(lm.sco_active && ack_slot && !echo_sent && lm.delivered && !lm.length && !done){
+            struct lmp_packet echo={10,{6,0,1,0,8,0x70,2,0,0x41,0x47}};
+            lm.user_llid=2;lm_queue(&lm,&echo);echo_sent=true;
+        }
+        if(lm.removing && !done){
+            if(!remove_wait && !lm.length && lm.delivered){
+                struct lmp_packet remove=lm.extended_voice?(struct lmp_packet){4,{254,13,1,0x13}}:
+                                                        (struct lmp_packet){3,{88,1,0x13}};
+                lm.user_llid=0;lm_queue(&lm,&remove);
+            }
+            remove_wait++;
+            if(remove_wait>40 || (lm.removed && ++remove_ack>=5))done=true;
+        }
+        bool close=done || k==limit+33 || connected>=limit || lm.step==LM_STOP ||
+                   (connected>=384 && !lm.sco_active);
+        // With the encryption start pending there is no unambiguous
+        // plaintext detach. Stop scheduling and let supervision expire.
+        if(close && sec->phase==ENC_START)break;
+        if(!reached[s->phase])reached[s->phase]=k;
+        if(lm.issue==7)break;
+        if(lm.step==LM_ACCEPTED && !close)connected++;
+        if(observe && !close){
+            uint32_t rclk=(clk+2)&0xfffffff;
+            if(esp_sdr_set_freq(2402+bt_hop_connection(addr,rclk))){rc=-54;break;}
+            struct esp_sdr_rx_burst probe;
+            uint64_t armed=0;
+            while(sdr_cycles64()<at+515*240){}
+            rc=esp_sdr_rx_capture_at(ESP_SDR_RATE_16MSPS,6464,&probe,at+615*240,650,&armed);
+            if(rc)break;
+            if(armed<=at+625*240 && br_scheduled_rx(probe.words,probe.count,20,ac,382,reply,sizeof reply)){
+                struct bt_header rh;
+                bool valid=false;
+                bt_decode_header(reply+72,(rclk>>1)&63,c->local.uap,&rh,&valid,NULL);
+                if(valid && (rh.lt_addr==1 || rh.lt_addr==VOICE_ADDR)){
+                    listen_hits[offset/4]++;
+                    if(rh.lt_addr==VOICE_ADDR && rh.type==7)listen_voice[offset/4]++;
+                }
+            }
+            continue;
+        }
+        size_t n=lm_request(&lm,data);
+        if(close){data[0]=7<<1;data[1]=proof->phase==AUTH_FAILED?5:0x13;n=2;}
+        struct bt_header h={.lt_addr=1,.type=n?BT_TYPE_DM1:BT_TYPE_POLL,
+                            .flow=1,.arqn=lm.ack,.seqn=lm_tx_seq(&lm,n!=0)};
+        size_t len;
+        if(lm.sco_active && lm.extended_voice && !ack_slot){
+            if(!ev_packets)first_ev=tick;
+            stats_sco.sequence=(tick-first_ev)/(stats_sco.short_ev?8:12);
+        }
+        bool ev_poll=lm.sco_active && lm.extended_voice && !ack_slot && !close && !n &&
+            !stats_sco.received && ev_polls<24 && (ev_packets%3==0);
+        if(ev_poll){
+            h.lt_addr=VOICE_ADDR;h.type=BT_TYPE_POLL;h.seqn=stats_sco.sequence&1;h.arqn=stats_sco.ack;
+            len=bt_encode_packet(c->local.lap,c->local.uap,(clk>>1)&63,&h,NULL,0,NULL,0,bits);
+            ev_polls++;
+        }else if(lm.sco_active && !ack_slot && !close && !n){
+            len=sco_generate(&stats_sco,sec,c->local.lap,c->local.uap,clk,&h,bits);
+        }else if(n && sec->phase>=ENC_ACTIVE){
+            len=enc_dm1(sec,c->local.lap,c->local.uap,clk,&h,(!close && lm.user_llid)?lm.user_llid:3,data,n,bits);
+            secure_tx++;
+        }else len=bt_encode_packet(c->local.lap,c->local.uap,(clk>>1)&63,&h,NULL,3,
+                                    n?data:NULL,n,bits);
+        struct bt_tx_report t={0};
+        if(!len || bt_tx_stage(bits,len,2402+bt_hop_connection(addr,clk),&t) ||
+           t.power_step || t.air_cycles>400*240){rc=-50;break;}
+        uint32_t freq=2402+bt_hop_connection(addr,(clk+2)&0xfffffff);
+        while(sdr_cycles64()+180*240<at){}
+        if(sdr_cycles64()+110*240>=at){rc=-51;break;}
+        rc=bt_tx_send((uint32_t)at,freq,&t);
+        if(rc || t.watchdog_fired || t.session_over_limit || !t.t_front_off ||
+           t.t_front_off<t.t_front_on || t.session_us>630){rc=-52;break;}
+        if(t.session_us>peak)peak=t.session_us;
+        if(close){detach=1;break;}
+        sent++;
+        struct esp_sdr_rx_burst b;
+        uint64_t armed=0;
+        bool ev_slot=ev_poll || (lm.sco_active && lm.extended_voice && !ack_slot && h.type==7);
+        if(ev_slot)ev_packets++;
+        unsigned width=ev_slot?(stats_sco.short_ev?302:382):366;
+        unsigned target=ev_slot?VOICE_ADDR:1;
+        rc=esp_sdr_rx_capture_at(ESP_SDR_RATE_16MSPS,(width+22)*16,&b,at+615*240,650,&armed);
+        if(rc)break;
+        struct bt_header hdr;
+        bool checked=false;
+        if(armed<=at+625*240 && br_scheduled_rx(b.words,b.count,20,ac,width,reply,sizeof(reply))){
+            bt_decode_header(reply+72,((clk+2)>>1)&63,c->local.uap,&hdr,&checked,NULL);
+            if(!checked && ev_slot)ev_bad++;
+        }
+        else empty++;
+        if(connected){
+            arm_counts[was_parked]++;
+            if(checked && hdr.lt_addr==target)arm_good[was_parked]++;
+            else block_loss[(connected-1)/32]++;
+            if(armed>at+625*240)late_capture++;
+            if(checked && hdr.lt_addr!=target)other_header++;
+        }
+        if(checked && hdr.lt_addr==target){
+            if(ev_poll)ev_poll_rx++;
+            if(lm.sco_active){
+                if(ack_slot){
+                    pre_voice=hdr.type+1;acl_returns++;
+                    acl_acks+=hdr.arqn;post_data+=hdr.type!=BT_TYPE_NULL;
+                }
+                else{voice_types[hdr.type&15]++;voice_ack+=hdr.arqn;voice_miss=0;}
+            }
+            ok++;miss=0;
+            uint8_t llid=0;
+            size_t size=0;
+            bool crc=false;
+            if(lm.sco_active && hdr.type==7){
+                if(lm.extended_voice && !ev_slot)done=true;
+                else if(!sco_level(&stats_sco,sec,(clk+2)&0xfffffff,c->local.uap,reply+126))done=true;
+                hdr.type=BT_TYPE_NULL;
+            }else if(ev_slot){
+                if(hdr.type!=BT_TYPE_NULL)done=true;
+            }else if(hdr.type!=BT_TYPE_NULL){
+                firstData=hdr.type;
+                if(sec->phase>=ENC_START){
+                    crc=enc_receive(sec,c->local.uap,(clk+2)&0xfffffff,&hdr,reply+126,240,&llid,data,&size);
+                    if(crc)secure_rx++;else secure_bad++;
+                }else if(!bt_decode_acl(reply+72,294,&hdr,c->local.uap,((clk+2)>>1)&63,
+                                  &llid,data,&size,&crc))crc=false;
+                if(!crc){bad++;size=0;}
+                else if(llid!=3 && (sec->phase!=ENC_VERIFIED || !sd.started)){
+                    unmatched++;size=0;done=true;
+                }
+            }
+            if(s->phase==SSP_CHECK_ACK || s->phase==SSP_CHECK)
+                pair_observe(&stats,k,n!=0,lm.delivered,&hdr,lm.last,size,
+                    size?data[0]>>1:0,size>1?data[1]:0);
+            if(crc && llid!=3 && !done){
+                struct bt_header base=hdr;
+                base.type=BT_TYPE_NULL;
+                lm_rx(&lm,&base,NULL,0);
+                if(lm.last!=hdr.seqn && !sdp_receive(&sd,llid,data,size)){
+                    sd.failed=true;done=true;lm.ack=0;
+                }else{
+                    lm.last=hdr.seqn;lm.ack=1;
+                }
+            }else lm_rx(&lm,&hdr,data,size);
+            // Default diagnostic mode never sends a final SSP acceptance.
+            if(!persist && !resume && s->phase==SSP_KEY_READY){
+                ssp_clear(lm.queued,sizeof lm.queued);
+                lm.length=0;
+                done=true;
+            }
+        }else {
+            if(ev_slot)voice_miss++;
+            if(!ev_slot)lm_missed(&lm,checked);
+            if(s->phase==SSP_CHECK_ACK || s->phase==SSP_CHECK)
+                pair_observe(&stats,k,n!=0,lm.delivered,NULL,lm.last,0,0,0);
+            if(++miss>peak_loss){peak_loss=miss;loss_at=k-miss+1;}
+            if(miss>=12)done=true;
+        }
+        if(lm.step<LM_ACCEPTED && ++lm.wait>=32)done=true;
+        unsigned us=(unsigned)((sdr_cycles64()-at)/240);
+        if(us>worst)worst=us;
+        // Simulate only the tuning overhead. No Wi-Fi driver or traffic.
+        // Alternate within each pair, reversing order every pair (ABBA).
+        was_parked=false;
+        unsigned pos=connected&3;
+        if(!done && s->phase==SSP_IDLE && lm.step==LM_ACCEPTED && us<2600 && (pos==1 || pos==2)){
+            uint64_t before=sdr_cycles64();
+            if(esp_sdr_set_freq(2462)){rc=-53;break;}
+            uint64_t parked=sdr_cycles64();
+            unsigned cost=(unsigned)((parked-before)/240);
+            if(cost>slowest)slowest=cost;
+            unsigned used_us=(unsigned)((parked-at)/240);
+            unsigned budget=used_us<3570?3570-used_us:0;
+            if(budget<least)least=budget;
+            parks++;
+            was_parked=true;
+        }
+    }
+    bool stored=persist && proof->phase==AUTH_FINISHED && lm.issue!=7 && bond_commit(s);
+    P("RAW SCO echo=%d passive=%u/%u/%u voice=%u/%u/%u\n",sd.echo,listen_hits[0],listen_hits[1],listen_hits[2],listen_voice[0],listen_voice[1],listen_voice[2]);
+    P("RAW SCO polls=%u/%u header_errors=%u acl_ack=%u data=%u removed=%u wait=%u\n",ev_poll_rx,ev_polls,ev_bad,acl_acks,post_data,lm.removed,remove_wait);
+    P("RAW SCO hf=%x bvra=%d extended=%u offer=%u window=%u crc_errors=%u acl=%u/%u\n",sd.rf.ag.hf_features,announced,lm.extended_voice,lm.voice_offer,lm.voice_window,stats_sco.crc_errors,acl_returns,acl_checks);
+    P("RAW SCO start=%u pre=%u ack=%u types",voice_start,pre_voice,voice_ack);
+    for(unsigned j=0;j<16;j++)if(voice_types[j])P(" %u=%u",j,voice_types[j]);
+    P("\n");
+    P("RAW SCO bins");
+    for(unsigned j=0;j<8;j++)P(" %u",stats_sco.bins[j]);
+    P("\n");
+    P("RAW SCO allowed=%d pending=%d active=%d tx=%u rx=%u peak=%u runs=%u mean_abs",
+       can_voice,lm.sco_pending,lm.sco_active,stats_sco.sent,stats_sco.received,stats_sco.peak,stats_sco.runs);
+    for(unsigned j=0;j<4;j++)P(" %u",stats_sco.frames[j]?stats_sco.sum[j]/((stats_sco.short_ev?20:30)*stats_sco.frames[j]):0);
+    P("\n");
+    ssp_clear(&stats_sco,sizeof stats_sco);
+    P("RAW RFC closed=%d requested=%d cid=%u config=%d/%d step=%u ctrl=%x mcc=%x tx=%u rx=%u credits=%u/%u hfp=%u lines=%u pending=%u\n",
+       sd.closed,sd.rf_requested,sd.rf_cid,sd.rf_conf,sd.rf_req,sd.rf.step,sd.rf.last_control,sd.rf.last_mcc,
+       sd.rf.tx_frames,sd.rf.rx_frames,sd.rf.credits,sd.rf.granted,sd.rf.ag.stage,sd.rf.lines,sd.rf.used);
+    ag_close(&sd.rf.ag);
+    P("RAW incoming stage=%u queries=%u type=%u remaining=%u llid=%u queued=%u\n",sd.inbound_stage,sd.searches,sd.search_type,sd.pending,lm.user_llid,lm.length);
+    P("RAW L2CAP features=%u connect=%u peer_psms=%u,%u,%u wait=%u\n",sd.features,sd.attempt,
+       sd.peer_psm[0],sd.peer_psm[1],sd.peer_psm[2],sd.wait);
+    P("RAW SDP open=%u config=%u/%u signal=%u reason=%u query=%u frames=%u fail=%u channel=%u power_requests=%u\n",
+        !!sd.cid,sd.local_ok,sd.remote_ok,sd.signal,sd.reason,sd.queried,sd.frames,sd.failed,sd.service,lm.power_requests);
+    P("RAW encryption stage=%u tx=%u rx=%u invalid=%u supported=%u\n",sec->phase,secure_tx,secure_rx,secure_bad,!!(c->remote_features[0]&4));
+    ssp_clear(sec,sizeof *sec);
+    P("RAW local_setup=%u proof=%u resume=%u finished_polls=%u stored=%u\n",
+       lm.local_complete,proof->phase,resume,finish_polls,stored);
+    P("RAW check tx=%u poll=%u ack=%u nack=%u missing=%u null=%u invalid=%u duplicate=%u fresh=%u seq=%u/%u arqn=%u/%u accepted=%u rejected=%u first_tx=%u first_ack=%u last_rx=%u\n",
+      stats.requests,stats.polls,stats.base_ack,stats.ack_waiting,stats.no_reply,
+      stats.nulls,stats.invalid,stats.duplicates,stats.fresh,stats.seq[0],stats.seq[1],
+      stats.arqn[0],stats.arqn[1],stats.accepted,stats.rejected,stats.first_tx,stats.first_ack,stats.last_rx);
+    P("RAW SSP rounds io=%u header=%u peer_key=%u commit=%u calculated=%u check=%u peer_check=%u ready=%u pending=%u extra_ms=%u\n",
+      reached[SSP_IO],reached[SSP_HEADER],reached[SSP_RX_HEADER],reached[SSP_CONFIRM],
+      reached[SSP_CALCULATE],reached[SSP_CHECK_ACK],reached[SSP_CHECK],reached[SSP_KEY_READY],
+      lm.length,(unsigned)(extra*5/16));
+    P("RAW SSP phase=%u last=%u io=%u auth=%u rejected_at=%u final_ack=%u\n",
+      s->phase,lm.last_ssp,lm.io_mode,lm.auth,lm.failed_at,lm.final_ack);
+    P("RAW setup step=%d pages=%u ssp_host=%d sc_host=%d sc_ctrl=%d opcode=%u reason=%u connected_polls=%u\n",
+      lm.step,lm.pages,!!(lm.host[0]&1),!!(lm.host[0]&8),!!(lm.controller[1]&1),lm.issue,lm.reason,connected);
+    P("RAW gaps empty=%u crc=%u other=%u longest=%u peer_complete=%d names=%u\n",empty,bad,unmatched,peak_loss,lm.peer_complete,lm.names);
+    P("RAW ext_req=%u ext_opcode=%u tables=%u loss_at=%u\n",lm.ext_requests,lm.ext_issue,lm.tables,loss_at);
+    P("RAW park_ch11=%u max_tune_us=%u min_before_tx_setup_us=%u wifi=off\n",parks,slowest,parks?least:0);
+    P("RAW stay=%u/%u retune=%u/%u late_capture=%u other_header=%u loss_by_32",
+        arm_good[0],arm_counts[0],arm_good[1],arm_counts[1],late_capture,other_header);
+    for(unsigned i=0;i<(connected+31)/32;i++)P(" %u",block_loss[i]);
+    P("\n");
+    P("RAW cadence rc=%d rounds=%u replies=%u data_type=%u last_us=%u peak_us=%u detach_sent=%u\n",
+      rc,sent,ok,firstData,worst,peak,detach);
+}
+
+// Never page an inquiry hit by class alone. Use a fresh clock sample.
+static void connect_trial(void) {
+    uint8_t a[6],peer_id[68],my_id[68],packet[366];
+    if(esp_read_mac(a,ESP_MAC_BT)!=ESP_OK)return;
+    // Discovery tries several gains. Direct paging has no prior discovery
+    // to choose a gain, so start with the one used by the bond trial.
+    if(resume && !refresh){
+        gain=20;
+        if(esp_sdr_rx_set_gain(gain))return;
+    }
+    P("RAW link_gain=%d\n",gain);
+    struct bt_fhs local={.nap=(a[0]<<8)|a[1],.uap=a[2],.lap=(a[3]<<16)|(a[4]<<8)|a[5],
+                         .sr=1,.class_of_device=0x1f00};
+    // Calibrate any connection channels not yet cached by inquiry.
+    for(unsigned mhz=2402;mhz<=2480;mhz++)if(esp_sdr_set_freq(mhz)){P("RAW tune failed\n");return;}
+    bt_id_packet(audio.lap,peer_id);
+    bt_id_packet(local.lap,my_id);
+    esp_sdr_fastlock_set_settle(18);
+    struct br_central c;
+    uint64_t start=sdr_cycles64()+1200*240;
+    uint32_t estimated=resume && !refresh?0:((audio.clk27_2<<2)+(start-observed)/75000)&0xfffffff;
+    if(!br_page(&c,&local,&audio,(start/300000*4)&0xfffffff,estimated,8192))return;
+    unsigned sends=0,first=0,second=0,replies=0,peak=0,late=0,setup=0;
+    int missed=0,min_lead=1250;
+    unsigned nulls=0,requests=0,types=0;
+    int rc=0;
+    struct br_round plan;
+    while(br_plan(&c,&plan)){
+        enum br_state state=c.state;
+        bool page=state==BR_PAGE;
+        bool id_only=page || state==BR_FHS;
+        // One ID per slot pair. Select alternating halves of the frequency
+        // train but send at the first opportunity, leaving time for FHS.
+        unsigned half=page?((c.elapsed>>5)&1):0;
+        uint64_t at=start+(uint64_t)c.elapsed*75000;
+        struct bt_tx_report t={0};
+        if(bt_tx_stage(plan.bits,plan.length,2402+plan.tx[half],&t)){
+            rc=-41;break;
+        }
+        if(t.power_step || t.air_cycles>400*240){rc=-41;break;}
+        const uint8_t *expect=id_only?peer_id:my_id;
+        int lead=(int32_t)(at-sdr_cycles64())/240;
+        if(lead<min_lead)min_lead=lead;
+        while(sdr_cycles64()+200*240<at){}
+        if(sdr_cycles64()+95*240>=at){
+            late++;
+            br_finish(&c,false,NULL);
+            if(!page){rc=-42;break;}
+            continue;
+        }
+        rc=bt_tx_send((uint32_t)at,2402+plan.rx[half],&t);
+        if(t.session_us>peak)peak=t.session_us;
+        unsigned begin=(unsigned)((t.t_begin_done-t.t_begin_start)/240);
+        if(begin>setup)setup=begin;
+        if(page && rc==-ETIME && !t.watchdog_fired && !t.session_over_limit &&
+           t.rc_fire==-ETIME && !t.rc_end && t.t_front_off>=t.t_front_on &&
+           t.session_us<500 && ++missed<=3){
+            br_finish(&c,false,NULL);
+            continue;
+        }
+        if(rc || t.watchdog_fired || t.session_over_limit || !t.t_front_off ||
+            t.t_front_off<t.t_front_on || t.session_us>650){
+            P("RAW stop rc=%d begin=%d fire=%d end=%d wd=%d session=%u\n",
+              rc,t.rc_begin,t.rc_fire,t.rc_end,t.watchdog_fired,(unsigned)t.session_us);
+            rc=-43;break;
+        }
+        sends++;
+        struct esp_sdr_rx_burst b;
+        uint64_t armed=0;
+        // Page ID: 68. Initial POLL expects NULL: 126. The largest
+        // feature exchange fits DM1 with 9 payload bytes (276 symbols).
+        // Extra 22 us covers the search offsets and final slicer reads.
+        unsigned width=id_only?68:(state==BR_POLL?126:276);
+        rc=esp_sdr_rx_capture_at(ESP_SDR_RATE_16MSPS,(width+22)*16,&b,at+615*240,650,&armed);
+        if(rc)break;
+        bool good=armed<=at+625*240 && br_scheduled_rx(b.words,b.count,20,expect,width,packet,sizeof(packet));
+        struct br_rx response={c.elapsed+2+half,plan.rx[half],packet,width};
+        if(good && !id_only){
+            struct bt_header h;
+            bool ok=false;
+            bt_decode_header(packet+72,((c.start+c.elapsed+2)>>1)&63,local.uap,&h,&ok,NULL);
+            if(ok)types|=1u<<h.type;
+            if(ok && h.type==BT_TYPE_NULL){response.length=126;nulls++;}
+        }
+        if(br_finish(&c,true,good?&response:NULL)){
+            if(page)first++;
+            else if(state==BR_FHS)second++;
+            else replies++;
+        }
+        if(state==BR_FEATURES)requests++;
+        // Once the new connection POLL has succeeded the central controls
+        // when to poll again. Leave a spare slot pair for CRC and rendering.
+        if(c.state==BR_FEATURES || c.state==BR_FEATURE_ACK)c.elapsed+=4;
+        if(c.state==BR_NEEDS_SECURITY)break;
+        if(replies>=2 && c.state==BR_PAGE)break;
+    }
+    if(!rc && c.state==BR_NEEDS_SECURITY && c.response_ok)cadence(&c,start,my_id);
+    P("RAW setup_us=%u missed=%d min_lead_us=%d nulls=%u types=%x requests=%u acked=%d\n",
+      setup,missed,min_lead,nulls,types,requests,c.request_acked);
+    P("RAW link rc=%d sent=%u id=%u ack=%u acl=%u feature=%d late=%u peak_us=%u state=%u\n",
+      rc,sends,first,second,replies,c.response_ok,late,peak,(unsigned)c.state);
+    if(c.response_ok)P("RAW peer sco=%d cvsd=%d esco=%d ssp=%d\n",
+        !!(c.remote_features[1]&8),!!(c.remote_features[2]&1),
+        !!(c.remote_features[3]&128),!!(c.remote_features[6]&8));
+}
+
+static bool run(char **w,int n){
+    if(n==1 && !strcmp(w[0],"refresh") && ready && !used && bond_known()){
+        used=resume=refresh=true;
+        probe(0,NULL);
+        pairing_end();
+        return true;
+    }
+    if(n==1 && (!strcmp(w[0],"resume") || !strcmp(w[0],"voice")) && ready && !used && bond_known()){
+        voice=!strcmp(w[0],"voice");
+        uint64_t peer=bond_address();
+        if(!peer)return false;
+        audio=(struct bt_fhs){.nap=peer>>32,.uap=peer>>24,.lap=peer&0xffffff,.sr=1};
+        used=resume=paged=true;
+        connect_trial();
+        pairing_end();
+        return true;
+    }
+    if(n==3 && ready && !used && strlen(w[1])==6 && strlen(w[2])<=26 && strlen(w[2]) &&
+       (bond_known()?!strcmp(w[0],"repair"):(!strcmp(w[0],"headset") || !strcmp(w[0],"pair")))){
+        if(strspn(w[1],"0123456789ABCDEFabcdef")!=6)return false;
+        unsigned long cod=strtoul(w[1],NULL,16);
+        if((cod&0x1f00)!=0x0400)return false;
+        persist=strcmp(w[0],"headset")!=0;
+        used=true;
+        probe(cod,w[2]);
+        pairing_end();
+        return true;
+    }
+    if(n!=1)return false;
+    if(!strcmp(w[0],"prepare") && !used && !ready){
+        int rc=prepare();
+        ready=!rc;
+        used=!!rc;
+        P("RAW prepare rc=%d\n",rc);
+        return true;
+    }
+    if(!strcmp(w[0],"inquire") && ready && !used){
+        used=true;
+        probe(0,NULL);
+        return true;
+    }
+    return false;
+}
+static void worker(void *arg) {
+    static const struct lab_shell lab={"Classic-Headset-1",run};
+    lab_shell_run(&lab);
+}
+void app_main(void) {
+    sdr_os_init();
+    esp_log_set_vprintf(sdr_console_vprintf);
+    if(xTaskCreatePinnedToCore(worker,"inquiry",16384,NULL,5,NULL,1)!=pdPASS)
+        P("RAW allocation failed\n");
+}

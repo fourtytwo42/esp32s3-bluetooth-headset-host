@@ -1,0 +1,164 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include "central_trial.h"
+#include "link_setup.h"
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+static void setup_tests(void) {
+    struct lm_setup m;
+    struct bt_header h={.type=BT_TYPE_DM1,.lt_addr=1,.arqn=1};
+    uint8_t b[17];
+    lm_start(&m,true,1);
+    for(int page=1;page<=2;page++){
+        assert(lm_request(&m,b)==12 && b[0]==254 && b[1]==3 && b[2]==page);
+        b[1]=4;b[3]=2;b[4]=9;
+        h.seqn=page-1;
+        lm_rx(&m,&h,b,12);
+        assert(m.ack && m.seq==(page&1));
+    }
+    assert(m.pages==3 && m.host[0]==9 && m.controller[0]==9);
+    assert(lm_request(&m,b)==1 && b[0]==102);
+    h.type=BT_TYPE_NULL;
+    lm_rx(&m,&h,NULL,0);
+    assert(!lm_request(&m,b) && m.step==LM_CONNECT);
+    assert(lm_tx_seq(&m,false)==0 && lm_tx_seq(&m,true)==1);
+    lm_missed(&m,true);
+    assert(m.ack);
+    lm_missed(&m,false);
+    assert(!m.ack && m.delivered && m.last==1);
+    lm_rx(&m,&h,NULL,0);
+    assert(!m.ack);
+    h.type=BT_TYPE_DM1;
+    lm_rx(&m,&h,NULL,0);
+    assert(m.ack && m.last==1 && m.step==LM_CONNECT);
+    lm_missed(&m,false);
+    lm_rx(&m,&h,b,12);
+    assert(m.step==LM_CONNECT);
+    h.seqn=0;
+    b[0]=6;b[1]=51;
+    lm_rx(&m,&h,b,2);
+    assert(m.step==LM_ACCEPTED && m.ack && m.last==0);
+    h.seqn=1;
+    b[0]=99;
+    lm_rx(&m,&h,b,1);
+    assert(m.peer_complete && m.step==LM_ACCEPTED && m.ack && lm_request(&m,b)==0);
+    h.seqn=0;
+    b[0]=3;b[1]=0;
+    lm_rx(&m,&h,b,2);
+    assert(lm_request(&m,b)==17 && b[0]==5 && b[2]==9 && !memcmp(b+3,"BR Lab S3",9));
+    h.type=BT_TYPE_NULL;
+    lm_rx(&m,&h,NULL,0);
+    assert(m.delivered && !lm_request(&m,b));
+    h.type=BT_TYPE_DM1;
+    h.seqn=1;
+    b[0]=255;b[1]=3;b[2]=1;
+    lm_rx(&m,&h,b,12);
+    assert(lm_request(&m,b)==12 && b[0]==255 && b[1]==4 && b[2]==1 && !b[4]);
+    h.seqn=0;
+    b[0]=255;b[1]=11;b[2]=1;
+    lm_rx(&m,&h,b,3);
+    assert(lm_request(&m,b)==5 && b[1]==2 && b[4]==0x1a);
+    lm_start(&m,false,1);
+    b[0]=8;b[1]=51;b[2]=0x0f;
+    lm_rx(&m,&h,b,3);
+    assert(m.step==LM_STOP && m.reason==0x0f);
+    puts("BR extended features, host accept, rejection and duplicate tests passed");
+}
+static void failures(void) {
+    setup_tests();
+    struct br_central c;
+    struct br_round r;
+    struct bt_fhs local={.lap=0x140883,.uap=0x15},peer={.lap=0x233445,.uap=0x41};
+    uint8_t bits[400];
+    struct br_rx rx={.bits=bits};
+    assert(!br_page(&c,&local,&local,0,0,100));
+    assert(!br_page(&c,&local,&peer,1,0,100));
+    assert(br_page(&c,&local,&peer,0,0,20000));
+    unsigned channels[79]={0};
+    for(int round=0;round<=2048;round++) {
+        assert(br_plan(&c,&r));
+        assert(r.length==68 && r.count==2 && r.tick==4u*round);
+        if(round<8) for(int i=0;i<2;i++) assert(!channels[r.tx[i]]++);
+        if(round==2048) {
+            assert(r.tx[0]==bt_hop_kernel(0x1233445,24,0,0,0,0,0));
+            // k=2, offset B=8, (0-2) mod 16=14.
+            break;
+        }
+        rx.tick=r.tick+2;
+        rx.channel=r.rx[0];
+        rx.length=bt_id_packet(peer.lap,bits);
+        switch(round%5) {
+        case 0: rx.tick++; rx.tick++; break;
+        case 1: rx.channel=(rx.channel+1)%79; break;
+        case 2: bits[52]^=1; break;
+        case 3: rx.length--; break;
+        case 4: break;
+        }
+        assert(!br_finish(&c,round%5!=4,&rx) && c.state==BR_PAGE);
+    }
+    for(int pass=0;pass<2;pass++){
+        assert(br_plan(&c,&r));
+        rx.channel=r.rx[1]; rx.tick=r.tick+3; rx.length=bt_id_packet(peer.lap,bits);
+        assert(br_finish(&c,true,&rx) && c.state==BR_FHS);
+        if(pass==0) {
+            for(int j=0;j<4;j++) assert(!br_finish(&c,true,NULL));
+        } else {
+            assert(br_plan(&c,&r));
+            rx.channel=r.rx[0]; rx.tick=r.tick+2;
+            assert(br_finish(&c,true,&rx) && c.state==BR_POLL);
+            for(int j=0;j<16;j++){
+                assert(br_plan(&c,&r));
+                rx.channel=r.rx[0]; rx.tick=r.tick+2;
+                struct bt_header h={.type=BT_TYPE_NULL,.lt_addr=2};
+                rx.length=bt_encode_packet(local.lap,local.uap,(rx.tick>>1)&63,&h,NULL,0,NULL,0,bits);
+                assert(!br_finish(&c,true,&rx));
+            }
+        }
+        assert(c.state==BR_PAGE);
+    }
+    br_cancel(&c);
+    assert(!br_plan(&c,&r) && !br_finish(&c,true,&rx));
+    assert(br_inquiry(&c,0,4));
+    assert(!br_finish(&c,true,NULL) && br_plan(&c,&r));
+    assert(!br_finish(&c,false,NULL) && c.state==BR_TIMEOUT && !br_plan(&c,&r));
+}
+static void predictions(void) {
+    struct bt_fhs local={.lap=0x140883,.uap=0x15},peer={.lap=0x233445,.uap=0x41};
+    struct br_central c;
+    struct br_round current,prepared,actual;
+    assert(br_page(&c,&local,&peer,0xfffffe0,0x1fff0,9000));
+    for(unsigned j=0;j<4096;j++) {
+        assert(br_plan(&c,&current));
+        for(unsigned half=0;half<2;half++) {
+            struct br_central copy=c;
+            assert(br_predict_fhs(&c,half,&prepared));
+            struct br_rx id={current.tick+2+half,current.rx[half],current.bits,68};
+            assert(br_finish(&copy,true,&id) && copy.state==BR_FHS);
+            assert(br_plan(&copy,&actual) && actual.tick==prepared.tick);
+            assert(actual.tx[0]==prepared.tx[0] && actual.rx[0]==prepared.rx[0]);
+            assert(prepared.length==366 && !memcmp(prepared.bits,actual.bits,366));
+            assert(!br_predict_fhs(&copy,half,&prepared));
+        }
+        assert(!br_predict_fhs(&c,2,&prepared));
+        assert(!br_finish(&c,true,NULL));
+    }
+    assert(br_page(&c,&local,&peer,0,0,2));
+    assert(!br_predict_fhs(&c,0,&prepared));
+    puts("8192 advance FHS predictions match the accepted response across both trains");
+}
+int main(void) {
+    failures();
+    predictions();
+    unsigned passed=0;
+    for(unsigned phase=0;phase<32;phase++) for(unsigned drop=0;drop<=3;drop++)
+        for(unsigned seed=0;seed<32;seed++) {
+            int rc=central_trial(0xfffff80+4*seed,phase,drop,NULL);
+            if(rc) {
+                fprintf(stderr,"Trial line %d phase %u drop %u seed %u\n",rc,phase,drop,seed);
+                return 1;
+            }
+            passed++;
+        }
+    printf("Classic central %u simulated links through feature ACK, timeout/error tests passed\n",passed);
+}

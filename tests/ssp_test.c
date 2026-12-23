@@ -1,0 +1,277 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include "ssp.h"
+#include <stdio.h>
+#include <assert.h>
+#include <string.h>
+#include "tinycrypt/hmac.h"
+#include "link_setup.h"
+#include "pair_stats.h"
+#include "headset_sdp.h"
+#include "headset_sco.h"
+static void sco_trial(void){
+    struct sco_stats a={0};
+    struct acl_security sec={0};
+    struct bt_header h={.lt_addr=1,.flow=1};
+    uint8_t bits[400];
+    assert(!sco_generate(&a,&sec,0x123456,42,0,&h,bits));
+    sec.phase=ENC_VERIFIED;
+    for(unsigned i=0;i<640;i++){
+        uint32_t clk=(0xfffff00+i*12)&0xfffffff;
+        struct lmp_packet m=sco_setup(clk);
+        assert(m.p[2]==2*(clk>>27) && m.p[3]==((clk&0x7ffffff)>>1)%6);
+        assert(sco_generate(&a,&sec,0x123456,42,clk,&h,bits)==366);
+        assert(sco_level(&a,&sec,clk,42,bits+126));
+    }
+    assert(a.received==640 && a.peak>350 && a.peak<1200 && a.sum[2]>a.sum[0]*5);
+    a=(struct sco_stats){.ev=true};
+    for(unsigned i=0;i<128;i++){
+        uint32_t clk=i*12;
+        assert(sco_generate(&a,&sec,0x123456,42,clk,&h,bits)==382 && h.lt_addr==VOICE_ADDR);
+        if(i&1)bits[178]^=1;
+        assert(sco_level(&a,&sec,clk,42,bits+126) && a.ack==!(i&1));
+    }
+    assert(a.received==64 && a.crc_errors==64);
+    a=(struct sco_stats){.ev=true,.short_ev=true};
+    for(unsigned i=0;i<640;i++){
+        uint32_t clk=i*8;
+        assert(sco_generate(&a,&sec,0x123456,42,clk,&h,bits)==302);
+        assert(sco_level(&a,&sec,clk,42,bits+126) && a.ack);
+    }
+    assert(a.received==640 && !a.crc_errors && a.peak>350 && a.peak<1200);
+    puts("Encrypted HV3 tone loopback, clock boundaries and gating passed");
+}
+static void rf_trial(void){
+    struct sdp_client c={.rf_cid=72,.rf_req=true,.rf_conf=true,.service=4};
+    struct lmp_packet pkt;
+    assert(!rf_open(&c));
+    c.verified_resume=true;
+    assert(rf_open(&c) && sdp_next(&c,&pkt)==2);
+    assert(pkt.n==8 && pkt.p[4]==3 && pkt.p[5]==0x3f && pkt.p[7]==0x1c);
+    uint8_t mux[]={3,115,1,215},pn[]={1,239,21,129,17,8,224,7,0,96,0,0,7,170};
+    uint8_t dlc[]={35,115,1,2},msc[]={1,239,9,225,5,35,141,170};
+    uint8_t brsf[]={33,239,21,65,84,43,66,82,83,70,61,49,13,128};
+    assert(rf_input(&c,mux,sizeof mux) && c.rf.step==RF_PN);
+    assert(!rf_input(&c,brsf,sizeof brsf));
+    assert(rf_input(&c,pn,sizeof pn) && rf_input(&c,dlc,sizeof dlc));
+    assert(rf_input(&c,msc,sizeof msc) && c.rf.step==RF_DATA);
+    brsf[13]^=1;
+    assert(!rf_input(&c,brsf,sizeof brsf) && !c.rf.lines);
+    brsf[13]^=1;
+    assert(rf_input(&c,brsf,sizeof brsf) && c.rf.lines==1 && c.rf.ag.stage==AG_INDICATORS);
+    c.rf.credits=0;
+    assert(rf_drain(&c) && c.rf.used);
+    c.rf.credits=1;
+    assert(rf_drain(&c) && !c.rf.used && !c.rf.credits);
+    puts("RFCOMM initiator, credit flow, HFP, invalid FCS and gating passed");
+}
+static void sdp_trial(void){
+    struct sdp_client c={0};
+    struct lmp_packet p;
+    assert(sdp_start(&c) && sdp_next(&c,&p)==2 && p.n==10);
+    {
+        struct sdp_client in=c;
+        const uint8_t req[]={8,0,1,0,2,17,4,0,1,0,0x57,0};
+        const uint8_t cfg[]={8,0,1,0,4,18,4,0,0x41,0,0,0};
+        const uint8_t ok[]={10,0,1,0,5,0x64,6,0,0x41,0,0,0,0,0};
+        const uint8_t lookup[]={18,0,0x41,0,6,0,9,0,13,0x35,3,0x19,0x11,0x1f,2,0,0x35,3,9,0,4,0};
+        const uint8_t disc[]={8,0,1,0,6,19,4,0,0x41,0,0x57,0};
+        assert(sdp_receive(&in,2,req,sizeof req) && in.inbound==0x57);
+        assert(sdp_next(&in,&p)==2 && p.p[4]==3 && p.p[8]==0x41);
+        assert(sdp_next(&in,&p)==2 && p.p[4]==4 && p.p[8]==0x57);
+        assert(!sdp_receive(&in,2,lookup,sizeof lookup));
+        assert(sdp_receive(&in,2,cfg,sizeof cfg) && sdp_next(&in,&p)==2 && p.p[4]==5);
+        assert(sdp_receive(&in,2,ok,sizeof ok) && in.inbound_stage==7);
+        assert(sdp_receive(&in,2,lookup,sizeof lookup));
+        assert(sdp_next(&in,&p)==2 && p.p[2]==0x57 && p.p[4]==7 && p.p[6]==9);
+        assert(sdp_receive(&in,2,disc,sizeof disc) && in.inbound_stage==15 && !in.inbound);
+        assert(sdp_next(&in,&p)==2 && p.p[4]==7);
+    }
+    for(int i=0;i<24;i++)assert(sdp_poll(&c));
+    assert(sdp_next(&c,&p)==2 && p.n==12);
+    const uint8_t connected[]={12,0,1,0,3,0x62,8,0,0x44,0,0x40,0,0,0,0,0};
+    assert(sdp_receive(&c,2,connected,sizeof connected));
+    assert(sdp_next(&c,&p)==2 && p.p[4]==4);
+    const uint8_t conf[]={8,0,1,0,4,6,4,0,0x40,0,0,0};
+    const uint8_t answer[]={10,0,1,0,5,0x63,6,0,0x40,0,0,0,0,0};
+    assert(sdp_receive(&c,2,conf,sizeof conf) && sdp_next(&c,&p)==2 && p.p[4]==5);
+    assert(sdp_receive(&c,2,answer,sizeof answer) && c.queried);
+    assert(sdp_next(&c,&p)==2 && p.p[2]==0x44 && p.n==17);
+    assert(sdp_next(&c,&p)==1 && p.n==5);
+    uint8_t desc[]={29,0,0x40,0,7,0,1,0,24,0,21,0x35,19,0x35,17,9,0,4,0x35,12,
+                    0x35,3,0x19,1,0,0x35,5,0x19,0,3,8,7,0};
+    for(unsigned i=6;i<=27;i++){
+        struct sdp_client d=c;
+        assert(sdp_receive(&d,2,desc,i) && !d.service);
+        assert(sdp_receive(&d,1,desc+i,sizeof(desc)-i) && d.service==7);
+    }
+    desc[31]=31;
+    assert(!sdp_receive(&c,1,desc,10));
+    assert(sdp_receive(&c,2,desc,11) && !sdp_receive(&c,1,desc+11,sizeof desc-11));
+    puts("HFP SDP 22 split positions and malformed channel checks passed");
+}
+#include "tinycrypt/ecc.h"
+#include "tinycrypt/ecc_dh.h"
+
+// Core Vol. 2, Part G 7.1.1.1 data set 1. Host test only.
+static void sig_agreement(void){
+    const uint8_t priv[24]={0x1e,0x63,0x6c,0xa7,0x90,0xb5,0x0f,0x68,0xf1,0x5d,0x8d,0xbe,0x86,0x24,0x4e,0x30,0x92,0x11,0xd6,0x35,0xde,0x00,0xe1,0x6d};
+    const uint8_t pub[48]={0x15,0x20,0x70,0x09,0x98,0x44,0x21,0xa6,0x58,0x6f,0x9f,0xc3,0xfe,0x7e,0x43,0x29,0xd2,0x80,0x9e,0xa5,0x11,0x25,0xf8,0xed,
+                           0xb0,0x9d,0x42,0xb8,0x1b,0xc5,0xbd,0x00,0x9f,0x79,0xe4,0xb5,0x9d,0xbb,0xaa,0x85,0x7f,0xca,0x85,0x6f,0xb9,0xf7,0xea,0x25};
+    const uint8_t want[24]={0xfb,0x3b,0xa2,0x01,0x2c,0x7e,0x62,0x46,0x6e,0x48,0x6e,0x22,0x92,0x90,0x17,0x5b,0x4a,0xfe,0xbc,0x13,0xfd,0xcc,0xee,0x46};
+    uint8_t got[24]={0};
+    uECC_Curve curve=uECC_secp192r1();
+    assert(curve && uECC_valid_public_key(pub,curve)==0);
+    assert(uECC_shared_secret(pub,priv,got,curve)==1 && !memcmp(got,want,24));
+    assert(uECC_valid_public_key((uint8_t[48]){0},curve)!=0);
+    puts("SIG P-192 agreement data set 1 passed");
+}
+
+static struct ssp trial;
+static struct br_proof proof;
+static void encrypted_packets(void){
+    struct acl_security sec={.phase=ENC_ACTIVE,.key={1,2,3},.addr={4,5,6}};
+    struct bt_header h={.lt_addr=1,.type=BT_TYPE_DM1,.flow=1};
+    uint8_t in[17]={34},out[27],bits[400],llid;
+    for(unsigned clk=0;clk<128;clk+=2)for(unsigned len=1;len<=17;len++){
+        memset(bits,0,sizeof bits);
+        assert(enc_dm1(&sec,0x123456,0x27,clk,&h,3,in,len,bits)>126);
+        size_t got;
+        assert(enc_receive(&sec,0x27,clk,&h,bits+126,240,&llid,out,&got));
+        assert(llid==3 && got==len && !memcmp(in,out,len));
+    }
+    puts("1088 encrypted DM1 payload round trips passed");
+}
+struct br_proof *auth_session(void){return &proof;}
+struct ssp *pairing_session(void){return &trial;}
+void pairing_start_dh(void){assert(0 && "unexpected ECDH request");}
+static void link_replay(void){
+    struct pair_stats d={0};
+    struct bt_header event={.type=BT_TYPE_NULL,.lt_addr=1,.arqn=1};
+    pair_observe(&d,38,true,false,NULL,1,0,0,0);
+    pair_observe(&d,39,true,false,&event,1,0,0,0);
+    event.type=BT_TYPE_DM1;
+    pair_observe(&d,40,false,true,&event,0,2,3,65);
+    pair_observe(&d,41,false,true,&event,1,3,4,65);
+    assert(d.requests==2 && d.no_reply==1 && d.base_ack==1 && d.first_ack==39 &&
+           d.duplicates==1 && d.fresh==1 && d.accepted==1 && d.rejected==1 && d.last_rx==41);
+    struct lm_setup m;
+    struct bt_header h={.type=BT_TYPE_DM1,.lt_addr=1,.arqn=1,.seqn=0};
+    struct lmp_packet out;
+    uint8_t data[17];
+    lm_start(&m,true,1);
+    assert(lm_request(&m,data)==12 && data[3]==1 && data[4]==1);
+    m.step=LM_ACCEPTED;
+    m.delivered=true;
+    assert(!lm_post_setup(&m) && !m.length);
+    m.peer_complete=true;
+    assert(!lm_post_setup(&m) && lm_request(&m,data)==1 && data[0]==98);
+    event.type=BT_TYPE_NULL;
+    event.arqn=0;
+    lm_rx(&m,&event,NULL,0);
+    assert(!lm_post_setup(&m) && !m.local_complete && m.length==1);
+    event.arqn=1;
+    lm_rx(&m,&event,NULL,0);
+    assert(lm_post_setup(&m) && m.local_complete && !m.length);
+    assert(ssp_begin(&trial,1,2,&out));
+    lm_queue(&m,&out);
+    assert(lm_request(&m,data)==5 && data[1]==25);
+    const uint8_t response[]={254,26,3,0,2};
+    lm_rx(&m,&h,response,sizeof response);
+    assert(trial.phase==SSP_HEADER && m.ack && m.length==4);
+    h.arqn=0;
+    lm_rx(&m,&h,response,sizeof response);
+    assert(trial.phase==SSP_HEADER && m.ack && m.length==4);
+    assert(lm_request(&m,data)==4 && data[0]==122);
+    h.arqn=1;h.seqn=1;
+    lm_rx(&m,&h,(uint8_t[]){6,61},2);
+    assert(trial.phase==SSP_TX1 && m.ack && lm_request(&m,data)==17);
+    ssp_clear(&trial,sizeof trial);
+}
+
+// Emulate a responder using fixed synthetic values and the SDK's HMAC.
+static void tag(uint8_t *p,const uint8_t *key,unsigned k,const uint8_t *msg,unsigned len){
+    struct tc_hmac_state_struct h={0};
+    uint8_t t[32];
+    assert(tc_hmac_set_key(&h,key,k) && tc_hmac_init(&h) &&
+           tc_hmac_update(&h,msg,len) && tc_hmac_final(t,sizeof t,&h));
+    for(unsigned i=0;i<16;i++)p[i]=t[15-i];
+}
+static void exchange(unsigned fault){
+    struct ssp s={0};
+    if(fault==9)s.local_auth=2;
+    struct lmp_packet out;
+    for(unsigned i=0;i<48;i++)s.pub[i]=1+i;
+    for(unsigned i=0;i<16;i++)s.nonce[i]=91+i;
+    assert(ssp_begin(&s,0x010203040506ULL,0x111213141516ULL,&out));
+    assert(out.n==5 && out.p[1]==25 && out.p[4]==s.local_auth);
+    uint8_t io[]={254,26,3,0,0};
+    if(fault==1)io[4]=1;
+    if(fault==2)io[3]=1;
+    if(fault==3)io[4]=4;
+    if(fault==4)io[0]++;
+    if(fault==9)io[4]=2;
+    if(fault>=1 && fault<=4){assert(!ssp_process(&s,io,5,&out));goto rejected;}
+    assert(ssp_process(&s,io,5,&out) && out.n==4 && out.p[3]==48);
+    uint8_t ack[]={6,61};
+    uint8_t payload[3][17];
+    for(int i=0;i<3;i++){
+        assert(ssp_process(&s,ack,2,&out) && out.n==17 && out.p[0]==124);
+        memcpy(payload[i],out.p,17);
+        for(int j=1;j<=16;j++){
+            int z=16*i+j-1;
+            assert(out.p[j]==(z/24)*24+24-z%24);
+            if(fault!=5)payload[i][j]+=50;
+        }
+        ack[1]=62;
+    }
+    assert(ssp_process(&s,ack,2,&out) && !out.n);
+    assert(ssp_process(&s,(uint8_t[]){122,1,1,48},4,&out));
+    for(int i=0;i<3;i++){
+        if(i==2 && fault==5){assert(!ssp_process(&s,payload[i],17,&out));goto rejected;}
+        assert(ssp_process(&s,payload[i],17,&out) && out.n==2 && out.p[1]==62);
+    }
+    for(int i=0;i<48;i++)assert(s.peer[i]==i+51);
+    uint8_t m[63]={0},nonce[16],p[17]={126},dh[24]={9};
+    for(int i=0;i<16;i++)nonce[i]=200+i;
+    memcpy(m,s.peer,24);memcpy(m+24,s.pub,24);
+    tag(p+1,nonce,16,m,49);
+    if(fault==6)p[16]^=1;
+    assert(ssp_process(&s,p,17,&out) && out.p[0]==128);
+    assert(ssp_process(&s,(uint8_t[]){6,64},2,&out) && !out.n);
+    p[0]=128;
+    for(int i=0;i<16;i++)p[i+1]=nonce[15-i];
+    if(fault==6){assert(!ssp_process(&s,p,17,&out));goto rejected;}
+    assert(ssp_process(&s,p,17,&out) && out.p[1]==64);
+    if(fault==7){assert(!ssp_finish_dh(&s,NULL,&out));goto rejected;}
+    assert(ssp_finish_dh(&s,dh,&out) && out.n==17 && out.p[0]==130);
+    memset(m,0,sizeof m);
+    memcpy(m,s.nonce,16);memcpy(m+16,nonce,16);m[48]=s.local_auth;m[50]=3;
+    memcpy(m+51,s.local,6);memcpy(m+57,s.remote,6);
+    tag(p+1,dh,24,m,63);
+    assert(!memcmp(out.p+1,p+1,16));
+    assert(ssp_process(&s,(uint8_t[]){6,65},2,&out));
+    memset(m,0,63);
+    memcpy(m,nonce,16);memcpy(m+16,s.nonce,16);m[48]=io[4];m[50]=3;
+    memcpy(m+51,s.remote,6);memcpy(m+57,s.local,6);
+    p[0]=130;
+    tag(p+1,dh,24,m,63);
+    if(fault==8){p[1]^=1;assert(!ssp_process(&s,p,17,&out));goto rejected;}
+    assert(ssp_process(&s,p,17,&out) && out.n==2 && out.p[1]==65);
+    assert(s.phase==SSP_KEY_READY && memcmp(s.key,(uint8_t[16]){0},16));
+    return;
+rejected:
+    assert(s.phase==SSP_FAILED && !out.n && !memcmp(s.key,(uint8_t[16]){0},16));
+}
+extern void test_br_auth(void);
+int main(void){
+    test_br_auth();
+    encrypted_packets();
+    sdp_trial();
+    rf_trial();
+    sco_trial();
+    sig_agreement();
+    assert(ssp_kat());
+    link_replay();
+    for(unsigned i=0;i<=9;i++)exchange(i);
+    puts("SSP SIG f1/f2/f3 vectors, two P-192 transcripts and eight rejection cases passed");
+}

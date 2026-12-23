@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#pragma once
+#include <stdint.h>
+#include <stdbool.h>
+#include <stddef.h>
+enum ag_stage { AG_LOCKED,AG_FEATURES,AG_INDICATORS,AG_STATUS,AG_EVENTS,AG_READY };
+struct hfp_ag {
+    enum ag_stage stage;
+    bool events,discard,assistant;
+    uint16_t hf_features;
+    uint8_t speaker,mic,used;
+    char line[96];
+};
+// Revoke before processing any more bytes on security loss or disconnect.
+void ag_close(struct hfp_ag *ag);
+bool ag_open(struct hfp_ag *ag,bool authenticated,bool encrypted,bool owner_approved);
+// Deliver only complete response records. Callback must copy or consume before returning.
+typedef bool (*ag_emit)(void *,const char *);
+bool ag_feed(struct hfp_ag *ag,const uint8_t *p,size_t n,ag_emit emit,void *ctx);

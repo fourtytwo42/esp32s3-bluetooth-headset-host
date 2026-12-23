@@ -1,0 +1,210 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// BR link setup after an acknowledged features response, before pairing.
+#pragma once
+#include "bt_br/bt_bb.h"
+#include <string.h>
+#ifdef BRLAB_SSP_TRIAL
+#include "ssp.h"
+#include "bond_store.h"
+#include "secure_acl.h"
+static inline void lm_trial_features(uint8_t *data,unsigned page){
+    data[3]=1;
+    if(!page){data[4]=4;data[5]=0x28;data[6]=1;data[7]=128;data[10]=8;data[11]=128;}
+    if(page==1)data[4]=1;
+}
+#endif
+
+enum lm_step { LM_EXT1=1, LM_EXT2, LM_CONNECT, LM_ACCEPTED, LM_STOP };
+struct lm_setup {
+    enum lm_step step;
+    uint8_t seq,last,ack,issue,reason,wait;
+    uint8_t host[8],controller[8],pages;
+    bool delivered,peer_complete,local_complete;
+    uint8_t queued[17],length;
+    unsigned names,ext_requests,tables,power_requests;
+    uint8_t max_slots;
+    uint8_t user_llid;
+    uint8_t ext_issue;
+#ifdef BRLAB_SSP_TRIAL
+    uint8_t last_ssp,io_mode,auth,failed_at;
+    bool final_ack;
+    bool sco_pending,sco_active,extended_voice,removing,removed;
+    uint8_t voice_offer,voice_window;
+    struct acl_security security;
+#endif
+};
+#ifdef BRLAB_SSP_TRIAL
+static inline void lm_queue(struct lm_setup *l,const struct lmp_packet *out){
+    if(!out->n)return;
+    memcpy(l->queued,out->p,out->n);
+    l->length=out->n;
+    l->delivered=false;
+}
+// Complete the baseband link before requesting security on the ACL.
+// This enables no local L2CAP services. Security remains mandatory.
+static inline bool lm_post_setup(struct lm_setup *l) {
+    if(l->step!=LM_ACCEPTED || !l->peer_complete || !l->delivered || l->length)return false;
+    if(l->local_complete)return true;
+    const struct lmp_packet complete={1,{49<<1}};
+    lm_queue(l,&complete);
+    return false;
+}
+#endif
+static inline void lm_start(struct lm_setup *l,bool extended,unsigned last) {
+    *l=(struct lm_setup){.step=extended?LM_EXT1:LM_CONNECT,.ack=1,.last=last&1};
+}
+// Core Vol 2 Part B 7.6. An empty return slot or failed header is a
+// NAK. A valid header for a different LT_ADDR leaves our ACK unchanged.
+static inline void lm_missed(struct lm_setup *l,bool valid_other_header) {
+    if(!valid_other_header)l->ack=0;
+}
+// seq is the next data sequence once a payload has been acknowledged.
+// A POLL must not imply an ACL flush by toggling the last data SEQN.
+static inline uint8_t lm_tx_seq(const struct lm_setup *l,bool data) {
+    return l->seq ^ (!data && l->delivered);
+}
+static inline size_t lm_request(const struct lm_setup *l,uint8_t *data) {
+    if(l->length){memcpy(data,l->queued,l->length);return l->length;}
+    if(l->delivered || l->step>=LM_ACCEPTED)return 0;
+    if(l->step==LM_CONNECT){data[0]=51<<1;return 1;}
+    memset(data,0,12);
+    data[0]=127<<1;data[1]=3;data[2]=l->step;
+#ifdef BRLAB_SSP_TRIAL
+    lm_trial_features(data,l->step);
+#endif
+    return 12;
+}
+static inline void lm_rx(struct lm_setup *l,const struct bt_header *h,
+                         const uint8_t *p,size_t n) {
+    if(l->step>=LM_STOP || h->lt_addr!=1)return;
+    if(h->arqn && !l->delivered){
+        if(!l->user_llid && l->length==1 && l->queued[0]==(49<<1))l->local_complete=true;
+#ifdef BRLAB_SSP_TRIAL
+        if(!l->user_llid && l->length==2 && l->queued[0]==6 && l->queued[1]==65)l->final_ack=true;
+        if(!l->user_llid && l->length==5 && (l->queued[0]>>1)==12 && auth_session()->phase==AUTH_REPLY)
+            auth_session()->phase=AUTH_FINISHED;
+#endif
+        l->delivered=true;
+        l->seq^=1;
+        l->length=0;
+        l->user_llid=0;
+    }
+    if(h->type==BT_TYPE_NULL)return;
+    if((h->type==BT_TYPE_DM1 || h->type==BT_TYPE_DH1) && l->last==h->seqn){l->ack=1;return;}
+    if(!n || !p){l->ack=0;return;}
+    l->ack=0;
+    if(l->delivered && (l->step==LM_EXT1 || l->step==LM_EXT2) &&
+       n==12 && p[0]==254 && p[1]==4 && p[2]==l->step){
+        memcpy(l->step==LM_EXT1?l->host:l->controller,p+4,8);
+        l->pages|=1u<<(l->step-1);
+        l->step=(l->step==LM_EXT1 && p[3]>=2)?LM_EXT2:LM_CONNECT;
+    }else if(l->delivered && l->step==LM_CONNECT && n==2 && p[0]==6 && p[1]==51){
+        l->step=LM_ACCEPTED;
+    }else if(l->step==LM_ACCEPTED && l->delivered && n==2 && (p[0]>>1)==45 &&
+             (p[1]==1 || p[1]==3 || p[1]==5)){
+        // Remain single-slot even when the peer allows longer traffic.
+        l->max_slots=p[1];
+    }else if(l->step==LM_ACCEPTED && n==2 && ((p[0]>>1)==31 || (p[0]>>1)==32)){
+        if(!l->delivered)return;
+        // Fixed transmitter. No change of power or regulatory limits.
+        l->queued[0]=p[0]+4;
+        l->length=1;
+        l->power_requests++;
+    }else if(l->step==LM_ACCEPTED && l->delivered && n==3 && p[0]==255 && p[1]==11){
+        // The modem can only send Basic Rate GFSK packets. Acknowledge
+        // table zero and report Unsupported Remote Feature for EDR.
+        l->queued[0]=255;l->queued[1]=p[2]?2:1;
+        l->queued[2]=127;l->queued[3]=11;l->queued[4]=0x1a;
+        l->length=p[2]?5:4;
+        l->tables++;
+    }else if(l->step==LM_ACCEPTED && l->delivered && n==12 && p[0]==255 && p[1]==3){
+        memset(l->queued,0,sizeof(l->queued));
+        l->queued[0]=255;l->queued[1]=4;l->queued[2]=p[2];
+#ifdef BRLAB_SSP_TRIAL
+        lm_trial_features(l->queued,p[2]);
+#else
+        if(!p[2])l->queued[11]=128;
+#endif
+        l->length=12;
+        l->ext_requests++;
+    }else if(l->step==LM_ACCEPTED && l->delivered && n==9 && p[0]==79){
+        memset(l->queued,0,sizeof(l->queued));
+        l->queued[0]=81;l->queued[8]=128;l->length=9;
+#ifdef BRLAB_SSP_TRIAL
+        l->queued[1]=4;l->queued[2]=0x28;l->queued[3]=1;l->queued[4]=128;l->queued[7]=8;
+#endif
+    }else if(l->step==LM_ACCEPTED && l->delivered && n==6 && p[0]==75){
+        // Experimental host, no assigned manufacturer number.
+        const uint8_t version[]={77,4,255,255,1,0};
+        memcpy(l->queued,version,sizeof(version));
+        l->length=sizeof(version);
+    }else if(l->step==LM_ACCEPTED && n==2 && p[0]==3 && l->delivered){
+        static const char name[]="BR Lab S3";
+        if(p[1]>=sizeof(name)-1){l->issue=1;l->step=LM_STOP;return;}
+        memset(l->queued,0,sizeof(l->queued));
+        l->queued[0]=5;
+        l->queued[1]=p[1];
+        l->queued[2]=sizeof(name)-1;
+        memcpy(l->queued+3,name+p[1],sizeof(name)-1-p[1]);
+        l->length=17;
+        l->names++;
+    }else if(l->step==LM_ACCEPTED && n==1 && (p[0]>>1)==49){
+        // Peer is done with its setup. This is independent of security.
+        l->peer_complete=true;
+#ifdef BRLAB_SSP_TRIAL
+    }else if(l->step==LM_ACCEPTED && l->delivered && h->type==BT_TYPE_DM1 &&
+             l->security.phase==ENC_VERIFIED && l->sco_pending &&
+             ((!l->extended_voice && n==2 && p[0]==6 && p[1]==43) ||
+              (l->extended_voice && n==4 && p[0]==254 && p[1]==1 && p[2]==127 && p[3]==12))){
+        l->sco_pending=false;
+        l->sco_active=true;
+    }else if(l->sco_active && l->removing && l->delivered && l->security.phase==ENC_VERIFIED &&
+             ((l->extended_voice && n==4 && p[0]==254 && p[1]==1 && p[2]==127 && p[3]==13) ||
+              (!l->extended_voice && n==2 && p[0]==6 && p[1]==44))){
+        l->removed=true;
+    }else if(l->sco_pending && l->extended_voice && n==16 && p[0]==254 && p[1]==12){
+        l->voice_offer=p[15];l->voice_window=p[7];
+        l->step=LM_STOP;
+        return;
+    }else if(l->step==LM_ACCEPTED && l->delivered && h->type==BT_TYPE_DM1 &&
+             l->security.phase!=ENC_IDLE && (p[0]==6 || p[0]==76)){
+        struct lmp_packet out;
+        if(!enc_accept(&l->security,pairing_session(),auth_session(),p,n,&out)){
+            l->issue=p[0]>>1;l->step=LM_STOP;return;
+        }
+        lm_queue(l,&out);
+    }else if(l->step==LM_ACCEPTED && l->delivered && h->type==BT_TYPE_DM1 &&
+             l->security.phase<=ENC_MODE &&
+             pairing_session()->phase==SSP_KEY_READY && ((p[0]>>1)==11 || (p[0]>>1)==12)){
+        struct lmp_packet out;
+        if(!auth_rx(auth_session(),pairing_session(),p,n,&out)){
+            l->issue=p[0]>>1;l->step=LM_STOP;return;
+        }
+        lm_queue(l,&out);
+    }else if(l->step==LM_ACCEPTED && l->delivered && h->type==BT_TYPE_DM1 &&
+             pairing_session()->phase>SSP_IDLE && pairing_session()->phase<SSP_KEY_READY &&
+             (p[0]==6 || (p[0]==254 && n>=2 && p[1]==26) ||
+              ((p[0]>>1)>=61 && (p[0]>>1)<=65))){
+        struct ssp *s=pairing_session();
+        struct lmp_packet out;
+        l->last_ssp=p[0]>>1;
+        if(p[0]==254 && n==5){l->io_mode=p[2];l->auth=p[4];}
+        unsigned before=s->phase;
+        if(!ssp_process(s,p,n,&out)){l->failed_at=before;l->step=LM_STOP;return;}
+        if(s->phase==SSP_CONFIRM)pairing_start_dh();
+        lm_queue(l,&out);
+#endif
+    }else{
+        l->issue=p[0]>>1;
+        if(l->issue==127 && n>=2)l->ext_issue=p[1];
+        if(l->issue==127 && n==5 && p[1]==2)l->reason=p[4];
+        if(l->issue==4 && n==3)l->reason=p[2];
+        if(l->issue==7 && n==2)l->reason=p[1];
+        l->step=LM_STOP;
+        return;
+    }
+    l->last=h->seqn;
+    l->ack=1;
+    l->wait=0;
+    l->delivered=l->step==LM_ACCEPTED && !l->length;
+}

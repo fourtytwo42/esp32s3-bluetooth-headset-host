@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include "hfp_ag.h"
+#include <string.h>
+#define OK "\r\nOK\r\n"
+#define ERROR "\r\nERROR\r\n"
+
+void ag_close(struct hfp_ag *a){memset(a,0,sizeof *a);}
+bool ag_open(struct hfp_ag *a,bool authenticated,bool encrypted,bool owner_approved){
+    ag_close(a);
+    if(!authenticated || !encrypted || !owner_approved)return false;
+    a->stage=AG_FEATURES;
+    a->speaker=a->mic=8;
+    return true;
+}
+static bool decimal(const char *v,unsigned limit,unsigned *out){
+    unsigned x=0;
+    if(!*v)return false;
+    for(;*v;v++){
+        if(*v<'0'||*v>'9')return false;
+        x=x*10+(*v-'0');
+        if(x>limit)return false;
+    }
+    *out=x;
+    return true;
+}
+static const char *command(struct hfp_ag *a){
+    const char *s=a->line;
+    unsigned v;
+    if(!strcmp(s,"AT"))return OK;
+    if(!strncmp(s,"AT+BRSF=",8) && decimal(s+8,65535,&v)){
+        a->hf_features=v;
+        a->events=false;
+        a->stage=AG_INDICATORS;
+        return a->assistant?"\r\n+BRSF: 4\r\n" OK:"\r\n+BRSF: 0\r\n" OK;
+    }
+    if(a->stage<AG_INDICATORS)return ERROR;
+    if(!strcmp(s,"AT+CIND=?")){
+        if(a->stage==AG_INDICATORS)a->stage=AG_STATUS;
+        return "\r\n+CIND: (\"service\",(0,1)),(\"call\",(0,1)),(\"callsetup\",(0-3)),"
+          "(\"callheld\",(0-2)),(\"signal\",(0-5)),(\"roam\",(0,1)),(\"battchg\",(0-5))\r\n" OK;
+    }
+    if(a->stage>=AG_STATUS && !strcmp(s,"AT+CIND?")){
+        if(a->stage==AG_STATUS)a->stage=AG_EVENTS;
+        // No cellular service, no calls, bench battery indicator unavailable.
+        return "\r\n+CIND: 0,0,0,0,0,0,0\r\n" OK;
+    }
+    if(a->stage>=AG_EVENTS && (!strcmp(s,"AT+CMER=3,0,0,1") ||
+        !strcmp(s,"AT+CMER=3,0,0,1,0"))){
+        a->events=true;
+        a->stage=AG_READY;
+        return OK;
+    }
+    if(a->stage!=AG_READY)return ERROR;
+    if(!strcmp(s,"AT+CMER=3,0,0,0")){
+        a->events=false;
+        return OK;
+    }
+    if(!strncmp(s,"AT+VGS=",7) && decimal(s+7,15,&v)){
+        a->speaker=v;return OK;
+    }
+    if(!strncmp(s,"AT+VGM=",7) && decimal(s+7,15,&v)){
+        a->mic=v;return OK;
+    }
+    if(!strcmp(s,"AT+CLCC"))return OK;
+    return ERROR;
+}
+bool ag_feed(struct hfp_ag *a,const uint8_t *p,size_t n,ag_emit emit,void *ctx){
+    if(a->stage==AG_LOCKED || !p || !emit)return false;
+    while(n--){
+        unsigned ch=*p++;
+        if(ch=='\n' && !a->used)continue;
+        if(ch=='\r'){
+            if(!a->used && !a->discard)continue;
+            a->line[a->used]=0;
+            const char *response=a->discard?ERROR:command(a);
+            a->used=0;a->discard=false;
+            if(!emit(ctx,response)){ag_close(a);return false;}
+        }else if(ch<32 || ch>126 || a->used>=sizeof(a->line)-1){
+            a->discard=true;
+        }else if(!a->discard){
+            a->line[a->used++]=ch>='a' && ch<='z'?ch-32:ch;
+        }
+    }
+    return true;
+}
