@@ -164,8 +164,8 @@ static void filtered_test(void){
     const unsigned n=bt_encode_packet(0x6b11cd,0x13,0x39,&h,&fhs,0,NULL,0,bits);
     render_test(bits,n,dac);
     memset(adc,0,sizeof adc);
-    assert(!br_average(adc,8960,2084,&d) && !br_average(adc,8000,2080,&d));
-    for(unsigned f=0;f<sizeof br_filters/sizeof *br_filters;f++){
+    assert(!br_average(adc,8960,2116,&d) && !br_average(adc,8000,2080,&d));
+    {
         unsigned plain=0,filtered=0,wrong_bits=0;
         for(unsigned start=0;start<=144;start++)for(int noisy=0;noisy<2;noisy++){
             double phase=0;
@@ -183,15 +183,16 @@ static void filtered_test(void){
             }
             unsigned pos=0;
             assert(br_average(adc,8960,4*(144+n)+4,&d));
-            assert(!br_filtered_rx(&d,&br_filters[f],144,wrong,n,decoded,sizeof decoded,&pos));
-            assert(!br_filtered_rx(&d,&br_filters[f],144,id,n,decoded,n-1,&pos));
-            bool ok=br_filtered_rx(&d,&br_filters[f],144,id,n,decoded,sizeof decoded,&pos);
+            assert(!br_filtered_rx(&d,144,wrong,n,decoded,sizeof decoded,&pos));
+            assert(!br_filtered_rx(&d,144,id,n,decoded,n-1,&pos));
+            bool ok=br_filtered_rx(&d,144,id,n,decoded,sizeof decoded,&pos);
             if(!noisy){assert(ok && !memcmp(decoded,bits,n));continue;}
             filtered+=ok;
             if(ok)for(unsigned j=68;j<n;j++)wrong_bits+=decoded[j]!=bits[j];
             plain+=br_timed_rx(adc,8960,144,id,n,decoded,sizeof decoded,&pos) && !memcmp(decoded,bits,n);
         }
-        printf("Channel filter %u: strong neighbour, found %u/145, wrong bits %u, plain decoder %u/145\n",f,filtered,wrong_bits,plain);
+        printf("Channel filter: strong neighbour, found %u/145, wrong bits %u, plain decoder %u/145\n",filtered,wrong_bits,plain);
+        assert(filtered==145 && !wrong_bits && !plain);
     }
 }
 static void detector_test(void){

@@ -3,15 +3,17 @@
 #include "bt_br/bt_rx.h"
 #include <string.h>
 
+#pragma GCC push_options
+#pragma GCC optimize("O2")
+
 // Reply decoder with a channel filter. br_timed_rx adds two of the 16
 // samples per symbol, so noise and neighbours several MHz away reach the
-// decision. This one averages groups of 4, then applies a short symmetric
-// FIR at 4 MS/s. It costs more time: use it where the slot allows.
-#define BR_GROUPS 2080U
-struct br_filter {uint8_t outer,middle,centre,lag;};    // taps outer,middle,centre,middle,outer
-static const struct br_filter br_filters[]={{1,3,4,3},{0,1,2,4},{1,3,4,4}};
+// decision. This one averages groups of 4, then applies the symmetric FIR
+// 1 3 4 3 1 at 4 MS/s. It costs more time: use it where the slot allows.
+#define BR_GROUPS 2112U
+enum {BR_LAG=3};        // groups between the two samples of a decision, 0.75 us
 struct br_iq {
-    _Alignas(16) int32_t i[BR_GROUPS+4],q[BR_GROUPS+4];     // two zero groups on each side
+    _Alignas(16) int32_t i[BR_GROUPS+4],q[BR_GROUPS+4];     // zero groups follow
     unsigned groups;
 };
 
@@ -30,22 +32,31 @@ static inline bool br_average(const uint32_t *iq,size_t words,unsigned groups,st
     }
     return true;
 }
-static inline int br_tap(const int32_t *x,unsigned g,const struct br_filter *f){
-    int v=f->centre*x[g]+f->middle*x[g+1]+f->outer*x[g+2];
-    if(g)v+=f->middle*x[g-1];
-    if(g>1)v+=f->outer*x[g-2];
+static inline int br_tap(const int32_t *x,unsigned g){
+    int v=4*x[g]+3*x[g+1]+x[g+2];
+    if(g)v+=3*x[g-1];
+    if(g>1)v+=x[g-2];
     return v>>3;
 }
+static inline void br_filter(const int32_t *x,int32_t *y,unsigned n){
+    y[0]=br_tap(x,0);y[1]=br_tap(x,1);
+    int a=x[0],b=x[1],c=x[2],d=x[3];
+    for(unsigned g=2;g<n;g++){
+        const int e=x[g+2];
+        y[g]=(a+e+3*(b+d)+4*c)>>3;
+        a=b;b=c;c=d;d=e;
+    }
+}
 // Same contract as br_timed_rx, on averaged samples.
-static inline bool br_filtered_rx(const struct br_iq *d,const struct br_filter *f,unsigned slack,
+static inline bool br_filtered_rx(const struct br_iq *d,unsigned slack,
             const uint8_t *expected,unsigned n,uint8_t *out,size_t capacity,unsigned *sample){
     enum {SPAN=(68+144+1)*4+4};
     static int32_t fi[SPAN],fq[SPAN],cross[SPAN];
-    if(!d || !f || !expected || !out || n<68 || n>400 || slack>144 || capacity<n ||
+    if(!d || !expected || !out || n<68 || n>400 || slack>144 || capacity<n ||
        d->groups<4*(slack+n)+4)return false;
     const unsigned span=(68+slack)*4;
-    for(unsigned g=0;g<span+f->lag;g++){fi[g]=br_tap(d->i,g,f);fq[g]=br_tap(d->q,g,f);}
-    for(unsigned g=0;g<span;g++)cross[g]=fi[g]*fq[g+f->lag]-fq[g]*fi[g+f->lag];
+    br_filter(d->i,fi,span+BR_LAG);br_filter(d->q,fq,span+BR_LAG);
+    for(unsigned g=0;g<span;g++)cross[g]=fi[g]*fq[g+BR_LAG]-fq[g]*fi[g+BR_LAG];
     uint64_t sync=0;
     unsigned ones=0;
     for(unsigned k=0;k<64;k++){sync|=(uint64_t)(expected[4+k]&1)<<k;ones+=expected[4+k]&1;}
@@ -70,13 +81,14 @@ static inline bool br_filtered_rx(const struct br_iq *d,const struct br_filter *
         }
     }
     if(match<0)return false;
-    if(sample)*sample=4*match+2*f->lag-3;
+    if(sample)*sample=4*match+2*BR_LAG-3;
     memcpy(out,expected,68);
     for(unsigned j=68;j<n;j++){
         const unsigned g=match+4*j;
-        const int a=br_tap(d->i,g,f),b=br_tap(d->q,g,f);
-        const int x=br_tap(d->i,g+f->lag,f),y=br_tap(d->q,g+f->lag,f);
+        const int a=br_tap(d->i,g),b=br_tap(d->q,g);
+        const int x=br_tap(d->i,g+BR_LAG),y=br_tap(d->q,g+BR_LAG);
         out[j]=a*y-b*x>mean;
     }
     return true;
 }
+#pragma GCC pop_options
