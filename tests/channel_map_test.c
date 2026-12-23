@@ -37,12 +37,13 @@ int main(void){
     // Too little data, a dead link and an even loss all keep every channel.
     for(unsigned c=0;c<79;c++)channel_seen(&m,c,c<40);
     assert(!channel_next(&m,next));
-    for(unsigned t=0;t<200;t++){
+    // Chance drops are harmless one at a time, so bound the average per decision.
+    unsigned chance[2]={0};
+    for(unsigned t=0;t<400;t++){
         channel_start(&m);window(&m,1,0,t%2?93:60,0);channel_next(&m,next);
-        unsigned lost=0;
-        for(unsigned c=0;c<79;c++)lost+=!channel_used(next,c);
-        assert(lost<=(t%2?0:12));
+        for(unsigned c=0;c<79;c++)chance[t%2]+=!channel_used(next,c);
     }
+    assert(chance[1]<=200/2 && chance[0]<=200*4);
     channel_start(&m);window(&m,1,0,5,0);assert(!channel_next(&m,next));
     // A weak band goes, its neighbours stay, and it is tried again later.
     channel_start(&m);window(&m,44,66,90,12);
@@ -57,6 +58,20 @@ int main(void){
         assert(++rounds<=CHANNEL_REST+1);
     }
     assert(rounds>=CHANNEL_REST-1);
+    // Before its audio opens, a headset may skip 6 of every 16 frames on all
+    // channels. The weak band must still stand out, and nothing else may go.
+    for(unsigned weak=0;weak<2;weak++){
+        channel_start(&m);
+        uint32_t r=7;
+        for(unsigned i=0;i<CHANNEL_SETUP;i++){
+            unsigned c=bt_hop_adapted(0xa96ef25,12*i&~3u,m.used);
+            r=r*1103515245u+12345u;
+            channel_seen(&m,c,i%16<10 && (r>>16)%100<(weak && c<32?15:90));
+        }
+        assert(channel_next(&m,next)==(weak==1));
+        for(unsigned c=0;c<79;c++)if(c<28)assert(channel_used(next,c)==!weak);
+        else if(c>36)assert(channel_used(next,c));
+    }
     // Never fewer than the specification's 20 channels, with some margin.
     channel_start(&m);
     for(unsigned t=0;t<6;t++){

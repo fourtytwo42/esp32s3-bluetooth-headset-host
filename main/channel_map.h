@@ -7,10 +7,11 @@
 #include <string.h>
 
 enum {
-    CHANNEL_WINDOW=400,     // voice frames per decision, 1.5 s of HV3
+    CHANNEL_WINDOW=200,     // voice frames per decision, 0.75 s of HV3
+    CHANNEL_SETUP=800,      // before voice, when many headsets answer part of the time
     CHANNEL_LEAST=24,       // the specification's minimum is 20
-    CHANNEL_REST=8,         // decisions before a dropped channel is tried again
-    CHANNEL_SPAN=2          // neighbours on each side share their counts
+    CHANNEL_REST=12,        // decisions before a dropped channel is tried again
+    CHANNEL_SPAN=4          // neighbours on each side share their counts
 };
 struct channel_map {
     uint8_t used[10],rest[79];
@@ -36,6 +37,7 @@ static inline void channel_use(struct channel_map *m,const uint8_t *map){
     channel_clear(m);
 }
 // True if 'next' differs enough from the current map to be worth a switch.
+// Call it after CHANNEL_WINDOW results, or CHANNEL_SETUP before voice arrives.
 // Channels are compared with the better ones in the same window, so a loss
 // that hits every channel alike changes nothing.
 static inline bool channel_next(struct channel_map *m,uint8_t *next){

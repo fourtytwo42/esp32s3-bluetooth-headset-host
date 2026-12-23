@@ -2,8 +2,8 @@
 
 This lab can keep an ESP-IDF Wi-Fi station connected while its software
 Bluetooth Classic controller uses the same radio. **The sharing layer is
-experimental.** Three headset calls have completed with Wi-Fi connected. The latest had
-no static but a short dropout in each tone. See the [call](bench.md#a-headset-call-with-wi-fi-connected) and the
+experimental.** Four headset calls have completed with Wi-Fi connected, one of them
+without static. See the [call](bench.md#a-headset-call-with-wi-fi-connected) and the
 [throughput measurements](bench.md#sharing-the-radio-with-wi-fi).
 
 ## Try it

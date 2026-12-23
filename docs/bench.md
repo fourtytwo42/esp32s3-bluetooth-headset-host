@@ -55,7 +55,7 @@ null more than interference, but neither is proven.
 
 The central used to announce adaptive hopping with all 79 channels, which
 avoids nothing. [channel_map.h](../main/channel_map.h) now compares voice
-replies per channel every 400 frames. It drops channels that do clearly worse
+replies per channel during the call. It drops channels that do clearly worse
 than the better ones, keeps at least 24, and tries dropped ones again later.
 In a replay of the recorded trace with a similar rule, the kept channels had
 74 to 91% in the next stretch, against 57 to 60% for all channels. In the
@@ -81,12 +81,45 @@ poll for commands. Tones last 107 frames and start 267 frames apart. From the
 start frame of this call, those polls fall 54 to 87 frames into each tone,
 which fits the report. The trace, which covers the three high tones, shows
 them there. They now wait for silence, for at most 1,024 frames
-(3.8 s). **The new rule has passed host tests only.** `polls_in_sound` should
-be zero in the next call.
+(3.8 s).
 
 In a host check of the encoder and decoder alone, a clean 1 kHz tone had 35 dB
 between tone and noise. One dropped frame in 128 cut that to 20 dB, and 1%
 random bit errors to 13 dB. The headset's own concealment is not modelled.
+
+### Fourth call: static again, with a third of the band lost
+
+`freshtalk` again, at power step 8 after 13 requests. **The listener reported
+static.** 3,965 of 5,601 intervals arrived (71%).
+
+* `polls_in_sound` was 0, so no control poll fell inside a tone.
+* In the traced part, channels 0-31 delivered 1 to 35% and channels 32-78
+  delivered 80 to 84%. After about 500 voice frames the central dropped 35
+  channels. Replies went from 53% to 77 to 85% in the next three windows. The
+  headset followed all four map changes in this call.
+* Replies fell again to 54 to 60% before and during the two low tones.
+* Only 5 transmit slots were late. All five had begun on time and then took
+  too long to set up. This run is not comparable with the others on that
+  point: the Wi-Fi peer was down by mistake, so there were pings (677 of 687)
+  but no echo stream.
+
+Across the third and fourth calls, static followed a poor link. We only see
+replies from the headset, so what it receives is inferred.
+
+The first tones came before the central had enough voice to judge channels. It
+now also judges the 800 frames before voice, then every 200 voice frames
+instead of 400. A replay of the four recorded traces through the real code
+gives these figures for the first 1,800 voice frames:
+
+| Call | All channels | Channels kept |
+| --- | --- | --- |
+| 1 | 92% | 92% |
+| 2 | 58% | 81% |
+| 3 | 88% | 88% |
+| 4 | 75% | 85% |
+
+Transmit setup also starts 40 us earlier while sharing with Wi-Fi. **These two
+changes have passed host tests and the replay only.**
 
 Before its audio opens, the headset answers about ten polls in a row and then
 misses about six, every 60 ms. This happens on all channels, with Wi-Fi on or
