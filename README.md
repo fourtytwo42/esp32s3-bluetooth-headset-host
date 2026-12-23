@@ -118,6 +118,7 @@ The current parser accepts a single name token up to 26 bytes.
 | `scotalk` | About 21 s of two-way HV3 with tones and microphone levels. Keep the headset off your ears. |
 | `freshlong`, `freshtalk` | The same two trials after refreshing the saved peer's clock through inquiry. |
 | `mix` | Type before a two-way trial. Replaces its tones with a steady tone, short beeps, a warble and your own clip, if `main/voice_clip.raw` existed at build time (16-bit little-endian mono at 8 kHz, up to 10 s). |
+| `echo` | Type before a two-way trial. One beep, speak for 4 s, two beeps, then the headset plays your own voice back. Twice per call. The speech stays in RAM and is wiped when the call ends. |
 | `repairtalk CLASS NAME` | Same-peer repair followed by the two-way trial. |
 | `scomax` | Off-ear test only. Requests maximum HFP speaker gain during one bonded SCO test. |
 | `freshmax` | Off-ear test only. Refresh the saved peer's clock before `scomax`. |

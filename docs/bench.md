@@ -392,6 +392,27 @@ the gain is not all due to the filter.
 
 One attempt just before dropped as encryption started. The cause is unknown.
 
+### Echo test: is the microphone intelligible?
+
+Levels cannot show whether speech can be understood. `echo` before a two-way
+trial lets the wearer judge. One beep, 4 s to speak, two beeps, then those 4 s
+come back, twice per call. `main/echo.h` keeps the speech in RAM at one byte
+per sample. It is never logged, stored or sent anywhere but the headset, and it
+is wiped when the command returns. Playback is limited to about -12 dBFS.
+
+The bench peer can speak: name a second .pcm file for `tools/air_peer.py`. Two
+calls with Wi-Fi traffic at step 12, speaking a private clip:
+
+| Call | Recorded frames that arrived, round 1 and 2 | Late transmissions |
+| --- | --- | --- |
+| First | 1,033 and 974 of 1,067 | 1 |
+| Second | 1,033 and 1,023 of 1,067 | 8 |
+
+Each second of the reply, as recorded by the peer, was matched against the
+clip. The correlation was 0.64 to 0.98, at the same place in the clip within
+8 ms. A first version decoded the CVSD bits again for playback and made 76
+transmissions late. **No headset has been tried with it yet.**
+
 Before its audio opens, the headset answers about ten polls in a row and then
 misses about six, every 60 ms. This happens on all channels, with Wi-Fi on or
 off. It looks like the headset's own schedule and is not a measure of loss.
