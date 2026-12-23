@@ -100,6 +100,23 @@ confirm which slots the headset used or whether it decoded the payload.
   HV3 in a reserved slot even when the central is silent. A quiet window
   is inconclusive. Inspect the actual HV3 counts separately from NULLs.
 
+### T10 trial with the three-position check
+
+The same-session repair test on the development board completed pairing,
+encryption, codec selection and all five local call indicators. With
+D-SCO set to 0, each of the three slot-pair positions returned 10 valid
+headers in 16 POLL trials. The 16 silent trials at each position produced
+no matching headers. None of the 640 outbound HV3 attempts yielded HV3
+in return. The 389 valid replies in those windows were 387 NULLs and
+two DM1 packets. The post-selection command mask included speaker gain.
+The listener heard a connection prompt only, without either test tone.
+
+These data do not isolate the failure to the headset or to the central.
+An incorrect slot offset alone appears less likely. The next comparison
+should check the transition from acknowledging LMP acceptance to the
+first synchronous slot, including the current 16-round control warmup.
+The receiver also reported a PLL calibration delay before link setup.
+
 For reproducible reports include the board, ESP-IDF revision, headset,
 transport, control counts and voice counters. Omit addresses, private keys,
 flash images, raw speech and unrelated serial logs.
