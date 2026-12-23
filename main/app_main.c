@@ -85,7 +85,7 @@ static void probe(uint32_t wanted_class,const char *wanted) {
     bool named=false;
     unsigned extended=0,audioHits=0;
     for(unsigned j=0;j<8192 && !(wanted_class?named:verified!=0);j++){
-        if(wanted_class && j && !(j%1024)){
+        if((wanted_class || refresh) && j && !(j%1024)){
             static const int gains[]={30,20,30,10,20,30,40,20};
             gain=gains[j/1024];
             if(esp_sdr_rx_set_gain(gain)){rc=-24;break;}
@@ -177,13 +177,15 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     bool ack_slot=false;
     unsigned acl_checks=0,acl_returns=0,voice_miss=0;
     unsigned listen_hits[3]={0},listen_voice[3]={0},control_phase=0;
+    unsigned sampled[3]={0},polled[3]={0},poll_hits[3]={0},poll_voice[3]={0};
     bool echo_sent=false;
     unsigned acl_acks=0,post_data=0,remove_wait=0,remove_ack=0;
     unsigned ev_polls=0,ev_poll_rx=0,ev_packets=0,ev_bad=0,first_ev=0;
     bool ev=!scotest && (c->remote_features[3]&128)!=0;
     unsigned anchor=0,off_slot=0;
     unsigned data_llid[4]={0},first_control=0,first_cid=0;
-    bool can_voice=voice && resume && (ev || (c->remote_features[1]&0x28)==0x28) && (c->remote_features[2]&1);
+    bool can_voice=voice && (resume || (persist && scotest && bond_known())) &&
+                   (ev || (c->remote_features[1]&0x28)==0x28) && (c->remote_features[2]&1);
     lm.extended_voice=stats_sco.ev=can_voice && ev;
     sd.assistant=can_voice && !calltest;
     sd.local_call=can_voice && calltest;
@@ -194,8 +196,9 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     unsigned connected=0,bad=0,empty=0,unmatched=0,peak_loss=0;
     unsigned parks=0,slowest=0,least=3750,loss_at=0;
     unsigned arm_counts[2]={0},arm_good[2]={0},late_capture=0,other_header=0;
-    unsigned block_loss[32]={0};
-    const unsigned limit=can_voice?1024:384;
+    enum { MAX_ROUNDS=1280 };
+    unsigned block_loss[(MAX_ROUNDS+31)/32]={0};
+    const unsigned limit=can_voice?(scotest?MAX_ROUNDS:1024):384;
     int32_t extra=0;
     unsigned reached[18]={0};
     struct pair_stats stats={0};
@@ -205,7 +208,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         // Leave the next exchange fast whenever a control reply is queued.
         if(k>1 && s->phase>SSP_IDLE && lm.delivered && !lm.length && !done &&
            !lm.sco_pending && !lm.sco_active && (!sd.started || !sd.pending))extra+=36;
-        bool observe=false;
+        bool observe=false,phase_poll=false;
         unsigned offset=0;
         // Verify control after LMP_ACCEPTED. If early EV3 attempts
         // fail, sample all three return phases without transmitting.
@@ -225,6 +228,15 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             observe=probe && (pos%4!=0);
             bool poll=probe?!observe:(pos<16 || voice_miss>=3 || lm.removing || lm.length || sd.pending || sd.rf.used);
             offset=observe?(pos%4-1)*4:(poll?0:4);
+            // SCO uses the primary address. Compare a POLL against a
+            // receive-only interval at each phase, before the tone bursts.
+            if(scotest && !lm.removing && !lm.length && lm.delivered &&
+               !sd.pending && !sd.rf.used && !stats_sco.received && pos>=80 && pos<176){
+                phase_poll=!(pos&1);
+                observe=!phase_poll;
+                poll=phase_poll;
+                offset=4*(((pos-80)/2+1)%3);
+            }
             if(stats_sco.short_ev){
                 // Reserve slot zero modulo four. Keep ACL on slot two.
                 unsigned phase=(c->start+c->elapsed-4+12*k+extra)&7;
@@ -340,7 +352,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             if(remove_wait>40)done=true;
         }
         bool close=done || k==limit+33 || connected>=limit || lm.step==LM_STOP ||
-                   (connected>=384 && !lm.sco_active);
+                   (connected>=(can_voice && persist?480:384) && !lm.sco_active);
         // With the encryption start pending there is no unambiguous
         // plaintext detach. Stop scheduling and let supervision expire.
         if(close && sec->phase==ENC_START)break;
@@ -348,6 +360,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         if(lm.issue==7)break;
         if(lm.step==LM_ACCEPTED && !close)connected++;
         if(observe && !close){
+            sampled[offset/4]++;
             uint32_t rclk=(clk+2)&0xfffffff;
             if(esp_sdr_set_freq(2402+bt_hop_connection(addr,rclk))){rc=-54;break;}
             struct esp_sdr_rx_burst probe;
@@ -363,7 +376,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                 bt_decode_header(reply+72,(rclk>>1)&63,c->local.uap,&rh,&valid,NULL);
                 if(valid && (rh.lt_addr==1 || rh.lt_addr==VOICE_ADDR)){
                     listen_hits[offset/4]++;
-                    if(rh.lt_addr==VOICE_ADDR && rh.type==7)listen_voice[offset/4]++;
+                    if(rh.lt_addr==(lm.extended_voice?VOICE_ADDR:1) && rh.type==7)listen_voice[offset/4]++;
                 }
             }
             br_measure(&windows[3],probe.words,probe.count,hit,sample,valid);
@@ -427,6 +440,13 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         }
         else empty++;
         if(diagnostic)br_measure(&windows[ack_slot?0:ev_poll?1:2],b.words,b.count,hit,sample,checked);
+        if(phase_poll && !n){
+            polled[offset/4]++;
+            if(checked && hdr.lt_addr==1){
+                poll_hits[offset/4]++;
+                poll_voice[offset/4]+=hdr.type==7;
+            }
+        }
         if(diagnostic && ack_slot){
             unsigned block=lm.removing?3:k-voice_start<16?0:(k-voice_start>=48 && k-voice_start<144)?1:2;
             ctrl_n[block]++;ctrl_ok[block]+=checked && hdr.lt_addr==1;
@@ -524,6 +544,9 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         }
     }
     bool stored=persist && proof->phase==AUTH_FINISHED && lm.issue!=7 && bond_commit(s);
+    if(scotest)for(unsigned i=0;i<3;i++)
+        P("RAW SCO slot=%u poll=%u/%u hv3=%u passive=%u/%u hv3=%u\n",
+          (anchor+4+2*i)%6,poll_hits[i],polled[i],poll_voice[i],listen_hits[i],sampled[i],listen_voice[i]);
     for(unsigned i=0;i<4;i++){
         struct br_window *m=windows+i;
         unsigned n=m->total;
@@ -711,11 +734,13 @@ static bool run(char **w,int n){
         return true;
     }
     if(n==3 && ready && !used && strlen(w[1])==6 && strlen(w[2])<=26 && strlen(w[2]) &&
-       (bond_known()?!strcmp(w[0],"repair"):(!strcmp(w[0],"headset") || !strcmp(w[0],"pair")))){
+       (bond_known()?(!strcmp(w[0],"repair") || !strcmp(w[0],"repairtone")):
+        (!strcmp(w[0],"headset") || !strcmp(w[0],"pair")))){
         if(strspn(w[1],"0123456789ABCDEFabcdef")!=6)return false;
         unsigned long cod=strtoul(w[1],NULL,16);
         if((cod&0x1f00)!=0x0400)return false;
         persist=strcmp(w[0],"headset")!=0;
+        voice=calltest=scotest=!strcmp(w[0],"repairtone");
         used=true;
         probe(cod,w[2]);
         pairing_end();

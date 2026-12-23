@@ -77,6 +77,29 @@ observation interval, other active exchanges and teardown. The
 `off_slot` guard checks the central's local schedule only. It cannot
 confirm which slots the headset used or whether it decoded the payload.
 
+## Independent controller checks
+
+* [libbtbb](https://github.com/greatscottgadgets/libbtbb) decodes the
+  generated access codes and packet headers in the [optional host
+  test](../tests/btbb_reference.c). Three synthetic piconets exercise
+  HV3, EV3 and NULL, including clock boundaries. The decoder agreed on
+  5,760 headers and the non-adaptive hop function matched for 11,520
+  slots. The test has no device input. It cannot validate RF timing,
+  audio payloads or headset behavior.
+* [Bumble](https://github.com/google/bumble/blob/main/bumble/hfp.py)
+  and [BTstack](https://github.com/bluekitchen/btstack/blob/master/src/classic/hfp.c)
+  describe CVSD D1 (HV3) and S1 (EV3) host settings.
+  [RootCanal](https://github.com/google/rootcanal/blob/main/model/controller/sco_connection.cc)
+  models a six-slot interval for 30-byte EV3 at 8,000 bytes per second
+  and a two-slot retransmission window with the power optimization
+  setting. This agrees with the proposal here. The lab has no working
+  retransmission scheduler yet.
+* Following [Core Vol 2 Part B §8.6.2](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/Core-60/out/en/br-edr-controller/baseband-specification.html),
+  compare valid replies after POLL to receive-only windows at all
+  three slot-pair positions during the SCO test. A peripheral can send
+  HV3 in a reserved slot even when the central is silent. A quiet window
+  is inconclusive. Inspect the actual HV3 counts separately from NULLs.
+
 For reproducible reports include the board, ESP-IDF revision, headset,
 transport, control counts and voice counters. Omit addresses, private keys,
 flash images, raw speech and unrelated serial logs.

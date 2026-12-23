@@ -36,6 +36,12 @@ bash test.sh
 idf.py build
 ```
 
+For an independent offline check on Linux with ESP-IDF active and
+`libbtbb-dev` installed, run `BTBB_CHECK=1 bash test.sh`. This optional
+test uses three additional exported symbols available in Ubuntu's
+2018.12.R1 package. The firmware has no libbtbb dependency. See the
+[reference comparisons](docs/bench.md#independent-controller-checks).
+
 For a container build on Linux, run
 
 ```sh
@@ -86,6 +92,7 @@ The current parser accepts a single name token up to 26 bytes.
 | `resume` | Use the stored peer and attempt encrypted HFP control |
 | `refresh` | Refresh the stored peer's clock through discovery |
 | `repair CLASS NAME` | Re-pair only the saved headset after fresh authentication |
+| `repairtone CLASS NAME` | Same-peer repair plus one simulated SCO call test in that session. Keep the headset off your ears. |
 | `voice` | Request a short voice test on the bonded link. Keep the headset off your ears. |
 | `calltest` | Repeat the bonded test with simulated outgoing call indicators. No number is dialed. Keep the headset off your ears. |
 | `scotest` | Use the same simulated session on a bonded HV3-capable headset, with eSCO disabled. Keep the headset off your ears. |

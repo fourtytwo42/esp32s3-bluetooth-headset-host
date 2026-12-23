@@ -15,6 +15,10 @@ bb=components/bt_br/src
 "${CC:-cc}" "${flags[@]}" main/hfp_ag.c tests/hfp_test.c -o "$work/hfp"
 "$work/hfp"
 if [[ -z "${IDF_PATH:-}" ]]; then
+    if [[ "${BTBB_CHECK:-0}" == 1 ]]; then
+        echo 'Activate ESP-IDF before requesting BTBB_CHECK.' >&2
+        exit 1
+    fi
     echo 'ESP-IDF not active. Skipping the TinyCrypt-dependent suite.'
     exit 0
 fi
@@ -26,3 +30,9 @@ echo '#define SOC_ECC_SUPPORTED 0' > "$work/soc/soc_caps.h"
   "$tc"/src/{hmac,sha256,utils,ecc,ecc_dh,aes_encrypt,ccm_mode}.c "$bb/bt_bb.c" \
   main/{headset_sdp,headset_rf,hfp_ag,cvsd}.c -o "$work/security"
 "$work/security"
+if [[ "${BTBB_CHECK:-0}" == 1 ]]; then
+    "${CC:-cc}" "${flags[@]}" -I"$work" -I"$tc/port" -I"$tc/include" \
+      main/{ssp,br_cipher,cvsd}.c tests/btbb_reference.c "$bb/bt_bb.c" \
+      "$tc"/src/{hmac,sha256,utils}.c -lbtbb -o "$work/voice"
+    "$work/voice"
+fi
