@@ -420,7 +420,7 @@ static void print_trace(unsigned anchor){
     }
 }
 // Wi-Fi on the other core sometimes delays transmit setup. Start earlier then.
-static unsigned tx_lead(unsigned alone){ return alone+(esp_sdr_share_active()?90:0); }
+static unsigned tx_lead(unsigned alone){ return alone+(esp_sdr_share_active()?200:0); }
 // Setup ran past the start time and nothing went out. The transmitter is off again.
 static bool tx_skipped(int rc,const struct bt_tx_report *t){
     return rc==-ETIME && t->rc_fire==-ETIME && !t->rc_end && !t->watchdog_fired &&
