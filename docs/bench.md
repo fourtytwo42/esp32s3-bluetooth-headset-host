@@ -21,9 +21,9 @@ Runs of four equal CVSD bits numbered 94 in the 518 frames. Wrongly
 decrypted random bits would give about 15,000. In the 21 s trial the mean
 decoded microphone level stayed between 1 and 25 for ten seconds and then
 rose to between 89 and 151 for the last three. The listener reported
-hearing beeps through the headset. Their count and pitch have not been
-matched to the generated pattern yet, and nobody has judged speech
-intelligibility.
+hearing two sets of two beeps through the headset, with crackle. The gateway sent
+three high beeps and then two low ones, so one was missed. Nobody has
+judged speech intelligibility yet.
 
 Three faults in the central also ended connections early:
 
