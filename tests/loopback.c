@@ -8,6 +8,7 @@
 #include "br_stage.h"
 #include "scheduled_rx.h"
 #include "filtered_rx.h"
+#include "voice_repair.h"
 #include "short_eir.h"
 #include <math.h>
 #include "bt_br/bt_gfsk.h"
@@ -221,6 +222,53 @@ static void channel_rx_test(void){
     }
     puts("Channel filter: every setup reply length read at 321 offsets");
 }
+// A burst over the access code or the header must not cost the sound, and only the hit part is dropped.
+static void partial_test(void){
+    static struct br_iq d;
+    uint8_t id[68],bits[400],decoded[400],blind[240];
+    bt_id_packet(0x6b11cd,id);
+    memcpy(bits,id,68);
+    for(unsigned j=68;j<366;j++)bits[j]=next_byte()&1;
+    render_test(bits,366,dac);
+    unsigned kept_wrong=0,kept[3]={0},noise_kept=0;
+    int ratio=0;
+    for(unsigned trial=0;trial<96;trial++){
+        // 64 us of a strong transmitter: none first, then over the access code, the header, the payload.
+        const int from=trial?(int)(640+(trial%3==1?2:trial%3==2?72:140+trial)*16):100000;
+        const unsigned start=640+trial%16;
+        double phase=0;
+        for(unsigned k=0;k<8960;k++){
+            double i=(next_byte()%5)-2,q=(next_byte()%5)-2;
+            if(k>=start && k<start+366*16){const unsigned j=(k-start)*5/2;i+=sample(dac[j])/16.;q+=sample(dac[j]>>10)/16.;}
+            if((int)k>=from && (int)k<from+1024){
+                phase+=6.283185307179586*(0.3+0.16*((k/16*7)%3-1.))/16;i+=150*cos(phase);q+=150*sin(phase);
+            }
+            adc[k]=((unsigned)lrint(i)&1023)<<10|((unsigned)lrint(q)&1023);
+        }
+        struct br_read read;
+        unsigned pos;
+        assert(br_average(adc,8960,2112,&d));
+        const bool hit=br_filtered_rx(&d,144,id,366,decoded,sizeof decoded,&pos,&read);
+        if(!trial){assert(hit && !memcmp(decoded,bits,366));ratio=read.mean*256/read.swing;}
+        assert(trial%3==1 || hit);
+        const int due=((int)start+2)/4;
+        assert(br_blind_rx(&d,due-1+(int)(trial%2),ratio,blind,&read));
+        const uint32_t bad=repair_mask(read.doubt);
+        for(unsigned i=0;i<30;i++)if(!(bad>>i&1)){
+            kept[trial%3]++;
+            for(unsigned j=8*i;j<8*i+8;j++)kept_wrong+=blind[j]!=bits[126+j];
+        }
+    }
+    for(unsigned trial=0;trial<32;trial++){
+        for(unsigned k=0;k<8960;k++)adc[k]=((unsigned)((next_byte()%21)-10)&1023)<<10|((unsigned)((next_byte()%21)-10)&1023);
+        struct br_read read;
+        assert(br_average(adc,8960,2112,&d));
+        noise_kept+=br_blind_rx(&d,160,ratio,blind,&read) && repair_mask(read.doubt)!=REPAIR_ALL;
+    }
+    printf("Partial frames: kept %u%%, %u%% and %u%% of the samples, %u wrong bits, %u of 32 noise frames\n",
+        100*kept[1]/960,100*kept[2]/960,100*kept[0]/960,kept_wrong,noise_kept);
+    assert(kept[1]>=930 && kept[2]>=860 && kept[0]>=600 && kept_wrong<=100 && noise_kept<=2);
+}
 // Another transmitter coming on during the reply leaves many uncertain bits. Noise does not.
 static void collision_test(void){
     static struct br_iq d;
@@ -242,9 +290,11 @@ static void collision_test(void){
             }
             adc[k]=((unsigned)lrint(i+(next_byte()%5)-2)&1023)<<10|((unsigned)lrint(q+(next_byte()%5)-2)&1023);
         }
-        unsigned pos=0,weak=0;
+        unsigned pos=0;
+        struct br_read read;
         assert(br_average(adc,8960,4*(144+n)+4,&d));
-        if(!br_filtered_rx(&d,144,id,n,decoded,sizeof decoded,&pos,&weak)){assert(0);}
+        if(!br_filtered_rx(&d,144,id,n,decoded,sizeof decoded,&pos,&read)){assert(0);}
+        const unsigned weak=read.weak;
         if(!level){if(weak>most)most=weak;}
         else if(level>=40 && weak<least)least=weak;
     }
@@ -337,6 +387,7 @@ int main(void){
     scheduled_test();
     filtered_test();
     channel_rx_test();
+    partial_test();
     collision_test();
     detector_test();
     unsigned packets=0, rejected=0, correct[2]={0};

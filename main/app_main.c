@@ -497,6 +497,9 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     int32_t extra=0;
     unsigned reached[18]={0};
     struct pair_stats stats={0};
+    int32_t reply_at=0;             // where voice replies start after our slot, in cycles
+    int reply_ratio=0;              // and the peer's frequency offset, as mean/swing in 1/256
+    unsigned repaired=0,repair_us=0,repair_peak=0,predicted[2][9]={{0}};
     unsigned filtered=0,filter_us=0,filter_peak=0,delayed=0,too_late=0,astray=0;
     int start_min=0,start_max=0;
     unsigned usual=0,weak_n[10]={0},weak_found[10]={0},weak_clean[10]={0},weak_bits[10]={0};
@@ -858,8 +861,9 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         if(rc)break;
         struct bt_header hdr;
         bool checked=false;
-        unsigned sample=0,weak=0;
-        bool hit=false;
+        unsigned sample=0;
+        struct br_read read={0};
+        bool hit=false,blind=false;
         if(diagnostic && h.type==voice_type && armed>at+625*240)too_late++;
         if(armed<=at+625*240){
             // Only a voice slot leaves time for the channel filter before the next transmission.
@@ -872,8 +876,24 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                 const unsigned first=USUAL>delay+SIDE?USUAL-delay-SIDE:0;
                 if(delay>4)delayed++;
                 hit=br_average(b.words+first*16,b.count-first*16,4*(2*SIDE+width)+4,&rx_iq) &&
-                    br_filtered_rx(&rx_iq,2*SIDE,ac,width,reply,sizeof(reply),&sample,&weak);
+                    br_filtered_rx(&rx_iq,2*SIDE,ac,width,reply,sizeof(reply),&sample,&read);
+                // Groups of 4 samples at 16 MS/s take 60 cycles.
+                const int32_t from=(int32_t)(armed-at)+(int32_t)first*240;
+                const int due=(reply_at-from+30)/60;
+                if(!hit && reply_at)blind=br_blind_rx(&rx_iq,due,reply_ratio,reply+126,&read);
                 if(hit){
+                    struct bt_header vh;
+                    bool sure=false;
+                    bt_decode_header(reply+72,((clk+2)>>1)&63,c->local.uap,&vh,&sure,NULL);
+                    if(sure && vh.type==voice_type && read.weak<16 && read.swing>0){
+                        const int32_t start=from+60*read.match;
+                        const int ratio=(int)((int64_t)read.mean*256/read.swing);
+                        if(reply_at){
+                            const int off=read.match-due;
+                            predicted[delay>4][off<-4?0:off>4?8:off+4]++;
+                            reply_at+=(start-reply_at)/4;reply_ratio+=(ratio-reply_ratio)/4;
+                        }else{reply_at=start;reply_ratio=ratio;}
+                    }
                     const int start=(int)(sample/16)-SIDE;
                     if(first){if(start<start_min)start_min=start;if(start>start_max)start_max=start;}
                     if(first && (start<-4 || start>4))astray++;
@@ -913,7 +933,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             .type=checked?hdr.type:0,.lt=checked?hdr.lt_addr:0,
             .head=sco_clip(br_magnitude(b.words,72)),.tail=sco_clip(br_magnitude(b.words,260)),
             .noise=sco_clip(br_magnitude(b.words,480))};
-            event.weak=sco_clip(weak);
+            event.weak=sco_clip(read.weak);
             if(event.kind==SCO_EV_VOICE && !talk_trial)trace_window(&event,b.words,b.count);
             else if(event.kind==SCO_EV_VOICE && trace.count<SCO_TRACE_MAX)trace_strong(&event,b.words,b.count,usual);
             if(checked && hdr.type==voice_type)usual=usual?(15*usual+16*event.head)/16:16*event.head;
@@ -954,6 +974,15 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             if(armed>at+625*240)late_capture++;
             if(checked && hdr.lt_addr!=target)other_header++;
         }
+        // A voice frame without a valid header still holds sound.
+        if(talk_trial && lm.sco_active && !ack_slot && !lm.extended_voice && h.type==voice_type &&
+           stats_sco.received && !(checked && hdr.lt_addr==target && hdr.type==voice_type)){
+            const uint64_t begin=sdr_cycles64();
+            const uint32_t bad=!checked && (hit || blind)?repair_mask(read.doubt):REPAIR_ALL;
+            sco_partial(&stats_sco,sec,(clk+2)&0xfffffff,reply+126,bad,hit?1:2);
+            const unsigned us=(unsigned)((sdr_cycles64()-begin)/240);
+            repaired++;repair_us+=us;if(us>repair_peak)repair_peak=us;
+        }
         if(checked && hdr.lt_addr==target){
             if(switch_tick && hdr.arqn && n==16 && !lm.user_llid && data[0]==(60<<1)){
                 if(plan.waiting)plan.acked=true;
@@ -975,14 +1004,14 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                 if(lm.extended_voice && !ev_slot)done=true;
                 else{
                     const unsigned clean=stats_sco.air_clean,frames=stats_sco.air_frames,bits=stats_sco.air_bits;
-                    stats_sco.weak=weak;
+                    stats_sco.bad=talk_trial?repair_mask(read.doubt):0;
                     if(!sco_level(&stats_sco,sec,(clk+2)&0xfffffff,c->local.uap,reply+126))done=true;
                     if(lpf_trial && stats_sco.sent%64>=2){
                         lpf_stats[stats_sco.sent/64%LPF_CODES].clean+=stats_sco.air_clean-clean;
                         lpf_stats[stats_sco.sent/64%LPF_CODES].wrong+=stats_sco.air_bits-bits;
                     }
                     unsigned g=0;
-                    while(g<9 && weak>>g)g++;
+                    while(g<9 && read.weak>>g)g++;
                     weak_n[g]++;weak_clean[g]+=stats_sco.air_clean-clean;
                     weak_found[g]+=stats_sco.air_frames-frames;weak_bits[g]+=stats_sco.air_bits-bits;
                 }
@@ -1084,7 +1113,18 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         P("RAW LPF code=%u n=%u valid=%u clean=%u wrong_bits=%u busy=%u level=%u idle=%u\n",lpf_codes[i],lpf_stats[i].n,
           lpf_stats[i].valid,lpf_stats[i].clean,lpf_stats[i].wrong,lpf_stats[i].busy,
           lpf_stats[i].head/lpf_stats[i].valid,lpf_stats[i].idle/lpf_stats[i].n);
-    P("RAW DAMAGED frames=%u of %u\n",stats_sco.damaged,stats_sco.received);
+    if(talk_trial){
+        static const char *const names[]={"whole","no_header","no_sync"};
+        for(unsigned i=0;i<3;i++)P("RAW KEPT %s frames=%u samples=%u of %u wrong_bits=%u\n",names[i],stats_sco.kept_frames[i],
+            stats_sco.kept_samples[i],30*stats_sco.kept_frames[i],stats_sco.kept_wrong[i]);
+        P("RAW KEPT lost=%u repairs=%u avg_us=%u peak_us=%u ratio=%d\n",stats_sco.lost_frames,repaired,
+          repaired?repair_us/repaired:0,repair_peak,reply_ratio);
+        for(unsigned i=0;i<2;i++){
+            P("RAW PREDICTED %s",i?"delayed":"on_time");
+            for(unsigned j=0;j<9;j++)P(" %u",predicted[i][j]);
+            P("\n");
+        }
+    }
     if(filtered)for(unsigned g=0;g<10;g++)if(weak_n[g])
         P("RAW WEAK below=%u n=%u known=%u clean=%u wrong_bits=%u\n",1u<<g,weak_n[g],weak_found[g],weak_clean[g],weak_bits[g]);
     if(air)P("RAW AIR frames=%u clean=%u wrong_bits=%u filler=%u fixed_step=%d\n",

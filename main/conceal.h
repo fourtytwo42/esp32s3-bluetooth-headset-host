@@ -30,23 +30,27 @@ static inline float conceal_score(const struct conceal *c,unsigned lag,unsigned 
     }
     return dot>0?(float)dot*(float)dot/(float)energy:0;
 }
+// Keep the pitch period to repeat, from what was played last.
+static inline void conceal_search(struct conceal *c){
+    // Lag whose waveform best matches the newest 10 ms: every second lag, then its neighbours.
+    float best=-1;
+    unsigned found=PLC_LONG;
+    for(unsigned lag=PLC_SHORT;lag<=PLC_LONG;lag+=2){
+        const float score=conceal_score(c,lag,4);
+        if(score>best){best=score;found=lag;}
+    }
+    best=-1;
+    for(unsigned lag=found-1;lag<=found+1;lag++){
+        const float score=lag<=PLC_LONG?conceal_score(c,lag,2):-1;
+        if(score>best){best=score;c->lag=lag;}
+    }
+    memcpy(c->period,c->past+PLC_HISTORY-c->lag,c->lag*sizeof *c->period);
+}
 // pcm holds a good frame, or is filled in when !good.
 static inline void conceal_frame(struct conceal *c,bool good,int16_t *pcm){
     if(!good){
         if(!c->lost){
-            // Lag whose waveform best matches the newest 10 ms: every second lag, then its neighbours.
-            float best=-1;
-            unsigned found=PLC_LONG;
-            for(unsigned lag=PLC_SHORT;lag<=PLC_LONG;lag+=2){
-                const float score=conceal_score(c,lag,4);
-                if(score>best){best=score;found=lag;}
-            }
-            best=-1;
-            for(unsigned lag=found-1;lag<=found+1;lag++){
-                const float score=lag<=PLC_LONG?conceal_score(c,lag,2):-1;
-                if(score>best){best=score;c->lag=lag;}
-            }
-            memcpy(c->period,c->past+PLC_HISTORY-c->lag,c->lag*sizeof *c->period);
+            conceal_search(c);
         }
         c->lost++;
         for(unsigned i=0;i<PLC_FRAME;i++)pcm[i]=(int16_t)conceal_next(c,i);

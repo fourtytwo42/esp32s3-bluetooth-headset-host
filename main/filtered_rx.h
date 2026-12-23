@@ -47,11 +47,27 @@ static inline void br_filter(const int32_t *x,int32_t *y,unsigned n){
         a=b;b=c;c=d;d=e;
     }
 }
-// Same contract as br_timed_rx, on averaged samples. HV3 has no error check, so
-// weak counts the bits after the access code that were close to the threshold, or
-// far too strong because another transmitter came on during the reply.
+// HV3 has no error check, so count the bits after the access code that were close to the
+// threshold, or far too strong because another transmitter came on during the reply.
+struct br_read {
+    unsigned weak;
+    int match,mean,swing;       // start in groups, middle of the two tones, and half their distance
+    uint8_t doubt[30];          // the same count for every 8 payload bits of an HV3 frame
+};
+static inline bool br_unsure(int v,int swing){
+    const int size=v<0?-v:v;
+    return size<swing/3 || size/3>swing;
+}
+static inline int br_decide(const struct br_iq *d,unsigned g){      // g>=2
+    const int32_t *i=d->i+g-2,*q=d->q+g-2;
+    const int a=(i[0]+i[4]+3*(i[1]+i[3])+4*i[2])>>3,b=(q[0]+q[4]+3*(q[1]+q[3])+4*q[2])>>3;
+    i+=BR_LAG;q+=BR_LAG;
+    const int x=(i[0]+i[4]+3*(i[1]+i[3])+4*i[2])>>3,y=(q[0]+q[4]+3*(q[1]+q[3])+4*q[2])>>3;
+    return a*y-b*x;
+}
+// Same contract as br_timed_rx, on averaged samples.
 static inline bool br_filtered_rx(const struct br_iq *d,unsigned slack,
-            const uint8_t *expected,unsigned n,uint8_t *out,size_t capacity,unsigned *sample,unsigned *weak){
+            const uint8_t *expected,unsigned n,uint8_t *out,size_t capacity,unsigned *sample,struct br_read *read){
     enum {SPAN=(68+144+1)*4+4};
     static int32_t fi[SPAN],fq[SPAN],cross[SPAN];
     if(!d || !expected || !out || n<68 || n>400 || slack>144 || capacity<n ||
@@ -86,19 +102,42 @@ static inline bool br_filtered_rx(const struct br_iq *d,unsigned slack,
     if(match<0)return false;
     if(sample)*sample=4*match+2*BR_LAG-3;
     memcpy(out,expected,68);
+    if(read)*read=(struct br_read){.match=match,.mean=mean,.swing=swing};
     unsigned near=0;
     for(unsigned j=68;j<n;j++){
-        const unsigned g=match+4*j;
-        const int32_t *i=d->i+g-2,*q=d->q+g-2;      // g is past the access code
-        const int a=(i[0]+i[4]+3*(i[1]+i[3])+4*i[2])>>3,b=(q[0]+q[4]+3*(q[1]+q[3])+4*q[2])>>3;
-        i+=BR_LAG;q+=BR_LAG;
-        const int x=(i[0]+i[4]+3*(i[1]+i[3])+4*i[2])>>3,y=(q[0]+q[4]+3*(q[1]+q[3])+4*q[2])>>3;
-        const int v=a*y-b*x-mean;
+        const int v=br_decide(d,match+4*j)-mean;
         out[j]=v>0;
-        const int size=v<0?-v:v;
-        near+=size<swing/3 || size/3>swing;
+        const bool unsure=br_unsure(v,swing);
+        near+=unsure;
+        if(read && j>=126 && j<366)read->doubt[(j-126)/8]+=unsure;
     }
-    if(weak)*weak=near;
+    if(read)read->weak=near;
+    return true;
+}
+// Read the 240 payload bits of a reply whose access code was hidden, given where it should start.
+// The peer's frequency offset fixes mean/swing (in 1/256), and the payload itself shows the swing.
+static inline bool br_blind_rx(const struct br_iq *d,int match,int ratio,uint8_t *out,struct br_read *read){
+    static int32_t v[240];
+    int size[15];
+    if(!d || !out || !read || match<0 || (unsigned)match+4*366+4>d->groups)return false;
+    *read=(struct br_read){.match=match};
+    for(unsigned k=0;k<15;k++){
+        int sum=0;
+        for(unsigned j=0;j<16;j++){
+            const int x=v[16*k+j]=br_decide(d,match+4*(126+16*k+j));
+            sum+=(x<0?-x:x)/16;
+        }
+        unsigned at=k;                  // sorted, for the median
+        while(at && size[at-1]>sum){size[at]=size[at-1];at--;}
+        size[at]=sum;
+    }
+    const int swing=size[7],mean=(int)((int64_t)swing*ratio/256);
+    if(!swing)return false;
+    for(unsigned j=0;j<240;j++){
+        const bool unsure=br_unsure(v[j]-mean,swing);
+        out[j]=v[j]>mean;read->weak+=unsure;read->doubt[j/8]+=unsure;
+    }
+    read->mean=mean;read->swing=swing;
     return true;
 }
 // Average and decode in one call. Needs a capture of 22 symbols beyond the reply for a slack of 20.

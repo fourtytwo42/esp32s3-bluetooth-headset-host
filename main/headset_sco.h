@@ -6,10 +6,8 @@
 #include "talk_mix.h"
 #include "air_pattern.h"
 #include "echo.h"
+#include "voice_repair.h"
 enum { VOICE_ADDR=2 };
-// With this many uncertain bits, about a tenth of an HV3 frame is wrong. Up to there CVSD
-// sounds better with the errors than with the frame replaced.
-enum { VOICE_DAMAGED=32 };
 // Core Vol 2 Part C 4.1.4. Basic hopping until the agreed instant.
 // AHS(79) preserves the central's hop. Only the response frequency changes.
 // During a call, channel_map.h then drops the channels that lose replies.
@@ -49,7 +47,12 @@ struct sco_stats {
     struct cvsd tx,rx;
     unsigned sent,received,peak,sum[4],frames[4],runs;
     unsigned bins[8];
-    unsigned weak,damaged;      // uncertain bits in the frame at hand, and frames dropped for it
+    // Samples to replace in the frame at hand. Kept frames by what was read: everything, no
+    // header, no access code. For the bench pattern, also the wrong bits in what was kept.
+    uint32_t bad;
+    unsigned kept_frames[3],kept_samples[3],kept_wrong[3],lost_frames;
+    struct repair repair;
+    unsigned next;              // first frame since first_rx not yet repaired
     bool ev,ack,short_ev,hv2;
     unsigned fec_bad,fec_fixed;
     unsigned crc_errors,sequence;
@@ -125,6 +128,46 @@ static inline size_t sco_generate(struct sco_stats *a,const struct acl_security 
     a->sent++;
     return 126+width;
 }
+// Decode one incoming frame of a call, and any that were skipped before it.
+static inline void sco_voice(struct sco_stats *a,const uint8_t *octets,uint32_t bad,int16_t *pcm){
+    static const uint8_t none[30];
+    const unsigned at=a->sent-a->first_rx;
+    if(at-a->next>4)a->next=at;
+    while(a->next<at){
+        repair_frame(&a->repair,&a->rx,none,REPAIR_ALL,pcm);
+        if(a->echo)echo_store(a->echo,a->next,pcm);
+        a->next++;
+    }
+    repair_frame(&a->repair,&a->rx,octets,bad,pcm);
+    if(a->echo)echo_store(a->echo,at,pcm);
+    a->next=at+1;
+}
+static inline void sco_kept(struct sco_stats *a,unsigned how,const uint8_t *octets,uint32_t bad){
+    if(bad==REPAIR_ALL){a->lost_frames++;return;}
+    a->kept_frames[how]++;
+    for(unsigned i=0;i<30;i++)if(!(bad>>i&1)){
+        a->kept_samples[how]++;
+        if(a->air)a->kept_wrong[how]+=__builtin_popcount(octets[i]^AIR_REPLY);
+    }
+}
+// A voice slot of a running call without a valid header. The link is known, so the payload can
+// still be read. how: 1 without the header, 2 without the access code. All bad: nothing was read.
+static inline bool sco_partial(struct sco_stats *a,const struct acl_security *sec,uint32_t clk,
+                               uint8_t *bits,uint32_t bad,unsigned how){
+    if(sec->phase!=ENC_VERIFIED || !a->talk || a->ev || a->hv2 || !a->received || how<1 || how>2)return false;
+    uint8_t octets[30]={0};
+    int16_t pcm[30];
+    if(bad!=REPAIR_ALL){
+        acl_whiten(bits,240,clk);
+        if(!br_crypt_payload(sec->key,sec->addr,clk,bits,240))return false;
+        for(unsigned i=0;i<240;i++)octets[i/8]|=bits[i]<<(i%8);
+        ssp_clear(bits,240);
+    }
+    sco_kept(a,how,octets,bad);
+    sco_voice(a,octets,bad,pcm);
+    ssp_clear(pcm,sizeof pcm);ssp_clear(octets,sizeof octets);
+    return true;
+}
 static inline bool sco_level(struct sco_stats *a,const struct acl_security *sec,
                              uint32_t clk,uint8_t uap,uint8_t *bits){
     if(sec->phase!=ENC_VERIFIED || (a->ev && a->hv2))return false;
@@ -155,13 +198,10 @@ static inline bool sco_level(struct sco_stats *a,const struct acl_security *sec,
         else{a->air_frames++;a->air_clean+=!wrong;a->air_bits+=wrong;}
     }
     if(!a->received)a->first_rx=a->sent;
-    if(a->weak>=VOICE_DAMAGED){     // noise at any volume: treat the sound as lost
-        a->damaged++;a->received++;
-        ssp_clear(octets,sizeof octets);ssp_clear(bits,width);
-        return true;
-    }
-    cvsd_decode(&a->rx,octets,pcm,samples);
-    if(a->echo && samples==30)echo_store(a->echo,a->sent-a->first_rx,pcm);
+    if(a->talk && samples==30){
+        sco_kept(a,0,octets,a->bad);
+        sco_voice(a,octets,a->bad,pcm);
+    }else cvsd_decode(&a->rx,octets,pcm,samples);
     unsigned slot=(a->sent-a->first_rx)/TALK_BLOCK;
     unsigned block=a->sent?(a->sent-1)/160:0;
     if(a->sent && a->sent<=640)a->bins[(a->sent-1)/80]++;
