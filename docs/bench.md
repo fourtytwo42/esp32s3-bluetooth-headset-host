@@ -264,7 +264,7 @@ about every 100 ms, which fits access point beacons. At step 12 the peer still
 received every frame through such an episode, so bursts may only cause static
 where the signal is weak. Whether they do so in the headset is untested.
 
-### Ninth call: no static with a nearby 2.4 GHz dongle removed
+### Ninth call: few bursts, no static
 
 The same firmware and sounds, again at step 12 with Wi-Fi traffic. The one
 intended change: the USB receiver of a 2.4 GHz wireless headset, plugged into
@@ -278,11 +278,44 @@ second completed.
 | Voice frames from the headset | 3,117 of 5,601 | 4,003 of 5,601 |
 | Listener | static, differs per ear | no static |
 
-This is one call each way, and the bursts come in episodes, so it is strong
-evidence and not proof. Plugging the receiver back in has not been tried. The
-headset still asked for more power eight times, so the margin is thin.
+**The receiver is not shown to be the source.** A later call to the bench peer,
+with it still unplugged, had bursts in 44 and 41% of the windows in its first
+2 s. The bursts come in episodes, so this may have been a quiet moment. What
+the two calls support is that static goes with bursts, from one call each way.
+The headset still asked for more power eight times, so the margin is thin.
 **Keep other 2.4 GHz transmitters away from the board while testing.** A
 finished product has to cope with them. HV3 cannot resend a damaged frame.
+
+### Choosing quiet channels before the audio
+
+The channel map used to look at missing replies only. While a headset is still
+starting, those mislead: the eighth call settled on channels 54 to 78, where
+bursts filled about a quarter of the windows, and left 0 to 19, which had few.
+
+The board now also measures each channel after the reply has ended, from the
+first exchange of a `talk` or `air` run. It drops channels with clearly more
+bursts than the quietest eighth, before the voice link opens and again during
+the call. Bursts alone never leave fewer than 32 channels. `RAW SCAN` shows
+what it heard while connecting.
+
+Eight recorded headset calls, replayed through the old and the new rule. The
+recordings only cover channels that were in use, so read this as a guide:
+
+| Call log | Bursts on kept channels, old | New |
+| --- | --- | --- |
+| Second | 9% | 9% |
+| Third | 7% | 5% |
+| Fourth | 12% | 11% |
+| Fifth | 7% | 4% |
+| Sixth | 8% | 6% |
+| Seventh | 17% | 8% |
+| Eighth | 23% | 21% |
+| Ninth | 4% | 5% |
+
+It can't help when an episode covers every channel or starts after the map was
+chosen. Two calls to the bench peer with Wi-Fi traffic still delivered 99.9%
+and, at step 12, 100% of the frames. Few bursts occurred while connecting, so
+the first map kept all 79 channels. **No headset call has used this yet.**
 
 Before its audio opens, the headset answers about ten polls in a row and then
 misses about six, every 60 ms. This happens on all channels, with Wi-Fi on or
