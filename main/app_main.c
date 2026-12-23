@@ -37,10 +37,12 @@ static int air_fixed;       // one transmit step for the whole run, or 0 to alte
 static bool voice,calltest,scotest;
 static int gain=30;
 static unsigned discovery_level;
-// Only explicit SCO trials use this low RF step. PCM and HFP volume are unchanged.
-// Voice starts at step 3. The headset can ask for more, up to the driver's cap.
-enum { SCO_RF_STEP=3, SCO_RF_STEP_MAX=BT_TX_MAX_POWER_STEP };
-static int sco_step=SCO_RF_STEP;
+// Only explicit SCO trials use these RF steps. PCM and HFP volume are unchanged.
+// Start at the driver's cap. A headset can only ask for more in a control slot, about
+// twice a second during voice, so a climb from a low step spends seconds in bit errors.
+// It can still ask for less, down to SCO_RF_STEP_MIN.
+enum { SCO_RF_STEP_MIN=3, SCO_RF_STEP_MAX=BT_TX_MAX_POWER_STEP };
+static int sco_step=SCO_RF_STEP_MAX;
 static int expected_step(void){return scotest?sco_step:0;}
 static bool select_sco_power(void){
     return !bt_tx_set_power(expected_step()) && bt_tx_get_power()==expected_step();
@@ -343,7 +345,9 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     lm.raw_voice=air && !mix_trial;
     lm.power=expected_step();
     lm.power_min=lm.power_max=lm.power;
-    if(scotest)lm.power_max=SCO_RF_STEP_MAX;
+    if(scotest){lm.power_min=SCO_RF_STEP_MIN;lm.power_max=SCO_RF_STEP_MAX;}
+    struct { uint16_t frame; uint8_t step; } steps[24];      // when a headset moved the power
+    unsigned step_n=0;
     struct ssp *s=pairing_session();
     s->local_auth=persist?2:0;
     struct br_proof *proof=auth_session();
@@ -665,6 +669,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         }
         if(air && lm.sco_active && !ack_slot && !close)lm.power=air_fixed?air_fixed:air_step(stats_sco.sent);
         if(scotest && lm.power!=sco_step){
+            if(!air && step_n<24){steps[step_n].frame=stats_sco.sent;steps[step_n++].step=lm.power;}
             sco_step=lm.power;
             if(!select_sco_power()){rc=-50;break;}
         }
@@ -892,6 +897,9 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     print_trace(anchor);
     P("RAW late_tx=%u entry=%u begun=%u in_sound=%u polls_in_sound=%u slowest_begin_us=%u tx_step=%u\n",
       late_tx,late_entry,late_begin,late_sound,polls_in_sound,slowest_begin,lm.power);
+    P("RAW POWER changes=%u",step_n);
+    for(unsigned i=0;i<step_n;i++)P(" %u:%u",steps[i].frame,steps[i].step);
+    P("\n");
     if(long_trial && !voice_start)P("RAW stall connected=%u hfp=%u pairing=%u encryption=%u finish=%u failed=%d\n",
         connected,(unsigned)sd.rf.ag.stage,(unsigned)s->phase,(unsigned)sec->phase,finish_polls,sd.failed);
     if(talk_trial){

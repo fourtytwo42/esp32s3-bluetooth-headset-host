@@ -118,7 +118,7 @@ def main():
     t0, link, voice, events = time.time(), None, None, []
     stream, flags, stamps = bytearray(), collections.Counter(), []
     note = lambda *a: (events.append((round(time.time() - t0, 3),) + a), print(*events[-1], flush=True))
-    sizes = collections.Counter()
+    sizes, asked, levels = collections.Counter(), 0, []
     while time.time() - t0 < seconds:
         ready = select.select([hci.s, sco] + ([voice] if voice else []), [], [], 0.2)[0]
         if voice in ready:
@@ -148,12 +148,17 @@ def main():
                 note('no packet status here')
             note('voice socket open')
             for _ in range(4):
-                voice.send(bytes([REPLY]) * 60)
+                voice.send(bytes([0 if pcm else REPLY]) * 60)
+        if voice and time.time() - asked > 0.08:
+            asked = time.time()
+            hci.send(5, 5, struct.pack('<H', link))       # read RSSI
         if hci.s not in ready:
             continue
         p = hci.s.recv(1100)
         code, d = p[1], p[3:]
-        if code == 0x31:
+        if code == 0x0E and struct.unpack_from('<H', d, 1)[0] == 0x1405 and not d[3]:
+            levels.append((len(stream) // BYTES, struct.unpack('b', d[6:7])[0]))
+        elif code == 0x31:
             hci.send(1, 0x2B, d[:6] + bytes([3, 0, 0]))     # no input, no output, no bonding
         elif code == 0x33:
             hci.send(1, 0x2C, d[:6])
@@ -191,9 +196,21 @@ def main():
         return
     placed = match(bytes(stream))
     report(placed, stream, flags, sizes, int(sys.argv[3]) if len(sys.argv) > 3 else 0)
+    strength(placed, levels, int(sys.argv[3]) if len(sys.argv) > 3 else 0)
     if len(sys.argv) > 2:
-        json.dump({'events': events, 'frames': placed, 'stamps': stamps, 'raw': bytes(stream).hex()},
+        json.dump({'levels': levels, 'events': events, 'frames': placed, 'stamps': stamps, 'raw': bytes(stream).hex()},
                   open(sys.argv[2], 'w'))
+
+
+def strength(placed, levels, fixed):
+    """The adapter's own RSSI reading per transmit step, taken 32 to 63 frames into each step."""
+    by = collections.defaultdict(list)
+    for piece, rssi in levels:
+        i = next((p[0] for p in placed[max(0, piece - 3):piece] if p[0] is not None), None)
+        if i is not None and (fixed or i % 64 >= 32):
+            by[fixed or STEPS[i // 64 % 5]].append(rssi)
+    for step, v in sorted(by.items()):
+        print(f'step {step:2} rssi min {min(v)} median {sorted(v)[len(v) // 2]} max {max(v)} n={len(v)}')
 
 
 def report(placed, stream, flags, sizes, fixed=0):
