@@ -16,8 +16,8 @@ bb=components/bt_br/src
 "$work/hfp"
 "${CC:-cc}" "${flags[@]}" tests/trace_test.c -o "$work/hfp"
 "$work/hfp"
-"${CC:-cc}" "${flags[@]}" tests/air_test.c -o "$work/air"
-"$work/air"
+"${CC:-cc}" "${flags[@]}" tests/air_test.c -o "$work/hfp"
+"$work/hfp"
 "${CC:-cc}" "${flags[@]}" tests/channel_map_test.c "$bb/bt_bb.c" -o "$work/hfp"
 "$work/hfp"
 if [[ -z "${IDF_PATH:-}" ]]; then
