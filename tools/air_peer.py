@@ -6,13 +6,16 @@ Accepts one encrypted connection and one raw voice link from the board, then
 compares every received bit with the known pattern in main/air_pattern.h.
 Pairing keys stay in memory. Nothing here prints a device address.
 
-  air_peer.py [seconds] [output.json]
+With `mix` before `air` the board sends CVSD audio. Name a .pcm file to record
+what the adapter's own decoder makes of it: 16-bit little-endian, 8 kHz.
+
+  air_peer.py [seconds] [output.json] [fixed step, or 0 when the board alternates]
 """
 import collections, fcntl, json, select, socket, struct, sys, time
 
 STEPS = (3, 6, 8, 10, 12)
 BYTES, REPLY = 30, 0x5A
-BLUETOOTH, DEFER_SETUP, VOICE = 274, 7, 11
+BLUETOOTH, VOICE, PKT_STATUS = 274, 11, 16
 
 
 def frame(index):
@@ -44,7 +47,7 @@ def match(stream, limit=9000):
             votes[p - j - i * BYTES] += 1
     if not votes:
         return []
-    shifts = [s for s, n in votes.most_common(12) if n >= 20]
+    shifts = [s for s, n in votes.most_common() if n >= 20]
     out = []
     start = min(shifts, default=0) % BYTES
     for p in range(start, len(stream) - BYTES + 1, BYTES):
@@ -69,7 +72,7 @@ class Adapter:
                 raise
         self.s = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_RAW, socket.BTPROTO_HCI)
         self.s.setsockopt(socket.SOL_HCI, socket.HCI_FILTER,
-                          struct.pack('<IIIH2x', 1 << 4 | 1 << 3, 0xFFFFFFFF, 0xFFFFFFFF, 0))
+                          struct.pack('<IIIH2x', 1 << 4, 0xFFFFFFFF, 0xFFFFFFFF, 0))
         self.s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 20)
         self.s.bind((0,))
 
@@ -92,6 +95,8 @@ class Adapter:
 
 def main():
     seconds = float(sys.argv[1]) if len(sys.argv) > 1 else 60
+    pcm = len(sys.argv) > 2 and sys.argv[2].endswith('.pcm')
+    setting = struct.pack('<H', 0x0060 if pcm else 0x0063)
     hci = Adapter()
     hci.setup(3, 0x03)                                # reset, then report every event
     hci.setup(3, 0x01, b'\xff' * 7 + b'\x3f')
@@ -99,13 +104,13 @@ def main():
     hci.setup(3, 0x56, b'\x01')                       # simple pairing
     hci.setup(3, 0x7A, b'\x00')                       # no Secure Connections: the board uses P-192
     hci.setup(3, 0x1C, struct.pack('<HH', 0x90, 0x90))    # listen for pages all the time
-    hci.setup(3, 0x26, struct.pack('<H', 0x0063))         # raw bits, no voice codec
+    hci.setup(3, 0x26, setting)                       # raw bits, or CVSD decoded to 16-bit samples
     # Listening sockets make the kernel accept both links.
     acl = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_SEQPACKET, socket.BTPROTO_L2CAP)
     acl.bind(('00:00:00:00:00:00', 0x1001))
     acl.listen(1)
     sco = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_SEQPACKET, socket.BTPROTO_SCO)
-    sco.setsockopt(BLUETOOTH, VOICE, struct.pack('<H', 0x0063))
+    sco.setsockopt(BLUETOOTH, VOICE, setting)
     sco.bind(b'00:00:00:00:00:00')
     sco.listen(1)
     hci.setup(3, 0x1A, b'\x02')                       # connectable, not discoverable
@@ -115,28 +120,38 @@ def main():
     note = lambda *a: (events.append((round(time.time() - t0, 3),) + a), print(*events[-1], flush=True))
     sizes = collections.Counter()
     while time.time() - t0 < seconds:
-        ready = select.select([hci.s, sco], [], [], 0.2)[0]
+        ready = select.select([hci.s, sco] + ([voice] if voice else []), [], [], 0.2)[0]
+        if voice in ready:
+            try:
+                data, extra, _, _ = voice.recvmsg(1024, 64)
+            except OSError:
+                data = b''
+            if not data:
+                voice.close()
+                voice = None
+                continue
+            status = extra[0][2][0] if extra else 0       # 0 good, 1 maybe damaged, 2 lost, 3 partly lost
+            flags[status] += 1
+            sizes[len(data)] += 1
+            stamps.append((round(time.time() - t0, 4), len(stream), status))
+            stream += data
+            try:                                          # same rate out as in
+                voice.send(bytes([0 if pcm else REPLY]) * len(data))
+            except OSError:
+                flags['send_failed'] += 1
         if sco in ready:
             voice = sco.accept()[0]
             voice.setblocking(False)
+            try:
+                voice.setsockopt(BLUETOOTH, PKT_STATUS, struct.pack('<I', 1))
+            except OSError:
+                note('no packet status here')
             note('voice socket open')
             for _ in range(4):
                 voice.send(bytes([REPLY]) * 60)
         if hci.s not in ready:
             continue
         p = hci.s.recv(1100)
-        if p[0] == 3:
-            handle, n = struct.unpack_from('<HB', p, 1)
-            flags[handle >> 12 & 3] += 1
-            sizes[n] += 1
-            stamps.append((round(time.time() - t0, 4), len(stream), handle >> 12 & 3))
-            stream += p[4:4 + n]
-            if voice:                                 # same rate out as in
-                try:
-                    voice.send(bytes([REPLY]) * n)
-                except OSError:
-                    flags['send_failed'] += 1
-            continue
         code, d = p[1], p[3:]
         if code == 0x31:
             hci.send(1, 0x2B, d[:6] + bytes([3, 0, 0]))     # no input, no output, no bonding
@@ -149,25 +164,39 @@ def main():
         elif code == 0x03:
             note('connected', d[0])
             link = struct.unpack_from('<H', d, 1)[0]
+            if not d[0]:                              # a raw socket stops the kernel closing an idle link
+                hold = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_RAW, socket.BTPROTO_L2CAP)
+                hold.setblocking(False)
+                try:
+                    hold.connect((':'.join(f'{b:02x}' for b in d[8:2:-1]), 0))
+                except BlockingIOError:
+                    pass
         elif code == 0x36:
             note('pairing', d[0])
         elif code == 0x08:
             note('encryption', d[0], d[3])
         elif code == 0x2C:
             note('voice', d[0], 'type', d[9], 'rx', struct.unpack_from('<H', d, 12)[0], 'air', d[16])
+        elif code == 0x05 and d[3] == 0x16:
+            note('closed by this computer')
+            break
         elif code == 0x05:
             note('disconnected', d[3])
             if struct.unpack_from('<H', d, 1)[0] == link:
                 break
     hci.setup(3, 0x1A, b'\x00')
+    if pcm:
+        print('bytes', len(stream), 'status flags', dict(flags), 'sizes', dict(sizes))
+        open(sys.argv[2], 'wb').write(stream)
+        return
     placed = match(bytes(stream))
-    report(placed, stream, flags, sizes)
+    report(placed, stream, flags, sizes, int(sys.argv[3]) if len(sys.argv) > 3 else 0)
     if len(sys.argv) > 2:
         json.dump({'events': events, 'frames': placed, 'stamps': stamps, 'raw': bytes(stream).hex()},
                   open(sys.argv[2], 'w'))
 
 
-def report(placed, stream, flags, sizes):
+def report(placed, stream, flags, sizes, fixed=0):
     print('bytes', len(stream), 'status flags', dict(flags), 'sizes', dict(sizes))
     seen = {i: n for i, n, _ in placed if i is not None}
     if not seen:
@@ -176,8 +205,8 @@ def report(placed, stream, flags, sizes):
     first, last = min(seen), max(seen)
     print(f'frames {first}..{last}: found {len(seen)} of {last - first + 1}')
     print('step sent found% clean% bit_error%')
-    for step in STEPS:
-        ids = [i for i in range(first, last + 1) if STEPS[i // 64 % 5] == step]
+    for step in (fixed,) if fixed else STEPS:
+        ids = [i for i in range(first, last + 1) if fixed or STEPS[i // 64 % 5] == step]
         got = [seen[i] for i in ids if i in seen]
         if got:
             print(f'{step:4} {len(ids):4} {100 * len(got) / len(ids):6.1f} '

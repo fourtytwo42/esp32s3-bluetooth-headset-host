@@ -340,7 +340,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     uint8_t bits[400],reply[382],data[27];
     struct lm_setup lm;
     lm_start(&lm,c->remote_features[7]&128,c->remote_seq);
-    lm.raw_voice=air;
+    lm.raw_voice=air && !mix_trial;
     lm.power=expected_step();
     lm.power_min=lm.power_max=lm.power;
     if(scotest)lm.power_max=SCO_RF_STEP_MAX;
@@ -379,7 +379,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     stats_sco.hv2=hv2_trial;
     stats_sco.talk=talk_trial;
     stats_sco.mix=mix_trial;
-    stats_sco.air=air;
+    stats_sco.air=air && !mix_trial;       // after `mix`, send real CVSD audio instead
 #ifdef BRLAB_VOICE_CLIP
     stats_sco.clip=(const int16_t *)clip_start;
     stats_sco.clip_length=(size_t)(clip_end-clip_start)/2;
@@ -514,7 +514,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                             sco_init=clk>>27?2:0;
                             out.p[2]=sco_init;
                             out.p[3]=sco_slot(first,sco_init);
-                            out.p[6]=3;     // transparent: the peer hands over the bits as received
+                            if(!mix_trial)out.p[6]=3;   // transparent: the peer hands over the bits as received
                             anchor=out.p[3];
                             lm.sco_pending=true;
                         }
@@ -1005,7 +1005,7 @@ static void connect_trial(void) {
     uint64_t start=sdr_cycles64()+1200*240;
     uint32_t estimated=air || (resume && !refresh)?0:((audio.clk27_2<<2)+(start-observed)/75000)&0xfffffff;
     if(!br_page(&c,&local,&audio,(start/300000*4)&0xfffffff,estimated,8192))return;
-    c.raw_voice=air;
+    c.raw_voice=air && !mix_trial;
     unsigned sends=0,first=0,second=0,replies=0,peak=0,late=0,setup=0;
     int missed=0,min_lead=1250;
     unsigned nulls=0,requests=0,types=0;
