@@ -6,7 +6,6 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
-#include "cvsd.h"
 #include "talk_mix.h"
 enum {      // frames of 3.75 ms since the first inbound frame
     ECHO_CUE=133, ECHO_BEEP=80, ECHO_RECORD=240, ECHO_FRAMES=1067,
@@ -16,9 +15,9 @@ enum {      // frames of 3.75 ms since the first inbound frame
 };
 struct echo {
     bool ready;
-    uint8_t (*block[ECHO_BLOCKS])[ECHO_BLOCK][30];      // frames as received
+    uint8_t (*block[ECHO_BLOCKS])[ECHO_BLOCK][30];      // 8 kHz, one byte per sample
     uint8_t got[(ECHO_FRAMES+7)/8];
-    struct cvsd play;
+    int16_t last;
     unsigned stored[ECHO_ROUNDS],played[ECHO_ROUNDS];
 };
 static inline bool echo_beep(unsigned frame){
@@ -34,10 +33,25 @@ static inline bool echo_quiet(unsigned frame){
     }
     return true;
 }
-static inline void echo_store(struct echo *e,unsigned frame,const uint8_t *octets){
+// One byte per sample, mu-law style. Decoding CVSD twice would not fit the slot.
+static inline uint8_t echo_pack(int x){
+    const unsigned sign=x<0?128:0;
+    unsigned v=(unsigned)(x<0?-x:x),top=7;
+    if(v>ECHO_PEAK)v=ECHO_PEAK;
+    v+=132;
+    while(!(v>>(top+1)==0))top++;
+    return sign|(top-7)<<4|((v>>(top-4))&15);
+}
+static inline int16_t echo_unpack(uint8_t b){
+    const unsigned top=(b>>4&7)+7;
+    const int v=(int)(((16u|(b&15u))<<(top-4))+(1u<<(top-5)))-132;
+    return b&128?-v:v;
+}
+static inline void echo_store(struct echo *e,unsigned frame,const int16_t *pcm){
     const unsigned at=frame%ECHO_ROUND-ECHO_RECORD;
     if(!e->ready || frame>=ECHO_ROUND*ECHO_ROUNDS || at>=ECHO_FRAMES)return;
-    memcpy((*e->block[at/ECHO_BLOCK])[at%ECHO_BLOCK],octets,30);
+    uint8_t *to=(*e->block[at/ECHO_BLOCK])[at%ECHO_BLOCK];
+    for(unsigned i=0;i<30;i++)to[i]=echo_pack(pcm[i]);
     e->got[at/8]|=1u<<at%8;
     e->stored[frame/ECHO_ROUND]++;
 }
@@ -46,14 +60,13 @@ static inline void echo_generate(struct echo *e,unsigned frame,int16_t *pcm){
     memset(pcm,0,30*sizeof *pcm);
     if(!e->ready || frame>=ECHO_ROUND*ECHO_ROUNDS)return;
     const unsigned round=frame%ECHO_ROUND,at=round-ECHO_PLAY;
-    if(round<ECHO_CUE){memset(e->got,0,sizeof e->got);memset(&e->play,0,sizeof e->play);return;}
+    if(round<ECHO_CUE){memset(e->got,0,sizeof e->got);e->last=0;return;}
     if(echo_beep(frame)){for(unsigned i=0;i<30;i++)pcm[i]=mix_triangle(frame*30+i,8);return;}
     if(at>=ECHO_FRAMES)return;
-    // A lost frame becomes the idle pattern, which lets the signal decay without a click.
-    static const uint8_t idle[30]={0x55,0x55,0x55,0x55,0x55,0x55,0x55,0x55,0x55,0x55,0x55,0x55,0x55,0x55,0x55,
-                                   0x55,0x55,0x55,0x55,0x55,0x55,0x55,0x55,0x55,0x55,0x55,0x55,0x55,0x55,0x55};
-    const bool got=e->got[at/8]>>at%8&1;
-    cvsd_decode(&e->play,got?(*e->block[at/ECHO_BLOCK])[at%ECHO_BLOCK]:idle,pcm,30);
-    for(unsigned i=0;i<30;i++)pcm[i]=pcm[i]>ECHO_PEAK?ECHO_PEAK:pcm[i]<-ECHO_PEAK?-ECHO_PEAK:pcm[i];
-    e->played[frame/ECHO_ROUND]+=got;
+    if(e->got[at/8]>>at%8&1){
+        const uint8_t *from=(*e->block[at/ECHO_BLOCK])[at%ECHO_BLOCK];
+        for(unsigned i=0;i<30;i++)pcm[i]=echo_unpack(from[i]);
+        e->played[frame/ECHO_ROUND]++;
+    }else for(unsigned i=0;i<30;i++)pcm[i]=e->last*(int)(29-i)/30;     // fade a lost frame without a click
+    e->last=pcm[29];
 }

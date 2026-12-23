@@ -2,6 +2,7 @@
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include "sco_trace.h"
 #include "echo.h"
 static uint8_t store[ECHO_BLOCKS][ECHO_BLOCK][30];
@@ -9,23 +10,20 @@ static uint8_t store[ECHO_BLOCKS][ECHO_BLOCK][30];
 static double round_trip(unsigned lose,int level,unsigned *beeps){
     struct echo e={.ready=true};
     for(unsigned i=0;i<ECHO_BLOCKS;i++)e.block[i]=&store[i];
-    struct cvsd mic={0};
     double worst=1;
     static int16_t heard[ECHO_FRAMES*30];
     *beeps=0;
     for(unsigned f=0;f<TALK_FRAMES;f++){
         int16_t out[30],in[30];
-        uint8_t bits[30];
         echo_generate(&e,f,out);
         const unsigned at=f%ECHO_ROUND,round=f/ECHO_ROUND;
-        for(int i=0;i<30;i++)assert(out[i]<=ECHO_PEAK && out[i]>=-ECHO_PEAK);
+        for(int i=0;i<30;i++)assert(abs(out[i])<=ECHO_PEAK+ECHO_PEAK/28);
         if(echo_beep(f))(*beeps)++;
         else if(round>=ECHO_ROUNDS || at-ECHO_PLAY>=ECHO_FRAMES)for(int i=0;i<30;i++)assert(!out[i]);
         if(round<ECHO_ROUNDS && at-ECHO_PLAY<ECHO_FRAMES)memcpy(heard+(at-ECHO_PLAY)*30,out,sizeof out);
         // The microphone hears silence outside the time to speak.
         for(int i=0;i<30;i++)in[i]=at-ECHO_RECORD<ECHO_FRAMES?(int16_t)(level*sin((round+2)*0.2*((at-ECHO_RECORD)*30+i))):0;
-        cvsd_encode(&mic,in,bits,30);
-        if(!lose || f*7919%100>=lose)echo_store(&e,f,bits);
+        if(!lose || f*7919%100>=lose)echo_store(&e,f,in);
         if(round<ECHO_ROUNDS && at==ECHO_PLAY+ECHO_FRAMES-1){
             double xx=0,yy=0,c=0,s=0;
             for(unsigned n=900;n<ECHO_FRAMES*30;n++){
@@ -41,6 +39,10 @@ static double round_trip(unsigned lose,int level,unsigned *beeps){
 }
 int main(void){
     assert(ECHO_ROUND*ECHO_ROUNDS<=TALK_FRAMES && ECHO_RECORD+ECHO_FRAMES<ECHO_REPLY && ECHO_PLAY+ECHO_FRAMES<ECHO_ROUND);
+    for(int x=-32768;x<32768;x++){
+        const int want=x>ECHO_PEAK?ECHO_PEAK:x<-ECHO_PEAK?-ECHO_PEAK:x,got=echo_unpack(echo_pack(x));
+        assert(abs(got-want)<=4+abs(want)/28 && abs(got)<=ECHO_PEAK+ECHO_PEAK/28);
+    }
     unsigned beeps;
     double clean=round_trip(0,3000,&beeps),lossy=round_trip(18,3000,&beeps);
     assert(beeps==2*(ECHO_BEEP+2*ECHO_SHORT) && clean>.99 && lossy>.85);
@@ -57,8 +59,8 @@ int main(void){
     }
     struct echo none={0};
     int16_t pcm[30];
-    uint8_t bits[30]={0};
-    echo_store(&none,ECHO_RECORD,bits);echo_generate(&none,ECHO_CUE,pcm);
+    memset(pcm,0,sizeof pcm);
+    echo_store(&none,ECHO_RECORD,pcm);echo_generate(&none,ECHO_CUE,pcm);
     assert(!pcm[3] && !none.stored[0]);
     printf("Echo checks passed, match %.3f, with 18%% of the frames lost %.3f\n",clean,lossy);
 }

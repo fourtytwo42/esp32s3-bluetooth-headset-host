@@ -152,7 +152,7 @@ static inline bool sco_level(struct sco_stats *a,const struct acl_security *sec,
     }
     cvsd_decode(&a->rx,octets,pcm,samples);
     if(!a->received)a->first_rx=a->sent;
-    if(a->echo && samples==30)echo_store(a->echo,a->sent-a->first_rx,octets);
+    if(a->echo && samples==30)echo_store(a->echo,a->sent-a->first_rx,pcm);
     unsigned slot=(a->sent-a->first_rx)/TALK_BLOCK;
     unsigned block=a->sent?(a->sent-1)/160:0;
     if(a->sent && a->sent<=640)a->bins[(a->sent-1)/80]++;
