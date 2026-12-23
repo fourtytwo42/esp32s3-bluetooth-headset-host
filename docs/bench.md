@@ -79,7 +79,7 @@ short dropout near its middle.**
 The central gave up one voice frame every 128 frames, about half a second, to
 poll for commands. Tones last 107 frames and start 267 frames apart. From the
 start frame of this call, those polls fall 54 to 87 frames into each tone,
-which fits the report. The trace, which covers the three high tones, shows
+which seemed to fit the report until the fifth call below. The trace, which covers the three high tones, shows
 them there. They now wait for silence, for at most 1,024 frames
 (3.8 s).
 
@@ -118,8 +118,28 @@ gives these figures for the first 1,800 voice frames:
 | 3 | 88% | 88% |
 | 4 | 75% | 85% |
 
-Transmit setup also starts 40 us earlier while sharing with Wi-Fi. **These two
-changes have passed host tests and the replay only.**
+Transmit setup also starts 40 us earlier while sharing with Wi-Fi.
+
+### Fifth call: less static, and a dip that is not a missing frame
+
+4,719 of 5,601 intervals arrived (84%), at power step 8 after 14 requests.
+**The listener reported less static, and a drop in the middle of each tone.**
+
+* The central did not find a bad band before voice, so the early choice had no
+  effect. Five later maps left 36 to 71 channels in use.
+* 4 transmit slots were late with the echo stream running, none inside a sound.
+  The third call had 50. Wi-Fi stayed connected and returned 618 of 622 pings,
+  but one TCP echo again took 7 s. That is unexplained.
+* No control poll or late slot fell inside a tone. The trace shows no missing
+  transmission in the three high tones, and no link loss that repeats every
+  second or at the same place in each tone.
+* An independent decoder gives a steady level through the generated tones.
+
+So the polls that did fall inside tones in the third call do not explain the
+dip, or not all of it. The leading idea is that the headset turns a steady tone
+down as if it were noise. That is untested. The new `mix` command replaces the
+tones with a steady tone, short beeps, a warble and an optional speech clip to
+find out.
 
 Before its audio opens, the headset answers about ten polls in a row and then
 misses about six, every 60 ms. This happens on all channels, with Wi-Fi on or

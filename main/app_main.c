@@ -272,7 +272,11 @@ static void probe(uint32_t wanted_class,const char *wanted) {
 }
 
 // Only the voice diagnostics can request a bounded encrypted synchronous test.
-static bool max_trial,hv2_trial,long_trial,talk_trial;
+static bool max_trial,hv2_trial,long_trial,talk_trial,mix_trial;
+#ifdef BRLAB_VOICE_CLIP
+extern const uint8_t clip_start[] asm("_binary_voice_clip_raw_start");
+extern const uint8_t clip_end[] asm("_binary_voice_clip_raw_end");
+#endif
 static struct sco_trace trace;
 static struct channel_map channels;
 static void trace_window(struct sco_event *e,const uint32_t *iq,unsigned words){
@@ -371,6 +375,11 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                    (ev || (c->remote_features[1]&voice_mask)==voice_mask) && (c->remote_features[2]&1);
     stats_sco.hv2=hv2_trial;
     stats_sco.talk=talk_trial;
+    stats_sco.mix=mix_trial;
+#ifdef BRLAB_VOICE_CLIP
+    stats_sco.clip=(const int16_t *)clip_start;
+    stats_sco.clip_length=(size_t)(clip_end-clip_start)/2;
+#endif
     unsigned voice_type=hv2_trial?6:7;
     lm.extended_voice=stats_sco.ev=can_voice && ev;
     sd.assistant=can_voice && !calltest;
@@ -427,7 +436,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             bool poll=probe?!observe:(pos<(scotest?1u:16u) || voice_miss>=3 || lm.removing || lm.length || sd.pending || sd.rf.used);
             // HV3 replies carry no ACL-U. Give up a frame about twice a second, in
             // silence, so the headset can still deliver volume and call commands.
-            bool quiet=!stats_sco.received || talk_quiet(stats_sco.sent-stats_sco.first_rx);
+            bool quiet=sco_quiet(&stats_sco);
             if(talk_trial && sco_poll_due(stats_sco.sent-last_poll,quiet))poll=true;
             if(poll){last_poll=stats_sco.sent;polls_in_sound+=!quiet;}
             offset=observe?(pos%4-1)*4:(poll?0:4);
@@ -679,7 +688,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         if(rc==-ETIME && (!t.t_begin_start || tx_skipped(rc,&t))){
             esp_sdr_share_give();
             late_tx++;late_entry+=entry_late;late_begin+=t.t_begin_start!=0;
-            late_sound+=lm.sco_active && stats_sco.received && !talk_quiet(stats_sco.sent-stats_sco.first_rx);
+            late_sound+=lm.sco_active && !sco_quiet(&stats_sco);
             if(k==voice_start)voice_start=0;    // the first voice exchange must carry the ACK
             if(++late_run<=64){rc=0;continue;}
             rc=-51;break;
@@ -864,7 +873,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
           stats_sco.received?stats_sco.sent-stats_sco.first_rx+1:0);
         for(unsigned i=0;i<TALK_FRAMES/TALK_BLOCK;i++)if(stats_sco.heard[i])
             P("RAW LEVEL ms=%u frames=%u mean=%u tone=%u\n",i*TALK_BLOCK*15/4,stats_sco.heard[i],
-              stats_sco.level[i]/(30*stats_sco.heard[i]),talk_tone(i*TALK_BLOCK+TALK_BLOCK/2));
+              stats_sco.level[i]/(30*stats_sco.heard[i]),mix_trial?0:talk_tone(i*TALK_BLOCK+TALK_BLOCK/2));
     }
     bool stored=persist && proof->phase==AUTH_FINISHED && lm.issue!=7 && bond_commit(s);
     P("RAW MAP changes=%u split=%u waiting=%d heard",map_n,map_split,plan.waiting);
@@ -1062,6 +1071,15 @@ static void connect_trial(void) {
 }
 
 static bool command(char **w,int n){
+    if(n==1 && !strcmp(w[0],"mix") && !used){
+        mix_trial=true;
+#ifdef BRLAB_VOICE_CLIP
+        P("RAW mix clip_ms=%u\n",(unsigned)(clip_end-clip_start)/16);
+#else
+        P("RAW mix clip_ms=0\n");
+#endif
+        return true;
+    }
     if(n==1 && (!strcmp(w[0],"refresh") || !strcmp(w[0],"scofresh") || !strcmp(w[0],"freshlong") || !strcmp(w[0],"freshtalk") || !strcmp(w[0],"freshmax")) && ready && !used && bond_known()){
         max_trial=!strcmp(w[0],"freshmax");
         talk_trial=!strcmp(w[0],"freshtalk");

@@ -3,6 +3,7 @@
 #include "secure_acl.h"
 #include "cvsd.h"
 #include "sco_trace.h"
+#include "talk_mix.h"
 enum { VOICE_ADDR=2 };
 // Core Vol 2 Part C 4.1.4. Basic hopping until the agreed instant.
 // AHS(79) preserves the central's hop. Only the response frequency changes.
@@ -47,7 +48,9 @@ struct sco_stats {
     unsigned fec_bad,fec_fixed;
     unsigned crc_errors,sequence;
     // Two-way check: frame clock since the first inbound HV3, block levels only.
-    bool talk;
+    bool talk,mix;
+    const int16_t *clip;
+    size_t clip_length;
     unsigned first_rx,level[TALK_FRAMES/TALK_BLOCK],heard[TALK_FRAMES/TALK_BLOCK];
 };
 static inline struct lmp_packet sco_setup(uint32_t clk){
@@ -64,6 +67,12 @@ static inline struct lmp_packet esco_setup(uint32_t clk){
 static inline struct lmp_packet esco_short_setup(uint32_t clk){
     return (struct lmp_packet){16,{254,12,1,VOICE_ADDR,clk>>27?2:0,0,4,0,7,7,20,0,20,0,2,0}};
 }
+// Is there silence to spend on a control poll?
+static inline bool sco_quiet(const struct sco_stats *a){
+    if(!a->received)return true;
+    unsigned frame=a->sent-a->first_rx;
+    return a->mix?mix_quiet(frame,a->clip,a->clip_length):talk_quiet(frame);
+}
 static inline size_t sco_generate(struct sco_stats *a,const struct acl_security *sec,
                      uint32_t lap,uint8_t uap,uint32_t clk,struct bt_header *h,uint8_t *bits){
     if(sec->phase!=ENC_VERIFIED || (a->ev && a->hv2))return 0;
@@ -74,7 +83,11 @@ static inline size_t sco_generate(struct sco_stats *a,const struct acl_security 
     unsigned samples=a->hv2 || (a->ev && a->short_ev)?20:30;
     // Two short, quiet 1 kHz bursts at -36 dBFS. No microphone loopback.
     static const int16_t tone[8]={0,362,512,362,0,-362,-512,-362};
-    unsigned period=a->talk && a->received?talk_tone(a->sent-a->first_rx):0;
+    if(a->talk && a->mix){
+        for(unsigned i=0;a->received && i<samples;i++)
+            pcm[i]=mix_sample((a->sent-a->first_rx)*samples+i,a->clip,a->clip_length);
+    }
+    unsigned period=a->talk && !a->mix && a->received?talk_tone(a->sent-a->first_rx):0;
     if(a->talk){
         // -24 dBFS triangle. Keep the headset off your ears.
         for(unsigned i=0;period && i<samples;i++){

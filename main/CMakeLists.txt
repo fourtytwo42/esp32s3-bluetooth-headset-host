@@ -7,6 +7,12 @@ set_source_files_properties(app_main.c PROPERTIES COMPILE_OPTIONS "-O2")
 target_include_directories(${COMPONENT_LIB} PRIVATE "${TC}/include" "${TC}/port")
 target_compile_definitions(${COMPONENT_LIB} PRIVATE uECC_SUPPORTS_secp192r1=1 BRLAB_SSP_TRIAL=1)
 
+# Optional speech for the 'mix' command: signed 16-bit little-endian mono, 8 kHz, at most 10 s.
+if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/voice_clip.raw")
+    target_add_binary_data(${COMPONENT_LIB} "voice_clip.raw" BINARY)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE BRLAB_VOICE_CLIP=1)
+endif()
+
 # Generate a unique development key outside the source tree.
 set(KEY_DIR "${CMAKE_CURRENT_LIST_DIR}/../.local")
 execute_process(COMMAND "${PYTHON}" "${CMAKE_CURRENT_LIST_DIR}/../tools/local_key.py" "${KEY_DIR}" COMMAND_ERROR_IS_FATAL ANY)

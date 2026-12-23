@@ -7,10 +7,11 @@ USB carries console commands and counters. No PC Bluetooth stack, phone,
 cloud service, or companion application is required.
 
 **Status.** Two-way voice packets flow between the board and one test
-headset, with Wi-Fi off and, in four calls so far, with Wi-Fi connected. The
+headset, with Wi-Fi off and, in five calls so far, with Wi-Fi connected. The
 listener heard all five test tones **without static in one call and with
 static in others**. Static follows the quality of the radio link, and the lab
-now drops bad channels before and during a call. Nobody has judged speech yet. This is a radio development project for a dedicated bench board.
+now drops bad channels before and during a call. Steady tones had a dip in
+two calls, which is unexplained. Nobody has judged speech yet. This is a radio development project for a dedicated bench board.
 
 | Layer | Bench observation |
 | --- | --- |
@@ -112,6 +113,7 @@ The current parser accepts a single name token up to 26 bytes.
 | `scolong` | Longer HV3 trial with a private per-window trace. Keep the headset off your ears. |
 | `scotalk` | About 21 s of two-way HV3 with tones and microphone levels. Keep the headset off your ears. |
 | `freshlong`, `freshtalk` | The same two trials after refreshing the saved peer's clock through inquiry. |
+| `mix` | Type before a two-way trial. Replaces its tones with a steady tone, short beeps, a warble and your own clip, if `main/voice_clip.raw` existed at build time (16-bit little-endian mono at 8 kHz, up to 10 s). |
 | `repairtalk CLASS NAME` | Same-peer repair followed by the two-way trial. |
 | `scomax` | Off-ear test only. Requests maximum HFP speaker gain during one bonded SCO test. |
 | `freshmax` | Off-ear test only. Refresh the saved peer's clock before `scomax`. |

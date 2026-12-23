@@ -2,6 +2,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include "sco_trace.h"
+#include "talk_mix.h"
 static struct sco_trace t;
 int main(void){
     struct sco_cell c[3][6];
@@ -27,6 +28,19 @@ int main(void){
         }
         assert(polls>=30);
     }
+    // The mixed sounds stay quiet, apart and inside the trial. A clip is played whole.
+    static int16_t clip[MIX_CLIP_MAX];
+    for(unsigned i=0;i<MIX_CLIP_MAX;i++)clip[i]=1000;
+    unsigned loud[4]={0};
+    for(uint32_t n=0;n<TALK_FRAMES*30u;n++){
+        int x=mix_sample(n,clip,MIX_CLIP_MAX);
+        assert(x>=-2048 && x<=2048);
+        if(x)loud[n>=MIX_CLIP?3:n>=MIX_WARBLE?2:n>=MIX_BEEPS?1:0]++;
+        if(n>=MIX_CLIP)assert(!mix_sample(n,NULL,0));
+    }
+    assert(loud[0]==12000 && loud[1]==6000 && loud[2]>12000 && loud[3]==MIX_CLIP_MAX);
+    assert(MIX_CLIP+MIX_CLIP_MAX<TALK_FRAMES*30);
+    assert(mix_quiet(0,clip,MIX_CLIP_MAX) && !mix_quiet(MIX_STEADY/30-4,clip,MIX_CLIP_MAX) && !mix_quiet(MIX_CLIP/30+5,clip,MIX_CLIP_MAX));
     // Sound without a pause still leaves a poll every few seconds.
     assert(!sco_poll_due(POLL_LIMIT-1,false) && sco_poll_due(POLL_LIMIT,false));
     // A long signal without a decodable header must not look like silence.

@@ -17,3 +17,4 @@ air-peer.h
 __pycache__/
 *.pyc
 /.vscode/
+/main/voice_clip.raw
