@@ -19,9 +19,10 @@ struct sdp_client {
     uint16_t rf_cid;
     bool rf_requested,rf_conf,rf_req,closing,closed,verified_resume;
     struct rf_link rf;
-    bool assistant;
+    bool assistant,local_call;
     bool echo;
 };
+bool rf_local_event(struct sdp_client *c,bool end);
 bool rf_send(struct sdp_client *c,const uint8_t *frame,unsigned n);
 bool sdp_start(struct sdp_client *c);
 bool sdp_poll(struct sdp_client *c);

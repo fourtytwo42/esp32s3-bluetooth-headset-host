@@ -87,10 +87,14 @@ The current parser accepts a single name token up to 26 bytes.
 | `refresh` | Refresh the stored peer's clock through discovery |
 | `repair CLASS NAME` | Re-pair only the saved headset after fresh authentication |
 | `voice` | Request a short voice test on the bonded link. Keep the headset off your ears. |
+| `calltest` | Repeat the bonded test with simulated outgoing call indicators. No number is dialed. Keep the headset off your ears. |
+| `scotest` | Use the same simulated session on a bonded HV3-capable headset, with eSCO disabled. Keep the headset off your ears. |
 
 Look for `stored=1` on pairing. Then use `reset`, `prepare`, `resume`.
 The useful control milestones are `encryption stage=6` and `hfp=5`.
-For `voice`, `active=1` only means setup was accepted. Check the voice
+All audio tests request CVSD when the headset negotiates codecs. Look for
+`selected=1` in that case. The test stops if the selection is unconfirmed.
+In all tests, `active=1` only means setup was accepted. Check the voice
 `rx` count and CRC results separately. The test can emit short tones and
 reports aggregate input levels. It does not record speech.
 

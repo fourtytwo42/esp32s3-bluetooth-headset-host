@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 struct counts {unsigned ok,error,status,features,indicators;};
+static bool match(void *ctx,const char *s){return ctx && !strcmp(s,ctx);}
 static bool collect(void *ctx,const char *p){
     if(!ctx)return false;
     struct counts *c=ctx;
@@ -40,5 +41,32 @@ int main(void){
         assert(ag_feed(&a,overflow,sizeof overflow,collect,&c) && c.error==4);
         assert(!ag_feed(&a,extra,sizeof(extra)-1,collect,NULL) && a.stage==AG_LOCKED);
     }
-    printf("HFP narrowband SLC: %u split positions, security, volume and framing tests passed\n",(unsigned)sizeof init);
+    struct counts c={0};
+    assert(ag_open(&a,true,true,true));
+    a.assistant=true;
+    assert(ag_feed(&a,init,sizeof init-1,collect,&c));
+    assert(a.negotiate && !a.selected && !a.cvsd);
+    const uint8_t reject[]="AT+BAC=2\rAT+BAC=1,\rAT+BAC=1,256\rAT+BCS=1\r";
+    assert(ag_feed(&a,reject,sizeof reject-1,collect,&c) && c.error==4 && !a.cvsd);
+    const uint8_t list[]="AT+BAC=1,2\rAT+BCS=1\r";
+    assert(ag_feed(&a,list,sizeof list-1,collect,&c) && c.error==5 && a.cvsd && !a.selected);
+    a.selecting=true;
+    const uint8_t reply[]="AT+BCS=2\rAT+BCS=1\r";
+    assert(ag_feed(&a,reply,sizeof reply-1,collect,&c) && c.error==6 && a.selected && !a.selecting);
+    ag_close(&a);
+    assert(!a.negotiate && !a.cvsd && !a.selected);
+    assert(ag_open(&a,true,true,true));
+    a.local_call=true;
+    assert(!ag_local_event(&a,false,match,NULL));
+    assert(ag_feed(&a,init,sizeof init-1,collect,&c));
+    assert(!ag_local_event(&a,false,match,NULL) && a.call_step==0);
+    assert(ag_local_event(&a,false,match,"\r\n+CIEV: 3,2\r\n"));
+    assert(ag_local_event(&a,false,match,"\r\n+CIEV: 3,3\r\n"));
+    assert(ag_local_event(&a,false,match,"\r\n+CIEV: 2,1\r\n"));
+    assert(ag_local_event(&a,false,match,"\r\n+CIEV: 3,0\r\n"));
+    assert(ag_feed(&a,(const uint8_t *)"AT+CLCC\r",8,match,"\r\n+CLCC: 1,0,0,0,0\r\n\r\nOK\r\n"));
+    assert(ag_feed(&a,(const uint8_t *)"AT+CHUP\r",8,match,"\r\nOK\r\n") && a.hangup);
+    assert(ag_local_event(&a,true,match,"\r\n+CIEV: 2,0\r\n"));
+    assert(!ag_local_event(&a,false,match,NULL) && !a.call_step);
+    printf("HFP narrowband SLC: %u split positions, security, codec, volume and framing tests passed\n",(unsigned)sizeof init);
 }

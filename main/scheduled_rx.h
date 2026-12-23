@@ -5,7 +5,7 @@
 
 // For an expected, already tuned Basic Rate response. Input is 16 MS/s.
 // The caller supplies the expected access code and the number of possible
-// whole-symbol start offsets (0..20). There is no search for other devices.
+// whole-symbol start offsets (0..144). Only match our own access code.
 static inline int br_cross(const uint32_t *p) {
     int i0=bt_rx_word_i(p[0])+bt_rx_word_i(p[1]);
     int q0=bt_rx_word_q(p[0])+bt_rx_word_q(p[1]);
@@ -14,9 +14,9 @@ static inline int br_cross(const uint32_t *p) {
     return i0*q1-q0*i1;
 }
 
-static inline bool br_scheduled_rx(const uint32_t *iq,size_t words,unsigned slack,
-            const uint8_t *expected,unsigned n,uint8_t *out,size_t capacity) {
-    if(!iq || !expected || !out || n<68 || n>400 || slack>20 || capacity<n ||
+static inline bool br_timed_rx(const uint32_t *iq,size_t words,unsigned slack,
+            const uint8_t *expected,unsigned n,uint8_t *out,size_t capacity,unsigned *sample) {
+    if(!iq || !expected || !out || n<68 || n>400 || slack>144 || capacity<n ||
        words<16*(slack+n)+6) return false;
     uint64_t sync=0;
     for(unsigned k=0;k<64;k++) sync|=(uint64_t)(expected[4+k]&1)<<k;
@@ -43,6 +43,7 @@ static inline bool br_scheduled_rx(const uint32_t *iq,size_t words,unsigned slac
         }
     }
     if(!match || best<10000) return false;
+    if(sample)*sample=(unsigned)(match-iq);
     // The known access code is regenerated after correlation. Decode actual
     // header and payload bits. Header/CRC validation belongs to br_finish.
     memcpy(out,expected,68);
@@ -55,4 +56,37 @@ static inline bool br_scheduled_rx(const uint32_t *iq,size_t words,unsigned slac
 #endif
     }
     return true;
+}
+static inline bool br_scheduled_rx(const uint32_t *iq,size_t words,unsigned slack,
+            const uint8_t *expected,unsigned n,uint8_t *out,size_t capacity) {
+    return br_timed_rx(iq,words,slack,expected,n,out,capacity,NULL);
+}
+
+// Compare the first 80 us of a reply with a quiet interval after even
+// the longest EV3. Retain only aggregate ADC magnitudes and counts.
+struct br_window {
+    unsigned total,head,tail,noise,strong,long_signal,sync,early,late,valid;
+    unsigned first,last;
+};
+static inline unsigned br_magnitude(const uint32_t *iq,unsigned start){
+    unsigned sum=0;
+    for(unsigned i=0;i<80;i++){
+        uint32_t v=iq[(start+i)*16+5];
+        int x=bt_rx_word_i(v),y=bt_rx_word_q(v);
+        sum+=(x<0?-x:x)+(y<0?-y:y);
+    }
+    return sum/80;
+}
+static inline void br_measure(struct br_window *m,const uint32_t *iq,size_t count,
+                              bool found,unsigned sample,bool valid){
+    if(!m || !iq || count<560*16)return;
+    unsigned head=br_magnitude(iq,72),tail=br_magnitude(iq,260),noise=br_magnitude(iq,480);
+    m->total++;m->head+=head;m->tail+=tail;m->noise+=noise;
+    m->strong+=head>2*noise+3;m->long_signal+=tail>2*noise+3;
+    if(found){
+        if(!m->sync || sample<m->first)m->first=sample;
+        if(!m->sync || sample>m->last)m->last=sample;
+        m->sync++;m->early+=sample<46*16;m->late+=sample>=67*16;
+        m->valid+=valid;
+    }
 }

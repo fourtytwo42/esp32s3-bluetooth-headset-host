@@ -55,6 +55,10 @@ static bool output(void *ctx,const char *s){
     memcpy(r->buffer+r->used,s,len);r->used+=len;r->lines++;
     return true;
 }
+bool rf_local_event(struct sdp_client *c,bool end){
+    return c->verified_resume && c->rf.step==RF_DATA && !c->rf.used && !c->pending &&
+           ag_local_event(&c->rf.ag,end,output,&c->rf);
+}
 bool rf_drain(struct sdp_client *c){
     struct rf_link *r=&c->rf;
     if(r->step<RF_MSC)return true;
@@ -85,6 +89,7 @@ bool rf_input(struct sdp_client *c,const uint8_t *p,unsigned n){
             r->step=RF_MSC;
             if(!ag_open(&r->ag,c->verified_resume,c->verified_resume,c->verified_resume))return false;
             r->ag.assistant=c->assistant;
+            r->ag.local_call=c->local_call;
             return frame(c,0,UIH,(uint8_t[]){MSC,5,(d<<2)|3,0x8d},4,0);
         }
         return false;

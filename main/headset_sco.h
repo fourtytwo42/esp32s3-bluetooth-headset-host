@@ -2,7 +2,7 @@
 #pragma once
 #include "secure_acl.h"
 #include "cvsd.h"
-enum { VOICE_ADDR=5 };
+enum { VOICE_ADDR=2 };
 // One HV3 or EV3 CVSD transport on an encrypted BR connection.
 struct sco_stats {
     struct cvsd tx,rx;

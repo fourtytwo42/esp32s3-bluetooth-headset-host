@@ -135,6 +135,22 @@ static void scheduled_test(void) {
         assert(!memcmp(bits,decoded,n));
     }
     puts("Scheduled FHS recovered at 321 offsets, wrong codes and short buffers rejected");
+    struct br_window m={0};
+    for(unsigned start=0;start<=144;start++){
+        memset(adc,0,8960*sizeof *adc);
+        for(unsigned k=0;k<n*16;k++){
+            unsigned j=k*5/2;
+            uint32_t a=dac[j],b=dac[j+1];
+            adc[start*16+k]=(channel(a,b,k&1)<<10)|channel(a>>10,b>>10,k&1);
+        }
+        unsigned pos=0;
+        assert(!br_timed_rx(adc,8960,144,wrong,n,decoded,sizeof decoded,&pos));
+        assert(br_timed_rx(adc,8960,144,id,n,decoded,sizeof decoded,&pos));
+        assert(pos/16==start && !memcmp(decoded,bits,n));
+        br_measure(&m,adc,8960,true,pos,true);
+    }
+    assert(m.sync==145 && m.early==46 && m.late==78 && m.valid==145 && m.long_signal>100);
+    puts("Wide receive timing, ADC and address checks passed");
 }
 static void detector_test(void){
     uint8_t id[68];

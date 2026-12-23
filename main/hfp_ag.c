@@ -23,6 +23,20 @@ static bool decimal(const char *v,unsigned limit,unsigned *out){
     *out=x;
     return true;
 }
+// Synthetic outgoing call indicators for a local audio test only.
+bool ag_local_event(struct hfp_ag *a,bool end,ag_emit emit,void *ctx){
+    static const char *const event[]={"\r\n+CIEV: 3,2\r\n","\r\n+CIEV: 3,3\r\n",
+                                     "\r\n+CIEV: 2,1\r\n","\r\n+CIEV: 3,0\r\n"};
+    if(a->stage!=AG_READY || !a->events || !a->local_call || !emit)return false;
+    if(end){
+        if(a->call_step!=4 || !emit(ctx,"\r\n+CIEV: 2,0\r\n"))return false;
+        a->call_step=0;
+    }else{
+        if(a->call_step>=4 || a->hangup || !emit(ctx,event[a->call_step]))return false;
+        a->call_step++;
+    }
+    return true;
+}
 static const char *command(struct hfp_ag *a){
     const char *s=a->line;
     unsigned v;
@@ -30,10 +44,30 @@ static const char *command(struct hfp_ag *a){
     if(!strncmp(s,"AT+BRSF=",8) && decimal(s+8,65535,&v)){
         a->hf_features=v;
         a->events=false;
+        a->negotiate=(a->assistant || a->local_call) && (v&128);
+        a->cvsd=a->selecting=a->selected=false;
         a->stage=AG_INDICATORS;
+        if(a->negotiate)return a->assistant?"\r\n+BRSF: 516\r\n" OK:"\r\n+BRSF: 512\r\n" OK;
         return a->assistant?"\r\n+BRSF: 4\r\n" OK:"\r\n+BRSF: 0\r\n" OK;
     }
     if(a->stage<AG_INDICATORS)return ERROR;
+    if(a->negotiate && !strncmp(s,"AT+BAC=",7)){
+        a->cvsd=a->selecting=a->selected=false;
+        bool found=false;
+        for(const char *p=s+7;;){
+            unsigned id=0;
+            if(*p<'1'||*p>'9')return ERROR;
+            while(*p>='0' && *p<='9'){
+                id=10*id+(*p++-'0');
+                if(id>255)return ERROR;
+            }
+            found|=id==1;
+            if(!*p)break;
+            if(*p++!=',')return ERROR;
+        }
+        a->cvsd=found;
+        return found?OK:ERROR;
+    }
     if(!strcmp(s,"AT+CIND=?")){
         if(a->stage==AG_INDICATORS)a->stage=AG_STATUS;
         return "\r\n+CIND: (\"service\",(0,1)),(\"call\",(0,1)),(\"callsetup\",(0-3)),"
@@ -41,7 +75,12 @@ static const char *command(struct hfp_ag *a){
     }
     if(a->stage>=AG_STATUS && !strcmp(s,"AT+CIND?")){
         if(a->stage==AG_STATUS)a->stage=AG_EVENTS;
-        // No cellular service, no calls, bench battery indicator unavailable.
+        if(a->local_call){
+            static const char *const status[]={"\r\n+CIND: 1,0,0,0,0,0,0\r\n" OK,
+              "\r\n+CIND: 1,0,2,0,0,0,0\r\n" OK,"\r\n+CIND: 1,0,3,0,0,0,0\r\n" OK,
+              "\r\n+CIND: 1,1,3,0,0,0,0\r\n" OK,"\r\n+CIND: 1,1,0,0,0,0,0\r\n" OK};
+            return status[a->call_step];
+        }
         return "\r\n+CIND: 0,0,0,0,0,0,0\r\n" OK;
     }
     if(a->stage>=AG_EVENTS && (!strcmp(s,"AT+CMER=3,0,0,1") ||
@@ -51,6 +90,10 @@ static const char *command(struct hfp_ag *a){
         return OK;
     }
     if(a->stage!=AG_READY)return ERROR;
+    if(a->selecting && a->cvsd && !strcmp(s,"AT+BCS=1")){
+        a->selecting=false;a->selected=true;
+        return OK;
+    }
     if(!strcmp(s,"AT+CMER=3,0,0,0")){
         a->events=false;
         return OK;
@@ -60,6 +103,14 @@ static const char *command(struct hfp_ag *a){
     }
     if(!strncmp(s,"AT+VGM=",7) && decimal(s+7,15,&v)){
         a->mic=v;return OK;
+    }
+    if(a->local_call && a->call_step){
+        if(!strcmp(s,"AT+CHUP")){a->hangup=true;return OK;}
+        if(!strcmp(s,"AT+CLCC")){
+            if(a->call_step==1)return "\r\n+CLCC: 1,0,2,0,0\r\n" OK;
+            if(a->call_step==2)return "\r\n+CLCC: 1,0,3,0,0\r\n" OK;
+            return "\r\n+CLCC: 1,0,0,0,0\r\n" OK;
+        }
     }
     if(!strcmp(s,"AT+CLCC"))return OK;
     return ERROR;

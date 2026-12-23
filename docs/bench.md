@@ -34,6 +34,29 @@ delayed tone bursts. There is no implemented retransmission scheduler.
 The next useful measurement is an independent timestamped trace of the
 negotiated slots and audio address at both ends.
 
+## Separating codec selection from radio reception
+
+In an expanded receive window, 56 valid control replies started at samples
+892–908 relative to capture start (16 MS/s, nominal sample 896). There
+were no valid synchronous headers during 24 audio polls, 96 data attempts
+or 72 receive-only intervals. The receiver logs average absolute ADC
+magnitudes in three windows. A strong reading alone can be interference.
+
+With the HF codec negotiation bit enabled, the headset listed CVSD and
+explicitly confirmed codec 1. Under the voice recognition indicator it
+returned 55 valid control headers and zero audio frames. Simulating an
+outgoing call also returned 55 valid control headers spread across all
+four measurement periods, with the same zero audio frames. Link removal
+was accepted on both runs. These comparisons used eSCO address 5 and
+offset 0. The next build uses address 2 and tests offset 2 for the local
+call and offset 0 for voice recognition.
+
+The `RAW RF` groups cover control (0), eSCO polls (1), audio attempts
+(2) and passive observation (3). The `ctl` counters cover warmup, the
+observation interval, other active exchanges and teardown. The
+`off_slot` guard checks the central's local schedule only. It cannot
+confirm which slots the headset used or whether it decoded the payload.
+
 For reproducible reports include the board, ESP-IDF revision, headset,
 transport, control counts and voice counters. Omit addresses, private keys,
 flash images, raw speech and unrelated serial logs.
