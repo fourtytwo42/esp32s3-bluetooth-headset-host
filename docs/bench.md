@@ -475,8 +475,8 @@ Wi-Fi traffic, added up:
 
 Two pattern calls with the new default had 27 and 17 damaged frames, against 88
 and 273 in two earlier ones. Two to five percent of the replies are still lost
-because Wi-Fi delays the capture too long. **No headset call has used the
-narrow filter yet.**
+because Wi-Fi delays the capture too long. The fourteenth call was the first
+with the narrow filter.
 
 ### Finding and paging a headset beside Wi-Fi
 
@@ -508,7 +508,73 @@ each answer. All with the bench peer:
   decoder in 171, all of them among the 209.
 
 Searching is still slow: 1 to 9 replies from all devices nearby in 10 s. This
-peer is strong and close. **No headset has been tried with these changes.**
+peer is strong and close.
+
+### Fourteenth call: connected at the first page, much less static
+
+The `echo` trial with both earbuds and Wi-Fi, with the changes above and the
+narrow receive filter. The third search found the headset and the first page
+connected. The wearer heard their voice with a bit of reverb or echo and some static, "nowhere near as
+much as it did". 4,955 of 5,601 frames arrived (88%), against 75% in both
+earlier echo calls. 472 of them were dropped as damaged. In the first
+recording 71% of the frames were kept.
+
+### Keeping the intact part of a frame
+
+A frame was used whole or not at all. The traces of the last two calls show what
+was lost in the first recording of 1,067 frames each:
+
+| | Thirteenth | Fourteenth |
+| --- | --- | --- |
+| Used | 589 | 753 |
+| Access code read, header damaged | 278 | 33 |
+| Access code not found | 135 | 145 |
+| Too many uncertain bits | 65 | 136 |
+
+In the thirteenth call the 64 us bursts mostly hit the header, and the sound
+after it was intact. The lab now reads more of these frames:
+
+- **No header.** Type, clock and key are known in a voice slot, so the payload
+  is decoded anyway.
+- **No access code.** Replies start within 0.25 us of the running average in 97%
+  of the slots. The payload is read from there. The peer's known frequency
+  offset sets the threshold.
+- **Late capture.** Wi-Fi sometimes delays the capture past the access code. The
+  sound starts 126 us later and is usually still there.
+- **Damage.** Uncertain bits are counted for each of the 30 samples. Only
+  damaged samples are replaced, by repeating the last pitch period through the
+  CVSD state. Without a header or an access code, a frame with 8 or more damaged
+  samples is not trusted: a fifth of its remaining bits were wrong.
+
+On a speech clip with the loss patterns of the two calls, this replaced 16 and
+17% of the samples, where 34 and 29% of the frames were lost before. The log spectral
+distance to the clean decode fell from 3.7 and 2.4 dB to 1.9 dB.
+
+Decoding took too long between two transmissions: 748 of them left late in one
+call. It now runs on the other core, and 0 to 13 left late in the calls since.
+
+Results with the bench peer, Wi-Fi on:
+
+- Late captures: 454 of 470 read in the first three pattern calls.
+- Before late captures were read, 277 to 517 of 5,601 frames were lost in a
+  call. In the last eight calls it was 80 to 154.
+- In frames without a header or an access code, 1.0% of the kept bits were wrong
+  in the last two pattern calls.
+- The last three echo calls returned the peer's speech with a match of 90 to 100%
+  in most eighths of a second. Three calls just before, with the same firmware, were
+  clearly worse. The reason is not known.
+
+### Links that ended when encryption started
+
+One headset call and one bench call stopped right after the peer accepted the
+start of encryption. The baseband acknowledgement of our request had been lost.
+The reply arrived while the request still counted as undelivered, and the lab
+hung up. LMP_accepted for the pending request now counts as its acknowledgement.
+Other early messages wait to be sent again. A host test
+reproduces the drop with the old code. The eight bench calls since all
+connected.
+
+**No headset has been tried with the changes of these last two sections.**
 
 Before its audio opens, the headset answers about ten polls in a row and then
 misses about six, every 60 ms. This happens on all channels, with Wi-Fi on or
