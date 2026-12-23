@@ -195,6 +195,32 @@ static void filtered_test(void){
         assert(filtered==145 && !wrong_bits && !plain);
     }
 }
+// Every reply length used to search, page and set up a link, at every start the search covers.
+static void channel_rx_test(void){
+    static struct br_iq d;
+    static const unsigned widths[]={68,126,276,366,400};
+    uint8_t id[68],wrong[68],bits[400],decoded[400];
+    bt_id_packet(0x6b11cd,id);bt_id_packet(0x5b0249,wrong);
+    for(unsigned w=0;w<sizeof widths/sizeof *widths;w++){
+        const unsigned n=widths[w],words=(n+22)*16;
+        memcpy(bits,id,68);
+        for(unsigned j=68;j<n;j++)bits[j]=next_byte()&1;
+        render_test(bits,n,dac);
+        for(unsigned start=0;start<=320;start++){
+            for(unsigned k=0;k<words;k++){
+                int i=(int)(next_byte()%5)-2,q=(int)(next_byte()%5)-2;
+                if(k>=start && k<start+n*16){const unsigned j=(k-start)*5/2;i+=sample(dac[j])/16;q+=sample(dac[j]>>10)/16;}
+                adc[k]=((unsigned)i&1023)<<10|((unsigned)q&1023);
+            }
+            memset(&d,0x55,sizeof d);       // an earlier capture must not matter
+            assert(!br_channel_rx(adc,words,20,wrong,n,decoded,sizeof decoded,NULL,&d));
+            assert(!br_channel_rx(adc,words-1,20,id,n,decoded,sizeof decoded,NULL,&d));
+            assert(br_channel_rx(adc,words,20,id,n,decoded,sizeof decoded,NULL,&d));
+            assert(!memcmp(bits,decoded,n));
+        }
+    }
+    puts("Channel filter: every setup reply length read at 321 offsets");
+}
 // Another transmitter coming on during the reply leaves many uncertain bits. Noise does not.
 static void collision_test(void){
     static struct br_iq d;
@@ -310,6 +336,7 @@ int main(void){
     stage_test();
     scheduled_test();
     filtered_test();
+    channel_rx_test();
     collision_test();
     detector_test();
     unsigned packets=0, rejected=0, correct[2]={0};

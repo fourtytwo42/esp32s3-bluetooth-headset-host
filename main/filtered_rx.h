@@ -101,4 +101,10 @@ static inline bool br_filtered_rx(const struct br_iq *d,unsigned slack,
     if(weak)*weak=near;
     return true;
 }
+// Average and decode in one call. Needs a capture of 22 symbols beyond the reply for a slack of 20.
+static inline bool br_channel_rx(const uint32_t *iq,size_t words,unsigned slack,const uint8_t *expected,
+            unsigned n,uint8_t *out,size_t capacity,unsigned *sample,struct br_iq *d){
+    return n<=400 && slack<=144 && br_average(iq,words,4*(slack+n)+8,d) &&
+           br_filtered_rx(d,slack,expected,n,out,capacity,sample,NULL);
+}
 #pragma GCC pop_options

@@ -176,13 +176,34 @@ static void share_trial(const char *host){
 // One 68-bit inquiry per slot pair. Use the other half of the TX slot
 // to retune. Each 40 ms sweep visits all 32 scan frequencies. The step
 // between sweeps moves the time of a visit relative to periodic scanners.
+static struct br_iq rx_iq;
+// Run the plain decoder on the same captures and count what each one reads.
+static bool compare_rx;
+static struct {unsigned n,plain,filtered,both,us,peak;} rx_count[3];     // search, page, connected
+enum {RX_SEARCH,RX_PAGE,RX_SETUP};
+static bool read_reply(unsigned kind,const struct esp_sdr_rx_burst *b,const uint8_t *ac,unsigned n,
+                       uint8_t *out,size_t capacity,unsigned *sample){
+    const uint64_t begin=sdr_cycles64();
+    const bool ok=br_channel_rx(b->words,b->count,20,ac,n,out,capacity,sample,&rx_iq);
+    const unsigned us=(unsigned)((sdr_cycles64()-begin)/240);
+    rx_count[kind].us+=us;
+    if(us>rx_count[kind].peak)rx_count[kind].peak=us;
+    return ok;
+}
+static void rx_report(void){
+    static const char *const names[]={"search","page","setup"};
+    for(unsigned i=0;i<3;i++)if(rx_count[i].n)
+        P("RAW READ %s n=%u filtered=%u plain=%u both=%u avg_us=%u peak_us=%u\n",names[i],rx_count[i].n,rx_count[i].filtered,
+          rx_count[i].plain,rx_count[i].both,rx_count[i].us/rx_count[i].n,rx_count[i].peak);
+    memset(rx_count,0,sizeof rx_count);
+}
 static bool eir(uint64_t when,uint8_t seed,const char *wanted) {
     uint8_t bits[400];
     char name[28];
     uint64_t armed=0;
     struct esp_sdr_rx_burst b;
     if(sdr_cycles64()>=when || esp_sdr_rx_capture_at(ESP_SDR_RATE_16MSPS,6752,&b,when-10*240,1400,&armed) ||
-       armed>when || !br_scheduled_rx(b.words,b.count,20,id,400,bits,sizeof(bits)))return false;
+       armed>when || !br_channel_rx(b.words,b.count,20,id,400,bits,sizeof(bits),NULL,&rx_iq))return false;
     return short_eir_name(bits,sizeof(bits),seed,name,sizeof(name)) && !strcasecmp(name,wanted);
 }
 static void probe(uint32_t wanted_class,const char *wanted) {
@@ -235,11 +256,18 @@ static void probe(uint32_t wanted_class,const char *wanted) {
         if(rc)break;
         if(armed>target+625*240){late++;continue;}
         captured++;
-        if(!br_scheduled_rx(b.words,b.count,20,id,366,bits,sizeof(bits)))continue;
-        sync++;
+        // Decoding can run past the next slot. Inquiry has no clock to keep, so that only delays it.
         struct bt_header h;
         struct bt_fhs f;
         uint8_t uap,seed;
+        bool plain=compare_rx && br_scheduled_rx(b.words,b.count,20,id,366,bits,sizeof(bits)) &&
+                   bt_decode_fhs(bits+72,294,&h,&f,&uap,&seed) && uap==BT_DCI;
+        bool hit=read_reply(RX_SEARCH,&b,id,366,bits,sizeof(bits),NULL);
+        bool good=hit && bt_decode_fhs(bits+72,294,&h,&f,&uap,&seed) && uap==BT_DCI;
+        rx_count[RX_SEARCH].n++;rx_count[RX_SEARCH].plain+=plain;
+        rx_count[RX_SEARCH].filtered+=good;rx_count[RX_SEARCH].both+=plain && good;
+        if(!hit)continue;
+        sync++;
         if(!bt_decode_fhs(bits+72,294,&h,&f,&uap,&seed) || h.lt_addr || f.lt_addr ||
             uap!=BT_DCI)continue;
         valid++;
@@ -270,6 +298,7 @@ static void probe(uint32_t wanted_class,const char *wanted) {
     }
     P("RAW done rc=%d sent=%u captured=%u late=%u peak_us=%u ready_us=%u sync=%u valid=%u saved_match=%u\n",
         rc,sent,captured,late,peak,lag,sync,valid,verified);
+    rx_report();
     if(wanted_class)P("RAW audio=%u extended=%u name_match=%d\n",audioHits,extended,named);
     if(observed && ((refresh && addr48(&audio)==bond_address()) ||
        (named && audio.class_of_device==wanted_class)) && !rc && !paged){
@@ -286,7 +315,6 @@ extern const uint8_t clip_end[] asm("_binary_voice_clip_raw_end");
 #endif
 static struct sco_trace trace;
 static struct channel_map channels;
-static struct br_iq rx_iq;
 // Compare receive filter settings within one call, 64 voice frames at a time.
 // 63 is the narrowest and the default. A wide filter lets transmitters on far channels in.
 static bool lpf_trial;
@@ -452,10 +480,11 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     unsigned connected=0,bad=0,empty=0,unmatched=0,peak_loss=0;
     unsigned parks=0,slowest=0,least=3750,loss_at=0;
     unsigned arm_counts[2]={0},arm_good[2]={0},late_capture=0,other_header=0;
-    // Fades of 45 ms are routine on this radio. Allow 1.5 s before hanging up.
-    // The specification default for link supervision is 20 s.
+    // Fades of 45 ms are routine on this radio, and a weak headset can stay silent much longer.
+    // Hang up after 6 s without a reply. The specification default for link supervision is 20 s.
     // Working calls opened their voice link within about 700 exchanges. Setup polls every 15 ms.
-    enum { MAX_ROUNDS=10000, LINK_LOSS=400, SETUP_ROUNDS=1600 };
+    enum { MAX_ROUNDS=10000, LINK_LOSS=1600, LOSS_TICKS=6*3200, SETUP_ROUNDS=3000, CODEC_POLLS=600 };
+    uint32_t heard_tick=c->elapsed;
     unsigned block_loss[(MAX_ROUNDS+31)/32]={0};
     const unsigned limit=can_voice?(long_trial?MAX_ROUNDS:max_trial?1952:scotest?1280:1024):384;
     int32_t extra=0;
@@ -632,7 +661,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                         else if(sd.rf.ag.stage==AG_READY && !sd.rf.used && !sd.pending &&
                                 ++finish_polls>=(persist?74:36) && !lm.sco_pending){
                             if(ag->negotiate && !ag->selected){
-                                if(finish_polls>=80)done=true;
+                                if(finish_polls>=(long_trial?CODEC_POLLS:80))done=true;
                             }else if(can_voice && sd.verified_resume && sd.rf.step==RF_DATA && sd.rf_conf && sd.rf_req){
                                 uint32_t first=(clk+(scotest?2*SCO_TURN:4))&0xfffffff;
                                 out=stats_sco.short_ev?esco_short_setup(first):(ev?esco_setup(first):sco_setup(first));
@@ -845,7 +874,18 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                 }
                 const unsigned us=(unsigned)((sdr_cycles64()-begin)/240);
                 filtered++;filter_us+=us;if(us>filter_peak)filter_peak=us;
-            }else hit=br_timed_rx(b.words,b.count,diagnostic?144:20,ac,width,reply,sizeof(reply),&sample);
+            }else if(diagnostic)hit=br_timed_rx(b.words,b.count,144,ac,width,reply,sizeof(reply),&sample);
+            else{
+                // Control exchanges are at least 3.75 ms apart, so there is time for the filter.
+                struct bt_header rh;
+                bool plain=false,good=false;
+                if(compare_rx && br_timed_rx(b.words,b.count,20,ac,width,reply,sizeof(reply),NULL))
+                    bt_decode_header(reply+72,((clk+2)>>1)&63,c->local.uap,&rh,&plain,NULL);
+                hit=read_reply(RX_SETUP,&b,ac,width,reply,sizeof(reply),&sample);
+                if(hit)bt_decode_header(reply+72,((clk+2)>>1)&63,c->local.uap,&rh,&good,NULL);
+                rx_count[RX_SETUP].n++;rx_count[RX_SETUP].plain+=plain;
+                rx_count[RX_SETUP].filtered+=good;rx_count[RX_SETUP].both+=plain && good;
+            }
         }
         if(hit){
             bt_decode_header(reply+72,((clk+2)>>1)&63,c->local.uap,&hdr,&checked,NULL);
@@ -920,7 +960,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                 }
                 else{voice_types[hdr.type&15]++;voice_ack+=hdr.arqn;voice_miss=0;}
             }
-            ok++;miss=0;
+            ok++;miss=0;heard_tick=tick;
             uint8_t llid=0;
             size_t size=0;
             bool crc=false;
@@ -990,7 +1030,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             if(s->phase==SSP_CHECK_ACK || s->phase==SSP_CHECK)
                 pair_observe(&stats,k,n!=0,lm.delivered,NULL,lm.last,0,0,0);
             if(++miss>peak_loss){peak_loss=miss;loss_at=k-miss+1;}
-            if(miss>=LINK_LOSS)done=true;
+            if(tick-heard_tick>=LOSS_TICKS)done=true;
         }
         if(lm.step<LM_ACCEPTED && ++lm.wait>=LINK_LOSS)done=true;
         unsigned us=(unsigned)((sdr_cycles64()-at)/240);
@@ -1208,7 +1248,8 @@ static void connect_trial(void) {
         unsigned width=id_only?68:(state==BR_POLL?126:276);
         rc=esp_sdr_rx_capture_at(ESP_SDR_RATE_16MSPS,(width+22)*16,&b,at+615*240,650,&armed);
         if(rc)break;
-        bool good=armed<=at+625*240 && br_scheduled_rx(b.words,b.count,20,expect,width,packet,sizeof(packet));
+        bool good=armed<=at+625*240 && read_reply(RX_PAGE,&b,expect,width,packet,sizeof(packet),NULL);
+        rx_count[RX_PAGE].n++;rx_count[RX_PAGE].filtered+=good;
         struct br_rx response={c.elapsed+2+half,plan.rx[half],packet,width};
         if(good && !id_only){
             struct bt_header h;
@@ -1232,6 +1273,7 @@ static void connect_trial(void) {
     if(!rc && c.state==BR_NEEDS_SECURITY && c.response_ok)cadence(&c,start,my_id);
     P("RAW setup_us=%u missed=%d min_lead_us=%d nulls=%u types=%x requests=%u acked=%d\n",
       setup,missed,min_lead,nulls,types,requests,c.request_acked);
+    rx_report();
     P("RAW link rc=%d sent=%u id=%u ack=%u acl=%u feature=%d late=%u peak_us=%u state=%u\n",
       rc,sends,first,second,replies,c.response_ok,late,peak,(unsigned)c.state);
     if(c.response_ok)P("RAW peer sco=%d cvsd=%d esco=%d ssp=%d\n",
@@ -1240,6 +1282,7 @@ static void connect_trial(void) {
 }
 
 static bool command(char **w,int n){
+    if(n==1 && !strcmp(w[0],"compare") && ready && !used){compare_rx=true;P("RAW compare\n");return true;}
     if(n==1 && !strcmp(w[0],"wide") && ready && !used){
         lpf_wide=true;
         P("RAW wide rc=%d\n",esp_sdr_rx_set_lpf(0));
