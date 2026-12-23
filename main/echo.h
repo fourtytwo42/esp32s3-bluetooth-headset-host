@@ -6,6 +6,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
+#include "conceal.h"
 #include "talk_mix.h"
 enum {      // frames of 3.75 ms since the first inbound frame
     ECHO_CUE=133, ECHO_BEEP=80, ECHO_RECORD=240, ECHO_FRAMES=1067,
@@ -17,7 +18,7 @@ struct echo {
     bool ready;
     uint8_t (*block[ECHO_BLOCKS])[ECHO_BLOCK][30];      // 8 kHz, one byte per sample
     uint8_t got[(ECHO_FRAMES+7)/8];
-    int16_t last;
+    struct conceal plc;
     unsigned stored[ECHO_ROUNDS],played[ECHO_ROUNDS];
 };
 static inline bool echo_beep(unsigned frame){
@@ -60,13 +61,14 @@ static inline void echo_generate(struct echo *e,unsigned frame,int16_t *pcm){
     memset(pcm,0,30*sizeof *pcm);
     if(!e->ready || frame>=ECHO_ROUND*ECHO_ROUNDS)return;
     const unsigned round=frame%ECHO_ROUND,at=round-ECHO_PLAY;
-    if(round<ECHO_CUE){memset(e->got,0,sizeof e->got);e->last=0;return;}
+    if(round<ECHO_CUE){memset(e->got,0,sizeof e->got);memset(&e->plc,0,sizeof e->plc);return;}
     if(echo_beep(frame)){for(unsigned i=0;i<30;i++)pcm[i]=mix_triangle(frame*30+i,8);return;}
     if(at>=ECHO_FRAMES)return;
-    if(e->got[at/8]>>at%8&1){
+    const bool good=e->got[at/8]>>at%8&1;
+    if(good){
         const uint8_t *from=(*e->block[at/ECHO_BLOCK])[at%ECHO_BLOCK];
         for(unsigned i=0;i<30;i++)pcm[i]=echo_unpack(from[i]);
         e->played[frame/ECHO_ROUND]++;
-    }else for(unsigned i=0;i<30;i++)pcm[i]=e->last*(int)(29-i)/30;     // fade a lost frame without a click
-    e->last=pcm[29];
+    }
+    conceal_frame(&e->plc,good,pcm);
 }

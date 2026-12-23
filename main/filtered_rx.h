@@ -47,9 +47,10 @@ static inline void br_filter(const int32_t *x,int32_t *y,unsigned n){
         a=b;b=c;c=d;d=e;
     }
 }
-// Same contract as br_timed_rx, on averaged samples.
+// Same contract as br_timed_rx, on averaged samples. HV3 has no error check, so
+// weak counts the bits after the access code that were close to the threshold.
 static inline bool br_filtered_rx(const struct br_iq *d,unsigned slack,
-            const uint8_t *expected,unsigned n,uint8_t *out,size_t capacity,unsigned *sample){
+            const uint8_t *expected,unsigned n,uint8_t *out,size_t capacity,unsigned *sample,unsigned *weak){
     enum {SPAN=(68+144+1)*4+4};
     static int32_t fi[SPAN],fq[SPAN],cross[SPAN];
     if(!d || !expected || !out || n<68 || n>400 || slack>144 || capacity<n ||
@@ -62,7 +63,7 @@ static inline bool br_filtered_rx(const struct br_iq *d,unsigned slack,
     for(unsigned k=0;k<64;k++){sync|=(uint64_t)(expected[4+k]&1)<<k;ones+=expected[4+k]&1;}
     if(!ones || ones==64)return false;
     int64_t best=0;
-    int mean=0,match=-1;
+    int mean=0,match=-1,swing=0;
     for(unsigned ph=0;ph<4;ph++){
         uint64_t window=0;
         for(unsigned k=4;k<68+slack;k++){
@@ -77,20 +78,25 @@ static inline bool br_filtered_rx(const struct br_iq *d,unsigned slack,
                 best=high-low;match=4*(k-67)+ph;
                 // Halfway between the two tones, whatever the balance of the sync word.
                 mean=(int)((high/(int)ones+low/(int)(64-ones))/2);
+                swing=(int)((high/(int)ones-low/(int)(64-ones))/2);
             }
         }
     }
     if(match<0)return false;
     if(sample)*sample=4*match+2*BR_LAG-3;
     memcpy(out,expected,68);
+    unsigned near=0;
     for(unsigned j=68;j<n;j++){
         const unsigned g=match+4*j;
         const int32_t *i=d->i+g-2,*q=d->q+g-2;      // g is past the access code
         const int a=(i[0]+i[4]+3*(i[1]+i[3])+4*i[2])>>3,b=(q[0]+q[4]+3*(q[1]+q[3])+4*q[2])>>3;
         i+=BR_LAG;q+=BR_LAG;
         const int x=(i[0]+i[4]+3*(i[1]+i[3])+4*i[2])>>3,y=(q[0]+q[4]+3*(q[1]+q[3])+4*q[2])>>3;
-        out[j]=a*y-b*x>mean;
+        const int v=a*y-b*x-mean;
+        out[j]=v>0;
+        near+=(v<0?-v:v)<swing/3;
     }
+    if(weak)*weak=near;
     return true;
 }
 #pragma GCC pop_options

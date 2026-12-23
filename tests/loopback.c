@@ -183,9 +183,9 @@ static void filtered_test(void){
             }
             unsigned pos=0;
             assert(br_average(adc,8960,4*(144+n)+4,&d));
-            assert(!br_filtered_rx(&d,144,wrong,n,decoded,sizeof decoded,&pos));
-            assert(!br_filtered_rx(&d,144,id,n,decoded,n-1,&pos));
-            bool ok=br_filtered_rx(&d,144,id,n,decoded,sizeof decoded,&pos);
+            assert(!br_filtered_rx(&d,144,wrong,n,decoded,sizeof decoded,&pos,NULL));
+            assert(!br_filtered_rx(&d,144,id,n,decoded,n-1,&pos,NULL));
+            bool ok=br_filtered_rx(&d,144,id,n,decoded,sizeof decoded,&pos,NULL);
             if(!noisy){assert(ok && !memcmp(decoded,bits,n));continue;}
             filtered+=ok;
             if(ok)for(unsigned j=68;j<n;j++)wrong_bits+=decoded[j]!=bits[j];

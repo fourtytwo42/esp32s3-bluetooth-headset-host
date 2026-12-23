@@ -15,6 +15,8 @@ struct sco_event {
     uint8_t kind,flags,type,lt;
     uint8_t head,tail,noise;    // clipped average ADC magnitudes
     uint8_t begin,end;          // strongest burst, in 8 us bins. Equal if absent
+    uint8_t weak;               // uncertain bits in the reply
+    int8_t offset;              // carrier of that burst from the tuned channel, 100 kHz units
 };
 struct sco_trace {
     unsigned count,dropped;

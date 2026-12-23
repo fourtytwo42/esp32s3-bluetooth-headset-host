@@ -26,6 +26,7 @@
 #include "channel_map.h"
 #include "short_eir.h"
 #include <strings.h>
+#include <math.h>
 #include <errno.h>
 #include <stdlib.h>
 #include "lab_shell.h"
@@ -316,6 +317,31 @@ static void trace_window(struct sco_event *e,const uint32_t *iq,unsigned words){
     }
     sco_edges(bin,n,2*quiet+6,&e->begin,&e->end);
 }
+// A transmitter much stronger than the headset: when it starts and stops in this
+// window, and how far from the tuned channel it is. usual is 16 times the headset's level.
+static void trace_strong(struct sco_event *e,const uint32_t *iq,unsigned words,unsigned usual){
+    uint16_t bin[70];
+    if(words<sizeof bin/sizeof *bin*128 || !usual)return;
+    for(unsigned i=0;i<70;i++){
+        unsigned sum=0;
+        for(unsigned j=0;j<8;j++){
+            const uint32_t v=iq[i*128+j*16+5];
+            const int x=bt_rx_word_i(v),y=bt_rx_word_q(v);
+            sum+=(x<0?-x:x)+(y<0?-y:y);
+        }
+        bin[i]=sum/8;
+    }
+    sco_edges(bin,70,usual*5/32,&e->begin,&e->end);
+    if(e->end<=e->begin+2)return;
+    // Mean phase step at 16 MS/s, over the middle of the burst.
+    int64_t re=0,im=0;
+    const uint32_t *p=iq+(e->begin+1)*128;
+    for(unsigned n=1;n<256;n++){
+        const int a=bt_rx_word_i(p[n-1]),b=bt_rx_word_q(p[n-1]),c=bt_rx_word_i(p[n]),d=bt_rx_word_q(p[n]);
+        re+=a*c+b*d;im+=a*d-b*c;
+    }
+    e->offset=(int8_t)(atan2f((float)im,(float)re)*(160/6.2831853f));
+}
 // Printed after the radio stops. Raw rows can expose the hop sequence, so
 // keep the complete console output private. The tables are safe to publish.
 static void print_trace(unsigned anchor){
@@ -338,8 +364,8 @@ static void print_trace(unsigned anchor){
     }
     for(unsigned i=0;i<trace.count;i++){
         const struct sco_event *e=&trace.event[i];
-        P("T %u %u %u %u %u %x %u %u %u %u %u %u %u\n",(unsigned)e->tick,e->sample,e->channel,e->slot,
-          e->kind,e->flags,e->type,e->lt,e->head,e->tail,e->noise,e->begin,e->end);
+        P("T %u %u %u %u %u %x %u %u %u %u %u %u %u %u %d\n",(unsigned)e->tick,e->sample,e->channel,e->slot,
+          e->kind,e->flags,e->type,e->lt,e->head,e->tail,e->noise,e->begin,e->end,e->weak,e->offset);
         if(i%64==63)sdr_sleep_ms(20);
     }
 }
@@ -430,6 +456,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     struct pair_stats stats={0};
     unsigned filtered=0,filter_us=0,filter_peak=0,delayed=0,too_late=0,astray=0;
     int start_min=0,start_max=0;
+    unsigned usual=0,weak_n[10]={0},weak_found[10]={0},weak_clean[10]={0},weak_bits[10]={0};
     bool was_parked=false;
     for(unsigned k=1;k<=limit+33;k++){
         // While waiting for the peer's SSP work, use a 15 ms interval.
@@ -788,7 +815,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         if(rc)break;
         struct bt_header hdr;
         bool checked=false;
-        unsigned sample=0;
+        unsigned sample=0,weak=0;
         bool hit=false;
         if(diagnostic && h.type==voice_type && armed>at+625*240)too_late++;
         if(armed<=at+625*240){
@@ -802,7 +829,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                 const unsigned first=USUAL>delay+SIDE?USUAL-delay-SIDE:0;
                 if(delay>4)delayed++;
                 hit=br_average(b.words+first*16,b.count-first*16,4*(2*SIDE+width)+4,&rx_iq) &&
-                    br_filtered_rx(&rx_iq,2*SIDE,ac,width,reply,sizeof(reply),&sample);
+                    br_filtered_rx(&rx_iq,2*SIDE,ac,width,reply,sizeof(reply),&sample,&weak);
                 if(hit){
                     const int start=(int)(sample/16)-SIDE;
                     if(first){if(start<start_min)start_min=start;if(start>start_max)start_max=start;}
@@ -832,7 +859,10 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             .type=checked?hdr.type:0,.lt=checked?hdr.lt_addr:0,
             .head=sco_clip(br_magnitude(b.words,72)),.tail=sco_clip(br_magnitude(b.words,260)),
             .noise=sco_clip(br_magnitude(b.words,480))};
+            event.weak=sco_clip(weak);
             if(event.kind==SCO_EV_VOICE && !talk_trial)trace_window(&event,b.words,b.count);
+            else if(event.kind==SCO_EV_VOICE && trace.count<SCO_TRACE_MAX)trace_strong(&event,b.words,b.count,usual);
+            if(checked && hdr.type==voice_type)usual=usual?(15*usual+16*event.head)/16:16*event.head;
             sco_trace_add(&trace,&event);
             // Before voice, silence is often the headset's choice, but it hits all channels alike.
             if(adapted && !ack_slot && h.type==voice_type){
@@ -879,7 +909,14 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             bool crc=false;
             if(lm.sco_active && hdr.type==voice_type){
                 if(lm.extended_voice && !ev_slot)done=true;
-                else if(!sco_level(&stats_sco,sec,(clk+2)&0xfffffff,c->local.uap,reply+126))done=true;
+                else{
+                    const unsigned clean=stats_sco.air_clean,frames=stats_sco.air_frames,bits=stats_sco.air_bits;
+                    if(!sco_level(&stats_sco,sec,(clk+2)&0xfffffff,c->local.uap,reply+126))done=true;
+                    unsigned g=0;
+                    while(g<9 && weak>>g)g++;
+                    weak_n[g]++;weak_clean[g]+=stats_sco.air_clean-clean;
+                    weak_found[g]+=stats_sco.air_frames-frames;weak_bits[g]+=stats_sco.air_bits-bits;
+                }
                 hdr.type=BT_TYPE_NULL;
             }else if(ev_slot){
                 if(hdr.type!=BT_TYPE_NULL)done=true;
@@ -974,6 +1011,8 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         echo.played[0],echo.played[1],ECHO_FRAMES);
     if(filtered)P("RAW FILTER decodes=%u avg_us=%u peak_us=%u delayed=%u too_late=%u start_us=%d..%d astray=%u\n",
         filtered,filter_us/filtered,filter_peak,delayed,too_late,start_min,start_max,astray);
+    if(filtered)for(unsigned g=0;g<10;g++)if(weak_n[g])
+        P("RAW WEAK below=%u n=%u known=%u clean=%u wrong_bits=%u\n",1u<<g,weak_n[g],weak_found[g],weak_clean[g],weak_bits[g]);
     if(air)P("RAW AIR frames=%u clean=%u wrong_bits=%u filler=%u fixed_step=%d\n",
         stats_sco.air_frames,stats_sco.air_clean,stats_sco.air_bits,stats_sco.air_filler,air_fixed);
     bool stored=persist && proof->phase==AUTH_FINISHED && lm.issue!=7 && bond_commit(s);
