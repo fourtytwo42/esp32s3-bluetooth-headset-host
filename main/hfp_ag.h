@@ -10,6 +10,7 @@ struct hfp_ag {
     bool negotiate,cvsd,selecting,selected;
     bool local_call,hangup;
     uint8_t call_step;
+    uint8_t requests;
     uint16_t hf_features;
     uint8_t speaker,mic,used;
     char line[96];

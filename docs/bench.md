@@ -64,6 +64,13 @@ the test. A responsive HV3 link can continue through both quiet tones
 even without inbound audio. HV3 has no voice payload acknowledgement.
 Keep the headset off your ears. The test ends after at most 640 frames.
 
+If direct paging repeatedly times out but the saved headset is discoverable,
+`scofresh` obtains a new clock estimate and runs the same authenticated test.
+It cannot replace the bond. After codec selection the hexadecimal
+`request_mask` records command families only. Bits 0 through 5 indicate
+speaker gain, microphone gain, call list, codec connection, hangup and
+other commands, respectively. No AT arguments are printed.
+
 The `RAW RF` groups cover control (0), eSCO polls (1), audio attempts
 (2) and passive observation (3). The `ctl` counters cover warmup, the
 observation interval, other active exchanges and teardown. The

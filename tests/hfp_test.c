@@ -53,8 +53,10 @@ int main(void){
     a.selecting=true;
     const uint8_t reply[]="AT+BCS=2\rAT+BCS=1\r";
     assert(ag_feed(&a,reply,sizeof reply-1,collect,&c) && c.error==6 && a.selected && !a.selecting);
+    const uint8_t gain[]="AT+VGS=4\rAT+VGM=3\r";
+    assert(ag_feed(&a,gain,sizeof gain-1,collect,&c) && a.requests==3);
     ag_close(&a);
-    assert(!a.negotiate && !a.cvsd && !a.selected);
+    assert(!a.negotiate && !a.cvsd && !a.selected && !a.requests);
     assert(ag_open(&a,true,true,true));
     a.local_call=true;
     assert(!ag_local_event(&a,false,match,NULL));

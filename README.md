@@ -89,6 +89,7 @@ The current parser accepts a single name token up to 26 bytes.
 | `voice` | Request a short voice test on the bonded link. Keep the headset off your ears. |
 | `calltest` | Repeat the bonded test with simulated outgoing call indicators. No number is dialed. Keep the headset off your ears. |
 | `scotest` | Use the same simulated session on a bonded HV3-capable headset, with eSCO disabled. Keep the headset off your ears. |
+| `scofresh` | Refresh the saved peer's clock via inquiry before `scotest`. Requires a discoverable peer. Keep the headset off your ears. |
 
 Look for `stored=1` on pairing. Then use `reset`, `prepare`, `resume`.
 The useful control milestones are `encryption stage=6` and `hfp=5`.

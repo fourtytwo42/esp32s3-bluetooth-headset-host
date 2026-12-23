@@ -531,7 +531,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             i,n,m->head/n,m->tail/n,m->noise/n,m->strong,m->long_signal,m->sync,m->valid,m->early,m->late,m->first,m->last);
     }
     P("RAW SCO anchor=%u off_slot=%u call_events=%u ctl=%u/%u %u/%u %u/%u %u/%u\n",anchor,off_slot,call_events,ctrl_ok[0],ctrl_n[0],ctrl_ok[1],ctrl_n[1],ctrl_ok[2],ctrl_n[2],ctrl_ok[3],ctrl_n[3]);
-    P("RAW SCO control=%u cid=%u llid=%u/%u/%u/%u\n",first_control,first_cid,data_llid[0],data_llid[1],data_llid[2],data_llid[3]);
+    P("RAW SCO control=%u cid=%u llid=%u/%u/%u/%u request_mask=%x\n",first_control,first_cid,data_llid[0],data_llid[1],data_llid[2],data_llid[3],sd.rf.ag.requests);
     P("RAW SCO negotiate=%d cvsd=%d selecting=%d selected=%d\n",sd.rf.ag.negotiate,sd.rf.ag.cvsd,sd.rf.ag.selecting,sd.rf.ag.selected);
     P("RAW SCO echo=%d passive=%u/%u/%u voice=%u/%u/%u\n",sd.echo,listen_hits[0],listen_hits[1],listen_hits[2],listen_voice[0],listen_voice[1],listen_voice[2]);
     P("RAW SCO polls=%u/%u header_errors=%u acl_ack=%u data=%u removed=%u wait=%u\n",ev_poll_rx,ev_polls,ev_bad,acl_acks,post_data,lm.removed,remove_wait);
@@ -690,7 +690,8 @@ static void connect_trial(void) {
 }
 
 static bool run(char **w,int n){
-    if(n==1 && !strcmp(w[0],"refresh") && ready && !used && bond_known()){
+    if(n==1 && (!strcmp(w[0],"refresh") || !strcmp(w[0],"scofresh")) && ready && !used && bond_known()){
+        voice=calltest=scotest=!strcmp(w[0],"scofresh");
         used=resume=refresh=true;
         probe(0,NULL);
         pairing_end();

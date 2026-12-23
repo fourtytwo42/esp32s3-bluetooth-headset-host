@@ -40,6 +40,11 @@ bool ag_local_event(struct hfp_ag *a,bool end,ag_emit emit,void *ctx){
 static const char *command(struct hfp_ag *a){
     const char *s=a->line;
     unsigned v;
+    // Only count known command classes after codec confirmation. No arguments or AT text in logs.
+    if(a->selected){
+        a->requests|=!strncmp(s,"AT+VGS=",7)?1:!strncmp(s,"AT+VGM=",7)?2:
+            !strcmp(s,"AT+CLCC")?4:!strcmp(s,"AT+BCC")?8:!strcmp(s,"AT+CHUP")?16:32;
+    }
     if(!strcmp(s,"AT"))return OK;
     if(!strncmp(s,"AT+BRSF=",8) && decimal(s+8,65535,&v)){
         a->hf_features=v;
