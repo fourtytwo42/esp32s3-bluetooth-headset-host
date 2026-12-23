@@ -39,3 +39,9 @@ bool br_predict_fhs(const struct br_central *c,unsigned half,struct br_round *r)
 // 'sent' must be false if the radio could not be granted for this round.
 bool br_finish(struct br_central *c,bool sent,const struct br_rx *rx);
 void br_cancel(struct br_central *c);
+// Leave Wi-Fi 20 ms in every 86.25 while nobody has answered. Peers listen every 1.28 s or
+// 2.56 s. A period of 80 ms divides both, so one pause over a peer's window covered them all.
+static inline bool br_page_pause(uint32_t elapsed){return elapsed%276>=212;}
+// With one ID per slot pair, half a train per 10 ms. Swap the halves every 2.56 s, so that a
+// window that missed its frequency gets the other half when the same train comes round.
+static inline unsigned br_page_half(uint32_t elapsed){return ((elapsed>>5)^(elapsed>>13))&1;}

@@ -1203,8 +1203,7 @@ static void connect_trial(void) {
         enum br_state state=c.state;
         bool page=state==BR_PAGE;
         if(page && esp_sdr_share_active()){
-            // Leave Wi-Fi 20 ms in every 80 while nobody has answered.
-            if((c.elapsed>>6)%4==3){
+            if(br_page_pause(c.elapsed)){
                 esp_sdr_share_give();
                 while(sdr_cycles64()<start+(uint64_t)c.elapsed*75000){}
                 br_finish(&c,false,NULL);
@@ -1215,7 +1214,7 @@ static void connect_trial(void) {
         bool id_only=page || state==BR_FHS;
         // One ID per slot pair. Select alternating halves of the frequency
         // train but send at the first opportunity, leaving time for FHS.
-        unsigned half=page?((c.elapsed>>5)&1):0;
+        unsigned half=page?br_page_half(c.elapsed):0;
         uint64_t at=start+(uint64_t)c.elapsed*75000;
         struct bt_tx_report t={0};
         if(bt_tx_stage(plan.bits,plan.length,2402+plan.tx[half],&t)){

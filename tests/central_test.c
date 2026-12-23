@@ -214,7 +214,7 @@ static void focused(void) {
         for(unsigned j=0;j<4096;j++){       // 5.12 s
             assert(br_plan(&c,&r));
             const uint8_t listen=bt_hop_page_scan(a,peer_clock+c.elapsed);
-            const unsigned half=(c.elapsed>>5)&1;
+            const unsigned half=br_page_half(c.elapsed);
             gap++;
             if(r.tx[half]==listen){
                 found++;gap=0;
@@ -235,9 +235,40 @@ static void focused(void) {
     printf("Focused paging: at most %u, %u and %u other rounds before the right channel, clock 1.28 s off, right, 1.28 s off\n",
         worst[0],worst[1],worst[2]);
 }
+// Peers listen for 11.25 ms at a fixed interval. Whatever the phase, the pauses for Wi-Fi
+// may cover one window but not three in a row, and the clock is known.
+static void paused(void) {
+    struct bt_fhs local={.lap=0x140883,.uap=0x15},peer={.lap=0x233445,.uap=0x41,.sr=1};
+    const uint32_t a=((peer.uap&15u)<<24)|peer.lap;
+    for(uint32_t interval=2048;interval<=8192;interval*=2){
+        unsigned worst=0,first=0,trials=0;
+        for(uint32_t phase=0;phase<interval;phase+=28){
+            struct br_central c;
+            struct br_round r;
+            assert(br_page(&c,&local,&peer,0,1234*4,32768));
+            c.focus=true;
+            unsigned windows=0,hit=0;
+            while(!hit && windows<8){
+                assert(br_plan(&c,&r));
+                const uint32_t at=(c.elapsed+interval-phase)%interval;
+                if(at<36 && !br_page_pause(c.elapsed) &&
+                   r.tx[br_page_half(c.elapsed)]==bt_hop_page_scan(a,1234*4+c.elapsed))hit=1;
+                if(at>=36 && at<40)windows++;
+                assert(!br_finish(&c,false,NULL));
+            }
+            trials++;first+=hit && !windows;
+            if(windows>worst)worst=windows;
+        }
+        printf("Paging beside Wi-Fi, peer listens every %u ms: %u%% reached at once, at most %u windows missed\n",
+            (unsigned)(interval*5/16),100*first/trials,worst);
+        fflush(stdout);
+        assert(worst<=2);
+    }
+}
 int main(void) {
     failures();
     focused();
+    paused();
     predictions();
     unsigned passed=0;
     for(unsigned phase=0;phase<32;phase++) for(unsigned drop=0;drop<=3;drop++)
