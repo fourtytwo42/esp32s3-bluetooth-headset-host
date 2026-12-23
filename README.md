@@ -21,6 +21,8 @@ radio development project for a dedicated bench board.
 These observations came from the development hardware. The generic port
 removes board-specific power control and uses its own partition table.
 See [bench notes](docs/bench.md) for measurements and open questions.
+The [engineering handover](docs/agent-handoff.md) describes the next tests
+and the plan for hands-free and playback-only devices.
 
 ## Build and test
 
