@@ -24,6 +24,7 @@ struct lm_setup {
     uint8_t queued[17],length;
     unsigned names,ext_requests,tables,power_requests;
     uint8_t max_slots;
+    uint8_t power,power_min,power_max;  // transmit steps. Equal limits mean fixed power.
     uint8_t user_llid;
     uint8_t ext_issue;
 #ifdef BRLAB_SSP_TRIAL
@@ -94,6 +95,7 @@ static inline void lm_rx(struct lm_setup *l,const struct bt_header *h,
     if((h->type==BT_TYPE_DM1 || h->type==BT_TYPE_DH1) && l->last==h->seqn){l->ack=1;return;}
     if(!n || !p){l->ack=0;return;}
     l->ack=0;
+    bool silent=false;      // handled, with nothing to send back
     // Before host setup, hold the peer's next PDU until ours is acknowledged.
     if(l->step<LM_ACCEPTED && !l->delivered)return;
     if(l->delivered && (l->step==LM_EXT1 || l->step==LM_EXT2) &&
@@ -110,9 +112,12 @@ static inline void lm_rx(struct lm_setup *l,const struct bt_header *h,
     }else if(((l->step==LM_ACCEPTED && n==2) || (l->step<LM_ACCEPTED && n<=2)) &&
              ((p[0]>>1)==31 || (p[0]>>1)==32)){
         if(!l->delivered)return;
-        // Fixed transmitter. No change of power or regulatory limits.
-        l->queued[0]=p[0]+4;
-        l->length=1;
+        // One step per request, within the limits the caller set. Only a
+        // request past a limit needs a reply: LMP_max_power or LMP_min_power.
+        bool up=(p[0]>>1)==31;
+        if(up && l->power<l->power_max){l->power++;silent=true;}
+        else if(!up && l->power>l->power_min){l->power--;silent=true;}
+        else{l->queued[0]=p[0]+4;l->length=1;}
         l->power_requests++;
     }else if(l->step==LM_ACCEPTED && l->delivered && n==3 && p[0]==255 && p[1]==11){
         // The modem can only send Basic Rate GFSK packets. Acknowledge
@@ -210,5 +215,5 @@ static inline void lm_rx(struct lm_setup *l,const struct bt_header *h,
     l->last=h->seqn;
     l->ack=1;
     l->wait=0;
-    l->delivered=l->step==LM_ACCEPTED && !l->length;
+    l->delivered=silent || (l->step==LM_ACCEPTED && !l->length);
 }

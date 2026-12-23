@@ -35,8 +35,10 @@ static bool voice,calltest,scotest;
 static int gain=30;
 static unsigned discovery_level;
 // Only explicit SCO trials use this low RF step. PCM and HFP volume are unchanged.
-enum { SCO_RF_STEP=3 };
-static int expected_step(void){return scotest?SCO_RF_STEP:0;}
+// Voice starts at step 3. The headset can ask for more, up to the driver's cap of 8.
+enum { SCO_RF_STEP=3, SCO_RF_STEP_MAX=8 };
+static int sco_step=SCO_RF_STEP;
+static int expected_step(void){return scotest?sco_step:0;}
 static bool select_sco_power(void){
     return !bt_tx_set_power(expected_step()) && bt_tx_get_power()==expected_step();
 }
@@ -330,6 +332,9 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     uint8_t bits[400],reply[382],data[27];
     struct lm_setup lm;
     lm_start(&lm,c->remote_features[7]&128,c->remote_seq);
+    lm.power=expected_step();
+    lm.power_min=lm.power_max=lm.power;
+    if(scotest)lm.power_max=SCO_RF_STEP_MAX;
     struct ssp *s=pairing_session();
     s->local_auth=persist?2:0;
     struct br_proof *proof=auth_session();
@@ -596,6 +601,10 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             br_measure(&windows[3],probe.words,probe.count,hit,sample,valid);
             continue;
         }
+        if(scotest && lm.power!=sco_step){
+            sco_step=lm.power;
+            if(!select_sco_power()){rc=-50;break;}
+        }
         size_t n=lm_request(&lm,data);
         if(close){data[0]=7<<1;data[1]=proof->phase==AUTH_FAILED?5:0x13;n=2;}
         struct bt_header h={.lt_addr=1,.type=n?BT_TYPE_DM1:BT_TYPE_POLL,
@@ -809,7 +818,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     esp_sdr_share_give();
     wifi_mark(1);
     print_trace(anchor);
-    P("RAW late_tx=%u slowest_begin_us=%u\n",late_tx,slowest_begin);
+    P("RAW late_tx=%u slowest_begin_us=%u tx_step=%u\n",late_tx,slowest_begin,lm.power);
     if(talk_trial){
         P("RAW TALK late_tx=%u started_ms=%u rx=%u of %u\n",late_tx,stats_sco.first_rx*15/4,stats_sco.received,
           stats_sco.received?stats_sco.sent-stats_sco.first_rx+1:0);

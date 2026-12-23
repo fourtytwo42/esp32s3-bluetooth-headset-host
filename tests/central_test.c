@@ -80,6 +80,24 @@ static void setup_tests(void) {
     lm_rx(&m,&h,page,12);
     assert(m.step==LM_CONNECT && m.ack && m.power_requests==1);
     assert(lm_request(&m,b)==1 && b[0]==(51<<1));
+    // With steps left, a request moves one step and needs no reply. Only the limits answer.
+    lm_start(&m,false,1);
+    m.power=3;m.power_min=3;m.power_max=4;
+    uint8_t down[1]={32<<1};
+    h=(struct bt_header){.lt_addr=1,.type=BT_TYPE_DM1,.arqn=1,.seqn=0};
+    lm_rx(&m,&h,up,1);
+    assert(m.power==4 && m.ack && !lm_request(&m,b));
+    lm_rx(&m,&h,up,1);                          // a retransmission is not a second request
+    assert(m.power==4 && !lm_request(&m,b));
+    h.seqn=1;
+    lm_rx(&m,&h,up,1);
+    assert(m.power==4 && m.ack && lm_request(&m,b)==1 && b[0]==(33<<1));
+    m.delivered=true;m.length=0;h.seqn=0;
+    lm_rx(&m,&h,down,1);
+    assert(m.power==3 && m.ack && !lm_request(&m,b));
+    h.seqn=1;
+    lm_rx(&m,&h,down,1);
+    assert(m.power==3 && lm_request(&m,b)==1 && b[0]==(34<<1));
     puts("BR extended features, host accept, rejection and duplicate tests passed");
 }
 static void failures(void) {
