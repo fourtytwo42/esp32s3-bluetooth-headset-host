@@ -4,6 +4,39 @@ One T10 headset was tested with the original ESP32-S3 development build.
 The numbers describe short trials. Wi-Fi was off except where a section
 says otherwise. They do not establish compatibility with other devices.
 
+## A headset call with Wi-Fi connected
+
+One `freshtalk` run on the T10, with a 64 kbit/s echo stream and pings over
+Wi-Fi throughout.
+
+| Measure | Result |
+| --- | --- |
+| Incoming HV3 | Started 3.9 s after the first outgoing frame. 2,430 of 5,601 intervals (43%) over 21 s. |
+| First 1,200 voice intervals | 92% had the headset's access code. The Wi-Fi-off run had 88%. |
+| Wi-Fi | No disconnection. 543 of 552 pings returned, 6 ms average, 101 ms slowest. Slowest echo 62 ms. |
+| Late transmit slots | 7, each costing one exchange |
+| Removal | Orderly |
+| Listener | Heard three high and two low tones, all that were sent, with static |
+
+Reception fell suddenly about 7 s after voice began. The received level
+dropped while the noise level did not, so the path got worse. The cause of
+that is unknown.
+
+Two earlier attempts ended during setup because a single late transmit was
+treated as fatal. Wi-Fi work on the other core probably delays the setup code.
+Such an exchange is now skipped and tried again.
+
+**The static is unexplained.** The headset sent `LMP_INCR_POWER_REQ` 7 times
+in this call and 10 times in the earlier Wi-Fi-off one. The central answered
+that it was at maximum power while at step 3 of its 0 to 8 range. It now moves
+one step per request and stays within that range. **This change has passed host
+tests only.** HV3 has no error correction, so a weak signal is a plausible
+cause.
+
+Before its audio opens, the headset answers about ten polls in a row and then
+misses about six, every 60 ms. This happens on all channels, with Wi-Fi on or
+off. It looks like the headset's own schedule and is not a measure of loss.
+
 ## Sharing the radio with Wi-Fi
 
 **No headset took part in these runs.** The board joined a 2.4 GHz network

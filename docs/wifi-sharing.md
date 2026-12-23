@@ -2,9 +2,9 @@
 
 This lab can keep an ESP-IDF Wi-Fi station connected while its software
 Bluetooth Classic controller uses the same radio. **The sharing layer is
-experimental.** It has been measured on a voice schedule without a headset.
-A headset call with Wi-Fi on is untested. See the
-[measurements](bench.md#sharing-the-radio-with-wi-fi).
+experimental.** One headset call has completed with Wi-Fi connected, with
+audible static. See the [call](bench.md#a-headset-call-with-wi-fi-connected) and the
+[throughput measurements](bench.md#sharing-the-radio-with-wi-fi).
 
 ## Try it
 
@@ -78,6 +78,10 @@ longer and would overrun a voice slot.
 `cadence()` in [app_main.c](../main/app_main.c) shows a complete encrypted
 link that takes and gives the radio around each exchange. `probe()` and
 `connect_trial()` show longer inquiry and paging bursts with gaps for Wi-Fi.
+
+Wi-Fi on the other core can delay your transmit setup past its start time. The
+send call then returns `-ETIME` and nothing goes out. Treat it as a missed
+slot and retry the same data.
 
 ## Limits
 

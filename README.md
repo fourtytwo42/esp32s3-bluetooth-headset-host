@@ -7,10 +7,9 @@ USB carries console commands and counters. No PC Bluetooth stack, phone,
 cloud service, or companion application is required.
 
 **Status.** Two-way voice packets flow between the board and one test
-headset with Wi-Fi off. The listener heard the test tones with crackle, and
-nobody has judged speech yet. Wi-Fi stays connected while the radio is
-retuned on a voice schedule, but **a headset call with Wi-Fi on has not been
-tested**. This is a radio development project for a dedicated bench board.
+headset, with Wi-Fi off and, in one call so far, with Wi-Fi connected. The
+listener heard all five test tones in that call, **with static**. Nobody has
+judged speech yet. This is a radio development project for a dedicated bench board.
 
 | Layer | Bench observation |
 | --- | --- |
@@ -19,7 +18,7 @@ tested**. This is a radio development project for a dedicated bench board.
 | SDP and RFCOMM | Discovered the HFP channel dynamically and exchanged AT commands |
 | SCO voice (HV3) | 4,417 of 5,601 incoming packets (79%) over 21 s, starting about 6 s after setup. Tones audible with crackle. |
 | eSCO (EV3) | Headset accepted setup. No valid incoming voice packets. |
-| Wi-Fi sharing | Station stayed connected during voice-timed radio use with no headset. A 64 kbit/s two-way stream kept up. Bulk transfers fell to about 0.4 to 0.5 Mbit/s. |
+| Wi-Fi sharing | Station stayed connected through a 28 s headset link. Voice reception was about 92% at first and fell when the signal weakened. Without a headset, bulk transfers fell to about 0.4 to 0.5 Mbit/s. |
 | Codec and payload tests | CVSD and encrypted voice frames pass synthetic loopback |
 
 These observations came from the development hardware. The generic port
