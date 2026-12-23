@@ -171,6 +171,37 @@ static void probe(uint32_t wanted_class,const char *wanted) {
 // Only the voice diagnostics can request a bounded encrypted synchronous test.
 static bool max_trial,hv2_trial,long_trial;
 static struct sco_trace trace;
+// A few late bursts, decimated to 4 MS/s. The console dump is private.
+enum { SNAP_MAX=12, SNAP_WORDS=2240, SNAP_STEP=4, LONG_WORDS=14400 };
+static uint32_t *snap;
+static struct { uint32_t tick; uint8_t channel,start; } snap_info[SNAP_MAX];
+static unsigned snap_count;
+static void trace_window(struct sco_event *e,const uint32_t *iq,unsigned words){
+    uint16_t bin[112];
+    unsigned n=words/128,quiet=65535;
+    if(n>112)n=112;
+    for(unsigned i=0;i<n;i++){
+        unsigned sum=0;
+        for(unsigned j=0;j<8;j++){
+            uint32_t v=iq[i*128+j*16+5];
+            int x=bt_rx_word_i(v),y=bt_rx_word_q(v);
+            sum+=(x<0?-x:x)+(y<0?-y:y);
+        }
+        bin[i]=sum/8;
+        if(bin[i]<quiet)quiet=bin[i];
+    }
+    sco_edges(bin,n,2*quiet+6,&e->begin,&e->end);
+    // The expected reply begins in bin seven. Keep other solid bursts.
+    if(snap && snap_count<SNAP_MAX && e->kind==SCO_EV_VOICE && !(e->flags&SCO_RX_VALID) &&
+       e->end>=e->begin+12 && (e->begin<5 || e->begin>9)){
+        unsigned from=e->begin>4?(e->begin-4)*128u:0;
+        if(from+SNAP_WORDS*SNAP_STEP>words)from=words-SNAP_WORDS*SNAP_STEP;
+        for(unsigned i=0;i<SNAP_WORDS;i++)snap[snap_count*SNAP_WORDS+i]=iq[from+i*SNAP_STEP];
+        snap_info[snap_count].tick=e->tick;
+        snap_info[snap_count].channel=e->channel;
+        snap_info[snap_count++].start=from/128;
+    }
+}
 // Printed after the radio stops. Raw rows can expose the hop sequence, so
 // keep the complete console output private. The tables are safe to publish.
 static void print_trace(unsigned anchor){
@@ -193,9 +224,21 @@ static void print_trace(unsigned anchor){
     }
     for(unsigned i=0;i<trace.count;i++){
         const struct sco_event *e=&trace.event[i];
-        P("T %u %u %u %u %u %x %u %u %u %u %u\n",(unsigned)e->tick,e->sample,e->channel,e->slot,
-          e->kind,e->flags,e->type,e->lt,e->head,e->tail,e->noise);
+        P("T %u %u %u %u %u %x %u %u %u %u %u %u %u\n",(unsigned)e->tick,e->sample,e->channel,e->slot,
+          e->kind,e->flags,e->type,e->lt,e->head,e->tail,e->noise,e->begin,e->end);
         if(i%64==63)sdr_sleep_ms(20);
+    }
+    for(unsigned k=0;k<snap_count;k++){
+        P("S %u %u %u %u\n",k,(unsigned)snap_info[k].tick,snap_info[k].channel,snap_info[k].start);
+        for(unsigned i=0;i<SNAP_WORDS;i+=16){
+            P("I");
+            for(unsigned j=0;j<16;j++){
+                uint32_t v=snap[k*SNAP_WORDS+i+j];
+                P("%03x%03x",(unsigned)bt_rx_word_i(v)&0xfff,(unsigned)bt_rx_word_q(v)&0xfff);
+            }
+            P("\n");
+        }
+        sdr_sleep_ms(20);
     }
 }
 static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac) {
@@ -224,6 +267,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     unsigned ev_polls=0,ev_poll_rx=0,ev_packets=0,ev_bad=0,first_ev=0;
     bool ev=!scotest && (c->remote_features[3]&128)!=0;
     unsigned anchor=0,off_slot=0,shift=0;
+    if(long_trial && !snap)snap=malloc(SNAP_MAX*SNAP_WORDS*sizeof *snap);
     bool afh_peer=(c->remote_features[4]&8)!=0,afh_ack=false,adapted=false;
     unsigned switch_tick=0,adapted_tx=0,adapted_rx=0;
     unsigned sco_init=0,accepted_tick=0,first_tick=0,last_tick=0,gaps=0;
@@ -518,7 +562,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         unsigned width=ev_slot?(stats_sco.short_ev?302:382):366;
         unsigned target=ev_slot?VOICE_ADDR:1;
         bool diagnostic=lm.sco_active;
-        rc=esp_sdr_rx_capture_at(ESP_SDR_RATE_16MSPS,diagnostic?8960:(width+22)*16,&b,
+        rc=esp_sdr_rx_capture_at(ESP_SDR_RATE_16MSPS,diagnostic?(long_trial && h.type==voice_type?LONG_WORDS:8960):(width+22)*16,&b,
                                  at+(diagnostic?569:615)*240,650,&armed);
         if(rc)break;
         struct bt_header hdr;
@@ -532,14 +576,18 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         }
         else empty++;
         if(diagnostic)br_measure(&windows[ack_slot?0:ev_poll?1:2],b.words,b.count,hit,sample,checked);
-        if(diagnostic)sco_trace_add(&trace,&(struct sco_event){
+        if(diagnostic){
+            struct sco_event event={
             .tick=tick,.sample=sample,.channel=freq-2402,.slot=(clk>>1)%6,
             .kind=(ack_slot || ev_poll)?SCO_EV_POLL:SCO_EV_VOICE,
             .flags=(hit?SCO_RX_SYNC:0)|(checked?SCO_RX_VALID:0)|
                    (checked && hdr.arqn?SCO_RX_ARQN:0)|(checked && hdr.seqn?SCO_RX_SEQN:0),
             .type=checked?hdr.type:0,.lt=checked?hdr.lt_addr:0,
             .head=sco_clip(br_magnitude(b.words,72)),.tail=sco_clip(br_magnitude(b.words,260)),
-            .noise=sco_clip(br_magnitude(b.words,480))});
+            .noise=sco_clip(br_magnitude(b.words,480))};
+            trace_window(&event,b.words,b.count);
+            sco_trace_add(&trace,&event);
+        }
         if(adapted){adapted_tx++;adapted_rx+=checked && hdr.lt_addr==target;}
         if(scotest && diagnostic){
             if(k==voice_start)ack_rx=checked && hdr.lt_addr==1;

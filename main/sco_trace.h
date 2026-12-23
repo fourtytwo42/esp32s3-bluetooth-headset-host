@@ -14,6 +14,7 @@ struct sco_event {
     uint8_t channel,slot;       // return channel, central's slot modulo six
     uint8_t kind,flags,type,lt;
     uint8_t head,tail,noise;    // clipped average ADC magnitudes
+    uint8_t begin,end;          // strongest burst, in 8 us bins. Equal if absent
 };
 struct sco_trace {
     unsigned count,dropped;
@@ -23,6 +24,20 @@ static inline uint8_t sco_clip(unsigned v){return v>255?255:v;}
 static inline void sco_trace_add(struct sco_trace *t,const struct sco_event *e){
     if(t->count<SCO_TRACE_MAX)t->event[t->count++]=*e;
     else t->dropped++;
+}
+// Edges of the longest burst in per-bin magnitudes. One weak bin may be a
+// phase artefact, so it doesn't split a burst. Bins are eight symbols long.
+static inline void sco_edges(const uint16_t *bin,unsigned n,unsigned threshold,
+                             uint8_t *begin,uint8_t *end){
+    unsigned from=0,last=0,best=0;
+    bool open=false;
+    *begin=*end=0;
+    for(unsigned i=0;i<n;i++){
+        if(bin[i]<=threshold)continue;
+        if(!open || i-last>2){from=i;open=true;}
+        last=i;
+        if(i+1-from>best){best=i+1-from;*begin=from;*end=i+1;}
+    }
 }
 // Extra slots added to the agreed offset. Six seconds in the negotiated
 // slot separate a slow audio start from a phase error. Then move real HV3

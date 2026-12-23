@@ -21,6 +21,16 @@ int main(void){
     assert(c[1][4].voice==1 && !c[1][4].dark && c[1][4].lengthy==1);
     sco_tabulate(&t,1,2,c);
     assert(c[1][2].n==1 && !c[1][4].n);
+    // A burst that starts late, with one weak bin, stays a single burst.
+    uint16_t bins[40];
+    uint8_t begin,end;
+    for(unsigned i=0;i<40;i++)bins[i]=i>=22 && i<38 && i!=30?25:6;
+    bins[3]=40;
+    sco_edges(bins,40,18,&begin,&end);
+    assert(begin==22 && end==38);
+    memset(bins,0,sizeof bins);
+    sco_edges(bins,40,18,&begin,&end);
+    assert(begin==end);
     for(unsigned i=0;i<SCO_TRACE_MAX+5;i++)sco_trace_add(&t,&(struct sco_event){.kind=9});
     assert(t.count==SCO_TRACE_MAX && t.dropped==8);
     puts("SCO trace checks passed");
