@@ -49,6 +49,16 @@ static inline unsigned talk_tone(unsigned frame){
     if(frame>=3200 && frame<3734)return (frame-3200)%267<107?16:0;
     return 0;
 }
+// A control poll replaces one outgoing HV3 frame, which is audible inside a
+// sound. Wait for silence, but let the headset deliver commands eventually.
+enum { POLL_GAP=128, POLL_LIMIT=1024 };
+static inline bool sco_poll_due(unsigned since,bool quiet){
+    return since>=(quiet?POLL_GAP:POLL_LIMIT);
+}
+// Silent now and for the next 30 ms.
+static inline bool talk_quiet(unsigned frame){
+    return !talk_tone(frame) && !talk_tone(frame+8);
+}
 // Extra slots added to the agreed offset. Six seconds in the negotiated
 // slot separate a slow audio start from a phase error. Then move real HV3
 // to both other even slots, and finish at the agreed one.

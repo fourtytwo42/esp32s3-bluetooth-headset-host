@@ -354,7 +354,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     unsigned acl_acks=0,post_data=0,remove_wait=0,remove_ack=0;
     unsigned ev_polls=0,ev_poll_rx=0,ev_packets=0,ev_bad=0,first_ev=0;
     bool ev=!scotest && (c->remote_features[3]&128)!=0;
-    unsigned anchor=0,off_slot=0,shift=0,next_poll=128,late_tx=0,late_run=0,slowest_begin=0;
+    unsigned anchor=0,off_slot=0,shift=0,last_poll=0,polls_in_sound=0,late_tx=0,late_begin=0,late_entry=0,late_sound=0,late_run=0,slowest_begin=0;
     bool afh_peer=(c->remote_features[4]&8)!=0,afh_ack=false,adapted=false;
     unsigned switch_tick=0,adapted_tx=0,adapted_rx=0;
     struct channel_plan plan={0};
@@ -425,9 +425,11 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                        !stats_sco.received && !voice_ack;
             observe=probe && (pos%4!=0);
             bool poll=probe?!observe:(pos<(scotest?1u:16u) || voice_miss>=3 || lm.removing || lm.length || sd.pending || sd.rf.used);
-            // HV3 replies carry no ACL-U. Give up one frame about twice a second
-            // so the headset can still deliver volume and call commands.
-            if(talk_trial && !poll && stats_sco.sent>=next_poll){poll=true;next_poll=stats_sco.sent+128;}
+            // HV3 replies carry no ACL-U. Give up a frame about twice a second, in
+            // silence, so the headset can still deliver volume and call commands.
+            bool quiet=!stats_sco.received || talk_quiet(stats_sco.sent-stats_sco.first_rx);
+            if(talk_trial && sco_poll_due(stats_sco.sent-last_poll,quiet))poll=true;
+            if(poll){last_poll=stats_sco.sent;polls_in_sound+=!quiet;}
             offset=observe?(pos%4-1)*4:(poll?0:4);
             if(hv2_trial){
                 uint32_t prev=c->start+c->elapsed-4+12*(k-1)+extra;
@@ -662,6 +664,8 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         if(!len || bt_tx_stage(bits,len,2402+channel,&t) ||
            t.power_step!=expected_step() || t.air_cycles>400*240){rc=-50;break;}
         uint32_t freq=2402+(adapted?channel:bt_hop_connection(addr,reply_hop_clock(clk,false)));
+        // Already past the start time here means the previous exchange ran long.
+        bool entry_late=sdr_cycles64()+(tx_lead(180)+(esp_sdr_share_active()?ESP_SDR_SHARE_GUARD_US:0))*240>at;
         if(esp_sdr_share_active()){
             while(sdr_cycles64()+(tx_lead(180)+ESP_SDR_SHARE_GUARD_US)*240<at){}
             esp_sdr_share_take();
@@ -673,7 +677,8 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         // A late slot costs one exchange. The peer saw nothing, and control PDUs stay queued.
         if(rc==-ETIME && (!t.t_begin_start || tx_skipped(rc,&t))){
             esp_sdr_share_give();
-            late_tx++;
+            late_tx++;late_entry+=entry_late;late_begin+=t.t_begin_start!=0;
+            late_sound+=lm.sco_active && stats_sco.received && !talk_quiet(stats_sco.sent-stats_sco.first_rx);
             if(k==voice_start)voice_start=0;    // the first voice exchange must carry the ACK
             if(++late_run<=64){rc=0;continue;}
             rc=-51;break;
@@ -851,7 +856,8 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     esp_sdr_share_give();
     wifi_mark(1);
     print_trace(anchor);
-    P("RAW late_tx=%u slowest_begin_us=%u tx_step=%u\n",late_tx,slowest_begin,lm.power);
+    P("RAW late_tx=%u entry=%u begun=%u in_sound=%u polls_in_sound=%u slowest_begin_us=%u tx_step=%u\n",
+      late_tx,late_entry,late_begin,late_sound,polls_in_sound,slowest_begin,lm.power);
     if(talk_trial){
         P("RAW TALK late_tx=%u started_ms=%u rx=%u of %u\n",late_tx,stats_sco.first_rx*15/4,stats_sco.received,
           stats_sco.received?stats_sco.sent-stats_sco.first_rx+1:0);

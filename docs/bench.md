@@ -59,9 +59,33 @@ replies per channel every 400 frames. It drops channels that do clearly worse
 than the better ones, keeps at least 24, and tries dropped ones again later.
 In a replay of the recorded trace with a similar rule, the kept channels had
 74 to 91% in the next stretch, against 57 to 60% for all channels. In the
-steady part of the first call it dropped nothing. **This has passed host tests
-and that replay only.** Look for `RAW MAP` lines, which list the reply
+steady part of the first call it dropped nothing. Look for `RAW MAP` lines, which list the reply
 percentage of each window and every announced map.
+
+### Third call: no static, one dropout per tone
+
+This `freshtalk` run had 4,777 of 5,601 intervals (85%), at power step 8 after
+14 requests. **The listener heard all five tones without static, each with a
+short dropout near its middle.**
+
+* Loss was even across channels, so this run says little about how much the
+  channel selection helps. One change was made, 15 s in, and dropped four
+  channels. Replies were 91, 89 and 91% in the next windows. The headset
+  followed the switch.
+* What removed the static is not separated. Power and reception both improved.
+* 50 transmit slots were late, about 1%. Wi-Fi stayed connected and returned
+  604 of 609 pings, 51 ms slowest, but one TCP echo took 7 s. Both are open.
+
+The central gave up one voice frame every 128 frames, about half a second, to
+poll for commands. Tones last 107 frames and start 267 frames apart. From the
+start frame of this call, those polls fall 54 to 87 frames into each tone,
+which fits the report. They now wait for silence, for at most 1,024 frames
+(3.8 s). **The new rule has passed host tests only.** `polls_in_sound` should
+be zero in the next call.
+
+In a host check of the encoder and decoder alone, a clean 1 kHz tone had 35 dB
+between tone and noise. One dropped frame in 128 cut that to 20 dB, and 1%
+random bit errors to 13 dB. The headset's own concealment is not modelled.
 
 Before its audio opens, the headset answers about ten polls in a row and then
 misses about six, every 60 ms. This happens on all channels, with Wi-Fi on or

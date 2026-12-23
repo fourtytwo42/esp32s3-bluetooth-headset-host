@@ -15,6 +15,20 @@ int main(void){
     unsigned high=0,low=0;
     for(unsigned i=0;i<TALK_FRAMES;i++){high+=talk_tone(i)==8;low+=talk_tone(i)==16;}
     assert(high==321 && low==214 && !talk_tone(0) && !talk_tone(2000) && !talk_tone(TALK_FRAMES-1));
+    // Control polls keep out of the tones, whatever frame the headset starts on.
+    for(unsigned first=0;first<POLL_GAP;first++){
+        unsigned last=0,polls=0;
+        for(unsigned sent=0;sent<first+TALK_FRAMES;sent++){
+            bool quiet=sent<first || talk_quiet(sent-first);
+            assert(sent-last<=2*POLL_GAP);
+            if(!sco_poll_due(sent-last,quiet))continue;
+            last=sent;polls++;
+            assert(sent<first || !talk_tone(sent-first));
+        }
+        assert(polls>=30);
+    }
+    // Sound without a pause still leaves a poll every few seconds.
+    assert(!sco_poll_due(POLL_LIMIT-1,false) && sco_poll_due(POLL_LIMIT,false));
     // A long signal without a decodable header must not look like silence.
     sco_trace_add(&t,&(struct sco_event){.kind=SCO_EV_VOICE,.slot=2,.flags=3|SCO_RX_ARQN,.type=0,.head=40,.tail=4,.noise=4});
     sco_trace_add(&t,&(struct sco_event){.kind=SCO_EV_VOICE,.slot=2,.flags=0,.head=40,.tail=40,.noise=4});

@@ -7,9 +7,9 @@ USB carries console commands and counters. No PC Bluetooth stack, phone,
 cloud service, or companion application is required.
 
 **Status.** Two-way voice packets flow between the board and one test
-headset, with Wi-Fi off and, in two calls so far, with Wi-Fi connected. The
-listener heard all five test tones in the first of those, **with static**.
-Skipping bad channels during a call is new and untested on a headset. Nobody
+headset, with Wi-Fi off and, in three calls so far, with Wi-Fi connected. In
+the latest one the listener heard all five test tones **without static, each
+with a short dropout**. A fix for the dropout is untested on a headset. Nobody
 has judged speech yet. This is a radio development project for a dedicated bench board.
 
 | Layer | Bench observation |

@@ -11,10 +11,10 @@ leave the main goal unfinished.
 > fault. The headset sends HV3 four to six seconds after accepting the
 > link. See [bench notes](bench.md#two-way-hv3-audio-on-the-t10). Use
 > `scotalk`, `freshtalk` or `repairtalk` for the two-way check. The
-> "First engineering task" below is complete. Open work is static
-> on received audio, intelligible speech, connection reliability, EV3 and
-> A2DP. Two calls have completed with Wi-Fi connected. Skipping bad
-> channels during a call has not been tried on a headset. See
+> "First engineering task" below is complete. Open work is dropouts
+> in sent audio, late transmit slots, intelligible speech, connection reliability, EV3 and
+> A2DP. Three calls have completed with Wi-Fi connected, the last
+> without static but with a short dropout in each tone. See
 > [Wi-Fi and Bluetooth](wifi-sharing.md). Statements below that Wi-Fi is
 > disabled describe the earlier trials.
 
