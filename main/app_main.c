@@ -263,7 +263,9 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     unsigned connected=0,bad=0,empty=0,unmatched=0,peak_loss=0;
     unsigned parks=0,slowest=0,least=3750,loss_at=0;
     unsigned arm_counts[2]={0},arm_good[2]={0},late_capture=0,other_header=0;
-    enum { MAX_ROUNDS=10000 };
+    // Fades of 45 ms are routine on this radio. Allow 1.5 s before hanging up.
+    // The specification default for link supervision is 20 s.
+    enum { MAX_ROUNDS=10000, LINK_LOSS=400 };
     unsigned block_loss[(MAX_ROUNDS+31)/32]={0};
     const unsigned limit=can_voice?(long_trial?MAX_ROUNDS:max_trial?1952:scotest?1280:1024):384;
     int32_t extra=0;
@@ -653,9 +655,9 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             if(s->phase==SSP_CHECK_ACK || s->phase==SSP_CHECK)
                 pair_observe(&stats,k,n!=0,lm.delivered,NULL,lm.last,0,0,0);
             if(++miss>peak_loss){peak_loss=miss;loss_at=k-miss+1;}
-            if(miss>=(long_trial && lm.sco_active?64u:12u))done=true;
+            if(miss>=LINK_LOSS)done=true;
         }
-        if(lm.step<LM_ACCEPTED && ++lm.wait>=32)done=true;
+        if(lm.step<LM_ACCEPTED && ++lm.wait>=LINK_LOSS)done=true;
         unsigned us=(unsigned)((sdr_cycles64()-at)/240);
         if(us>worst)worst=us;
         // Simulate only the tuning overhead. No Wi-Fi driver or traffic.
