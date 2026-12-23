@@ -426,8 +426,9 @@ and accounts for 60% of the lost frames in the trace. The microphone level was
 5 to 10 times higher in part of that time. HV3 has no error check, so a reply
 damaged after its header is played as noise.
 
-An unproven guess is the link between the two earbuds. The tenth call had a
-similar strong signal every second frame, later in the reply.
+The first guess was the link between the two earbuds. The next call ruled that
+out as the explanation. The tenth call had a similar strong signal every second
+frame, later in the reply.
 
 Changes since, none tried with a headset yet:
 
@@ -443,6 +444,39 @@ Changes since, none tried with a headset yet:
 Six echo calls with the bench peer still had 1 to 34 late transmissions. The
 peer lost up to 5% of the sound in its own recording, so those calls show that
 the speech comes back, not how good it is.
+
+### Thirteenth call: one earbud, still static, and a wide-open input filter
+
+The same `echo` trial with the other earbud shut in its case. **Still full of
+static**: 4,188 of 5,601 frames arrived (75%), and 584 of those were dropped as
+damaged. The strong signal was there again, every 7.5 ms, about 64 us long. It
+appeared in about 83% of the windows it could reach, whatever the tuned
+channel, at an offset spread evenly over 16 MHz. That fits a strong
+transmitter on far channels folding into the 16 MS/s capture.
+
+Several bench peer calls without the headset show the same rhythm. Bluetooth
+Low Energy uses 7.5 ms as its shortest interval, and a receiver for a wireless
+mouse or keyboard is plugged in close by. It is the likely source, not a proven
+one.
+
+**The lab had set the analog receive filter to its widest.** `filters` before
+`air` changes the setting every 64 voice frames within a call. Three calls with
+Wi-Fi traffic, added up:
+
+| Filter code | Windows with a burst | Voice frames with every bit right |
+| --- | --- | --- |
+| 0, widest, used until now | 15.2% | 85.3% |
+| 8 | 11.4% | 90.4% |
+| 16 | 9.8% | 92.5% |
+| 24 | 9.3% | 93.4% |
+| 32 | 6.9% | 96.3% |
+| 48 | 5.9% | 95.2% |
+| 63, narrowest, now the default | 4.8% | 96.0% |
+
+Two pattern calls with the new default had 27 and 17 damaged frames, against 88
+and 273 in two earlier ones. Two to five percent of the replies are still lost
+because Wi-Fi delays the capture too long. **No headset call has used the
+narrow filter yet.**
 
 Before its audio opens, the headset answers about ten polls in a row and then
 misses about six, every 60 ms. This happens on all channels, with Wi-Fi on or
