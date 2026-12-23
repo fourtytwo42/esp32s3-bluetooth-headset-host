@@ -171,7 +171,7 @@ The headset asks for more power in every call and the central is at its own
 limit, step 8 of 17. The vendor table lists that step as -4 dBm. A weak
 outgoing signal is the leading explanation for the static that remains.
 
-The cap is now step 12, listed as +3 dBm. Calls still start at step 3 and go up
+The cap is now step 12, listed as +3 dBm. At the time, calls started at step 3 and went up
 only when the headset asks. Inquiry, paging and the other trials are unchanged.
 Output power has not been measured. Check the radio rules that apply to you
 before using these steps.
@@ -191,7 +191,59 @@ what it hears. In five of the seven traced calls the headset's level or reply
 rate fell between 6.5 and 7.5 s after voice began, with unchanged noise. That
 is unexplained.
 
-The next step is a peer that reports what it receives, bit by bit.
+### A bench peer that counts wrong bits
+
+A headset can't say which bits reached it. [`tools/air_peer.py`](../tools/air_peer.py)
+turns a spare Linux Bluetooth adapter into a peer that can. The board pairs
+with it, encrypts, and sends a known pattern in every HV3 frame. The key is
+never stored, so a saved headset stays saved.
+
+```
+sudo python3 tools/air_peer.py 60 result.json 12     # on Linux, first
+prepare                                              # on the board. Or wifiprepare
+air <adapter address> 12                             # a fixed step, or 0 to alternate
+```
+
+Share of frames that arrived with every bit right. One 21 s call per column,
+about 1,100 frames per cell, one adapter in one room:
+
+| Step | Wi-Fi off | Wi-Fi with traffic |
+| --- | --- | --- |
+| 3 | 91.0% | 62.9% |
+| 6 | 98.3% | 97.6% |
+| 8 | 99.6% | 99.7% |
+| 10 | 99.8% | 99.6% |
+| 12 | 100% | 100% |
+
+Two more calls at step 12 with Wi-Fi traffic delivered 11,195 of 11,198 frames.
+The adapter's RSSI reading rose about 30 dB from step 3 to 12, close to the
+28 dB in the vendor table. Absolute output is still unmeasured.
+
+After `mix`, `air` sends the test sounds as CVSD and the peer records what the
+adapter's own decoder makes of them (name a `.pcm` file). At step 12 the 1 kHz
+tone was level, with 34 dB SNR and silence between sounds, with Wi-Fi off and
+on. At step 3 with Wi-Fi the median was 18 dB and the worst 50 ms was 5 dB:
+the crackle that listeners described. So:
+
+- The encoder, whitening, encryption and hopping are right.
+- The dip that listeners heard in steady tones is not in the signal sent.
+- Weak signal at the receiver is enough to cause static.
+
+Calls used to start at step 3 and go up one step per request from the headset.
+During voice it can ask only in a control slot, about twice a second. **The
+seventh call may therefore have spent much of its time at low steps**, so it
+does not show that power makes no difference. Calls now start at the cap, and
+`RAW POWER` lists each change. No headset call has tested this yet.
+
+The other direction is weaker. In those two calls 90% and 79% of the peer's
+frames arrived, and 85% and 75% of those had no wrong bit.
+
+The peer also exposed a setup fault: it asked for our features before it
+accepted the connection, and the board hung up. The board now answers.
+One Wi-Fi call failed while encryption started. That is unexplained.
+
+A Realtek 8922A adapter needs its firmware loaded. Linux 6.8 does not know the
+chip and leaves it nearly deaf.
 
 Before its audio opens, the headset answers about ten polls in a row and then
 misses about six, every 60 ms. This happens on all channels, with Wi-Fi on or
@@ -415,7 +467,7 @@ results rule out a missing AFH request as the sole explanation.
 
 ### Range and volume
 
-The SCO commands use RF step 3 within the driver's 0–8 limit. Other
+The SCO commands in these runs used RF step 3 within a 0–8 limit. Other
 commands stay at step 0. A direct SCO reconnect uses RX gain index 40.
 Discovery alternates gains and uses the matched FHS signal level to
 avoid always dropping to index 20. These are radio settings only.

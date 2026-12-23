@@ -13,7 +13,9 @@ static in others**. Static follows the quality of the radio link, and the lab
 now drops bad channels before and during a call. Steady tones had a dip in
 two calls, which is unexplained. **In one call the listener understood
 a short spoken clip and repeated its four random digits correctly, with some
-static.** More transmit power did not clearly reduce it. Nobody has judged the microphone direction yet. This is a radio development project for a dedicated bench board.
+static.** A [bench peer](docs/bench.md#a-bench-peer-that-counts-wrong-bits)
+shows that weak signal alone causes such static, and that the audio arrives clean at the top power step with Wi-Fi busy.
+Headset calls now start at that step. No listener has confirmed the gain yet. Nobody has judged the microphone direction yet. This is a radio development project for a dedicated bench board.
 
 | Layer | Bench observation |
 | --- | --- |
