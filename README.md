@@ -7,13 +7,13 @@ USB carries console commands and counters. No PC Bluetooth stack, phone,
 cloud service, or companion application is required.
 
 **Status.** Two-way voice packets flow between the board and one test
-headset, with Wi-Fi off and, in six calls so far, with Wi-Fi connected. The
+headset, with Wi-Fi off and, in seven calls so far, with Wi-Fi connected. The
 listener heard all five test tones **without static in one call and with
 static in others**. Static follows the quality of the radio link, and the lab
 now drops bad channels before and during a call. Steady tones had a dip in
-two calls, which is unexplained. **In the latest call the listener understood
+two calls, which is unexplained. **In one call the listener understood
 a short spoken clip and repeated its four random digits correctly, with some
-static.** Nobody has judged the microphone direction yet. This is a radio development project for a dedicated bench board.
+static.** More transmit power did not clearly reduce it. Nobody has judged the microphone direction yet. This is a radio development project for a dedicated bench board.
 
 | Layer | Bench observation |
 | --- | --- |

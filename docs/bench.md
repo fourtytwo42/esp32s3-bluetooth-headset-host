@@ -173,8 +173,25 @@ outgoing signal is the leading explanation for the static that remains.
 
 The cap is now step 12, listed as +3 dBm. Calls still start at step 3 and go up
 only when the headset asks. Inquiry, paging and the other trials are unchanged.
-**The new steps have not been used on the air, and output power has not been
-measured.** Check the radio rules that apply to you before using them.
+Output power has not been measured. Check the radio rules that apply to you
+before using these steps.
+
+### Seventh call: more power did not remove the static
+
+`mix` again, with new digits. The first attempt ended as a stalled setup with
+service control ready. Many payloads in it failed their CRC although their
+headers were good. The second attempt completed at step 12, after 14 requests.
+**The listener could not say that the static was better**, so weak power alone
+does not explain it. No digits were reported.
+
+Only 1,464 of 5,601 intervals arrived (26%). They fell from about 65% to 1 to
+18% at 7 s and stayed there. The listener still heard sound. The first call
+had such a fall too. Replies from the headset are therefore a poor guide to
+what it hears. In five of the seven traced calls the headset's level or reply
+rate fell between 6.5 and 7.5 s after voice began, with unchanged noise. That
+is unexplained.
+
+The next step is a peer that reports what it receives, bit by bit.
 
 Before its audio opens, the headset answers about ten polls in a row and then
 misses about six, every 60 ms. This happens on all channels, with Wi-Fi on or
