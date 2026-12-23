@@ -36,8 +36,8 @@ static bool voice,calltest,scotest;
 static int gain=30;
 static unsigned discovery_level;
 // Only explicit SCO trials use this low RF step. PCM and HFP volume are unchanged.
-// Voice starts at step 3. The headset can ask for more, up to the driver's cap of 8.
-enum { SCO_RF_STEP=3, SCO_RF_STEP_MAX=8 };
+// Voice starts at step 3. The headset can ask for more, up to the driver's cap.
+enum { SCO_RF_STEP=3, SCO_RF_STEP_MAX=BT_TX_MAX_POWER_STEP };
 static int sco_step=SCO_RF_STEP;
 static int expected_step(void){return scotest?sco_step:0;}
 static bool select_sco_power(void){

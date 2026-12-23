@@ -2,7 +2,8 @@
 /* Bluetooth BR transmit path on esp_sdr: staged packet TX with fixed safety rules.
  * All TX safety rules live here and only here:
  *  - TX frequency only 2402-2480 MHz (anything else is refused);
- *  - power step default 0 (weakest), higher only by explicit setting, capped at 8;
+ *  - power step default 0 (weakest), higher only by explicit setting, capped at 12,
+ *    listed as +3 dBm in the vendor table and not measured here;
  *  - fast-lock must be on with a short settle (<= BT_TX_MAX_SETTLE_US);
  *  - every packet is rendered into the DAC banks before the TX session opens (CPU owns them);
  *  - a 3 ms watchdog is armed immediately before esp_sdr_tx_loop_begin_on(), and the measured
@@ -14,7 +15,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define BT_TX_MAX_POWER_STEP 8
+#define BT_TX_MAX_POWER_STEP 12
 #define BT_TX_MAX_DURATION_US 3000U
 #define BT_TX_MAX_SETTLE_US 500U
 #define BT_TX_RATE_HZ 40000000U
@@ -39,7 +40,7 @@ struct bt_tx_report {
 
 /* Initialize the fast GFSK TX synthesizer and the watchdog timer. Needs the radio initialized. */
 int bt_tx_init(void);
-/* Set TX power step 0..8 (default 0 = weakest esp_sdr step). Returns 0 or -EINVAL. */
+/* Set TX power step 0..12 (default 0 = weakest esp_sdr step). Returns 0 or -EINVAL. */
 int bt_tx_set_power(int step);
 int bt_tx_get_power(void);
 /* Set the single TX polarity flag: +1 = spec (bit 1 -> positive deviation), -1 = inverted. */

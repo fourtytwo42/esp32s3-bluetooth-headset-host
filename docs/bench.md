@@ -171,6 +171,11 @@ The headset asks for more power in every call and the central is at its own
 limit, step 8 of 17. The vendor table lists that step as -4 dBm. A weak
 outgoing signal is the leading explanation for the static that remains.
 
+The cap is now step 12, listed as +3 dBm. Calls still start at step 3 and go up
+only when the headset asks. Inquiry, paging and the other trials are unchanged.
+**The new steps have not been used on the air, and output power has not been
+measured.** Check the radio rules that apply to you before using them.
+
 Before its audio opens, the headset answers about ten polls in a row and then
 misses about six, every 60 ms. This happens on all channels, with Wi-Fi on or
 off. It looks like the headset's own schedule and is not a measure of loss.

@@ -179,7 +179,8 @@ Reset between operations. A timeout alone does not establish a lost
 bond. Coordinate pairing only once the board and console are ready.
 Keep the headset off ears for experimental audio. Use the existing quiet
 tones and leave maximum-gain commands alone. The RF step and receive gain
-index control the radio, not speaker volume. Keep RF limits and watchdogs.
+index control the radio, not speaker volume. Keep the watchdogs and
+the step 12 cap, which the bench owner approved.
 
 For every trial record the source commit, board, distance, negotiated
 profile, connection steps, transport counters, listener report and Wi-Fi
