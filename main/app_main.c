@@ -394,7 +394,8 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     unsigned arm_counts[2]={0},arm_good[2]={0},late_capture=0,other_header=0;
     // Fades of 45 ms are routine on this radio. Allow 1.5 s before hanging up.
     // The specification default for link supervision is 20 s.
-    enum { MAX_ROUNDS=10000, LINK_LOSS=400 };
+    // Working calls opened their voice link within about 700 exchanges. Setup polls every 15 ms.
+    enum { MAX_ROUNDS=10000, LINK_LOSS=400, SETUP_ROUNDS=1600 };
     unsigned block_loss[(MAX_ROUNDS+31)/32]={0};
     const unsigned limit=can_voice?(long_trial?MAX_ROUNDS:max_trial?1952:scotest?1280:1024):384;
     int32_t extra=0;
@@ -610,6 +611,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             if(remove_wait>40)done=true;
         }
         bool close=done || k==limit+33 || connected>=limit || lm.step==LM_STOP ||
+                   (long_trial && !voice_start && connected>=SETUP_ROUNDS) ||
                    (connected>=(long_trial?MAX_ROUNDS:max_trial?1120:can_voice && persist?480:384) && !lm.sco_active);
         // With the encryption start pending there is no unambiguous
         // plaintext detach. Stop scheduling and let supervision expire.
@@ -868,6 +870,8 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     print_trace(anchor);
     P("RAW late_tx=%u entry=%u begun=%u in_sound=%u polls_in_sound=%u slowest_begin_us=%u tx_step=%u\n",
       late_tx,late_entry,late_begin,late_sound,polls_in_sound,slowest_begin,lm.power);
+    if(long_trial && !voice_start)P("RAW stall connected=%u hfp=%u pairing=%u encryption=%u finish=%u failed=%d\n",
+        connected,(unsigned)sd.rf.ag.stage,(unsigned)s->phase,(unsigned)sec->phase,finish_polls,sd.failed);
     if(talk_trial){
         P("RAW TALK late_tx=%u started_ms=%u rx=%u of %u\n",late_tx,stats_sco.first_rx*15/4,stats_sco.received,
           stats_sco.received?stats_sco.sent-stats_sco.first_rx+1:0);

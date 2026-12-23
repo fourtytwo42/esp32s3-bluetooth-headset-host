@@ -141,6 +141,13 @@ down as if it were noise. That is untested. The new `mix` command replaces the
 tones with a steady tone, short beeps, a warble and an optional speech clip to
 find out.
 
+The first attempt with `mix` gave no result. The headset answered inquiry, and
+then the console stayed silent until the capture ended after 75 s. No crash
+message appeared, and later attempts got no answer from the headset. A stalled
+call setup could stay silent that long, because the long trials allowed 10,000
+exchanges at 15 ms. The cause is not confirmed. Setup now ends after 1,600
+exchanges and prints a `RAW stall` line. Five working calls needed 430 to 705.
+
 Before its audio opens, the headset answers about ten polls in a row and then
 misses about six, every 60 ms. This happens on all channels, with Wi-Fi on or
 off. It looks like the headset's own schedule and is not a measure of loss.
