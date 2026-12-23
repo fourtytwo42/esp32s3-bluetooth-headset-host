@@ -16,7 +16,7 @@ enum {      // frames of 3.75 ms since the first inbound frame
     ECHO_PEAK=8192      // -12 dBFS, loudest played. Bit errors must not turn into loud noise.
 };
 struct echo {
-    bool ready;
+    bool ready,replay;      // replay: play the first recording twice instead of making a second
     uint8_t (*block[ECHO_BLOCKS])[ECHO_BLOCK][30];      // 8 kHz, one byte per sample
     uint8_t got[(ECHO_FRAMES+7)/8];
     struct conceal plc;
@@ -28,6 +28,13 @@ static inline bool echo_beep(unsigned frame){
     const unsigned at=frame%ECHO_ROUND;
     return frame<ECHO_ROUND*ECHO_ROUNDS && (at-ECHO_CUE<ECHO_BEEP || at-ECHO_REPLY<ECHO_SHORT ||
            at-ECHO_REPLY-2*ECHO_SHORT<ECHO_SHORT);
+}
+// With replay, the second round is another "two beeps, then play" of the first recording. Faults
+// heard at the same places both times are in the recording. Those that move arise on the way back.
+static inline unsigned echo_time(const struct echo *e,unsigned frame){
+    if(!e->replay || frame<ECHO_ROUND)return frame;
+    frame+=ECHO_REPLY-ECHO_ROUND;
+    return frame<ECHO_ROUND?frame:ECHO_ROUND*ECHO_ROUNDS;
 }
 // A control poll costs one frame each way, so keep polls out of speech in both directions.
 static inline bool echo_quiet(unsigned frame){
@@ -52,6 +59,7 @@ static inline int16_t echo_unpack(uint8_t b){
     return b&128?-v:v;
 }
 static inline void echo_store(struct echo *e,unsigned frame,const int16_t *pcm){
+    frame=echo_time(e,frame);
     const unsigned at=frame%ECHO_ROUND-ECHO_RECORD;
     if(!e->ready || frame>=ECHO_ROUND*ECHO_ROUNDS || at>=ECHO_FRAMES)return;
     uint8_t *to=(*e->block[at/ECHO_BLOCK])[at%ECHO_BLOCK];
@@ -75,11 +83,13 @@ static inline int echo_gain(const struct echo *e,unsigned stored){
 // Next outgoing frame. Call once per frame, in order. A skipped call is harmless.
 static inline void echo_generate(struct echo *e,unsigned frame,int16_t *pcm){
     memset(pcm,0,30*sizeof *pcm);
+    frame=echo_time(e,frame);
     if(!e->ready || frame>=ECHO_ROUND*ECHO_ROUNDS)return;
     const unsigned round=frame%ECHO_ROUND,at=round-ECHO_PLAY;
     if(round<ECHO_CUE){memset(e->got,0,sizeof e->got);memset(&e->plc,0,sizeof e->plc);memset(e->peaks,0,sizeof e->peaks);return;}
     if(echo_beep(frame)){for(unsigned i=0;i<30;i++)pcm[i]=mix_triangle(frame*30+i,8);return;}
     if(at>=ECHO_FRAMES)return;
+    if(!at)memset(&e->plc,0,sizeof e->plc);
     int *gain=&e->gain[frame/ECHO_ROUND];
     if(!*gain)*gain=echo_gain(e,e->stored[frame/ECHO_ROUND]);
     const bool good=e->got[at/8]>>at%8&1;

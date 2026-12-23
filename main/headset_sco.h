@@ -86,7 +86,7 @@ static inline struct lmp_packet esco_short_setup(uint32_t clk){
 static inline bool sco_quiet(const struct sco_stats *a){
     if(!a->received || a->air)return true;
     unsigned frame=a->sent-a->first_rx;
-    if(a->echo)return echo_quiet(frame);
+    if(a->echo)return echo_quiet(echo_time(a->echo,frame));
     return a->mix?mix_quiet(frame,a->clip,a->clip_length):talk_quiet(frame);
 }
 static inline size_t sco_generate(struct sco_stats *a,const struct acl_security *sec,

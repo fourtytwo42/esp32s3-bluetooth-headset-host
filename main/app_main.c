@@ -1456,6 +1456,7 @@ static bool command(char **w,int n){
     if(n==1 && !strcmp(w[0],"filters") && ready && !used){lpf_trial=true;gain_trial=false;P("RAW filters\n");return true;}
     if(n==1 && !strcmp(w[0],"fixgain") && ready && !used){gain_fixed=true;P("RAW fixgain\n");return true;}
     if(n==1 && !strcmp(w[0],"gains") && ready && !used){gain_trial=true;lpf_trial=false;P("RAW gains\n");return true;}
+    if(n==1 && !strcmp(w[0],"replay") && !used && echo.ready){echo.replay=true;P("RAW replay\n");return true;}
     if(n==1 && !strcmp(w[0],"echo") && !used && !mix_trial && !echo.ready){
         const bool ok=echo_begin();
         P("RAW echo ready=%d free=%u\n",ok,(unsigned)esp_get_free_heap_size());

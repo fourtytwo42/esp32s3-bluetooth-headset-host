@@ -65,6 +65,25 @@ int main(void){
         }
         assert(polls>=6 && forced<=4);
     }
+    // Replay: the second round repeats the first recording, sample for sample, and records nothing.
+    {
+        struct echo e={.ready=true,.replay=true};
+        static int16_t play[2][ECHO_FRAMES*30];
+        unsigned beeps=0;
+        for(unsigned i=0;i<ECHO_BLOCKS;i++)e.block[i]=&store[i];
+        for(unsigned f=0;f<TALK_FRAMES;f++){
+            int16_t out[30],in[30];
+            echo_generate(&e,f,out);
+            const unsigned again=ECHO_ROUND+ECHO_PLAY-ECHO_REPLY;
+            if(f-ECHO_PLAY<ECHO_FRAMES)memcpy(play[0]+(f-ECHO_PLAY)*30,out,sizeof out);
+            else if(f-again<ECHO_FRAMES)memcpy(play[1]+(f-again)*30,out,sizeof out);
+            else if(echo_beep(echo_time(&e,f)))beeps++;
+            else for(int i=0;i<30;i++)assert(!out[i]);
+            for(int i=0;i<30;i++)in[i]=(int16_t)(5000*sin(.0001*(f*30+i)*(f*30+i)));
+            if(f%50)echo_store(&e,f,in);
+        }
+        assert(beeps==ECHO_BEEP+4*ECHO_SHORT && !e.stored[1] && !memcmp(play[0],play[1],sizeof play[0]) && play[0][900]);
+    }
     // Any peer settles at a gain that suits it, without hunting between two.
     for(double at40=2;at40<600;at40*=1.1){
         int g=RX_GAIN_CALL,moves=0;

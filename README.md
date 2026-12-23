@@ -119,6 +119,7 @@ The current parser accepts a single name token up to 26 bytes.
 | `freshlong`, `freshtalk` | The same two trials after refreshing the saved peer's clock through inquiry. |
 | `mix` | Type before a two-way trial. Replaces its tones with a steady tone, short beeps, a warble and your own clip, if `main/voice_clip.raw` existed at build time (16-bit little-endian mono at 8 kHz, up to 10 s). |
 | `echo` | Type before a two-way trial. One beep, speak for 4 s, two beeps, then the headset plays your own voice back. Twice per call. The speech stays in RAM and is wiped when the call ends. |
+| `replay` | Type after `echo` to hear one recording twice. Faults at the same places both times are in the recording. Those that move arise on the way back. |
 | `filters` | Type before `air` to compare receive filter settings within one call. |
 | `gains` | The same for receive gain settings. |
 | `fixgain` | Keep the receive gain of the setup for the whole call. Normally it follows the level of the voice frames. |
