@@ -777,8 +777,11 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             // Only a voice slot leaves time for the channel filter before the next transmission.
             if(diagnostic && !ack_slot && h.type==voice_type){
                 const uint64_t begin=sdr_cycles64();
-                hit=br_average(b.words,b.count,4*(144+width)+4,&rx_iq) &&
-                    br_filtered_rx(&rx_iq,144,ac,width,reply,sizeof(reply),&sample);
+                // A punctual reply starts 46 us into this capture. Search 28 to 84 us to save time.
+                enum {FIRST=28,SLACK=56};
+                hit=br_average(b.words+FIRST*16,b.count-FIRST*16,4*(SLACK+width)+4,&rx_iq) &&
+                    br_filtered_rx(&rx_iq,SLACK,ac,width,reply,sizeof(reply),&sample);
+                if(hit)sample+=FIRST*16;
                 const unsigned us=(unsigned)((sdr_cycles64()-begin)/240);
                 filtered++;filter_us+=us;if(us>filter_peak)filter_peak=us;
             }else hit=br_timed_rx(b.words,b.count,diagnostic?144:20,ac,width,reply,sizeof(reply),&sample);

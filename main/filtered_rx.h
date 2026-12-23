@@ -85,8 +85,10 @@ static inline bool br_filtered_rx(const struct br_iq *d,unsigned slack,
     memcpy(out,expected,68);
     for(unsigned j=68;j<n;j++){
         const unsigned g=match+4*j;
-        const int a=br_tap(d->i,g),b=br_tap(d->q,g);
-        const int x=br_tap(d->i,g+BR_LAG),y=br_tap(d->q,g+BR_LAG);
+        const int32_t *i=d->i+g-2,*q=d->q+g-2;      // g is past the access code
+        const int a=(i[0]+i[4]+3*(i[1]+i[3])+4*i[2])>>3,b=(q[0]+q[4]+3*(q[1]+q[3])+4*q[2])>>3;
+        i+=BR_LAG;q+=BR_LAG;
+        const int x=(i[0]+i[4]+3*(i[1]+i[3])+4*i[2])>>3,y=(q[0]+q[4]+3*(q[1]+q[3])+4*q[2])>>3;
         out[j]=a*y-b*x>mean;
     }
     return true;
