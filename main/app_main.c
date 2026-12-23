@@ -334,6 +334,12 @@ static const uint8_t lpf_codes[]={0,8,16,24,32,48,63};
 enum { LPF_CODES=sizeof lpf_codes };
 // The same for the receive gain.
 static bool gain_trial;
+// How often does the headset hear us? It answers a POLL only then, but sends its voice frames
+// regardless. Two voice frames, then a POLL, at three transmit steps up to the cap.
+static bool hear_trial;
+enum { HEAR_STEPS=3 };
+static const uint8_t hear_steps[HEAR_STEPS]={SCO_RF_STEP_MAX,SCO_RF_STEP_MAX-2,SCO_RF_STEP_MAX-4};
+static struct {uint16_t polls,answers,frames,replies;} hear[HEAR_STEPS][79];
 static bool gain_fixed;          // `fixgain`: keep the setup gain for the whole call
 static const uint8_t gain_codes[LPF_CODES]={40,44,48,52,56,60,64};
 static struct {unsigned n,valid,clean,wrong,busy,head,idle,weak,kept,missed;} lpf_stats[LPF_CODES];
@@ -562,6 +568,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     unsigned gain_wait=0,gain_changes=0;
     // Where the time went before a transmission that left late, in us after the previous one.
     struct {uint16_t frame,armed,captured,next,ready,begin;} late_at[24];
+    bool hear_gap=false;
     unsigned late_n=0,pace_n=0,pace_ready=0,pace_next=0,pace_peak=0;     // the same for all voice frames
     uint64_t mark_at=0,mark_armed=0,mark_captured=0,mark_next=0;
     unsigned usual=0,weak_n[10]={0},weak_found[10]={0},weak_clean[10]={0},weak_bits[10]={0};
@@ -604,6 +611,11 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             // silence, so the headset can still deliver volume and call commands.
             bool quiet=sco_quiet(&stats_sco);
             if(talk_trial && sco_poll_due(stats_sco.sent-last_poll,quiet))poll=true;
+            if(hear_trial && stats_sco.received && !lm.removing){
+                if(hear_gap)extra+=SCO_PERIOD;      // time to filter the answer
+                poll=!hear_gap && stats_sco.sent-last_poll>=2;
+                hear_gap=poll;
+            }
             if(poll){last_poll=stats_sco.sent;polls_in_sound+=!quiet;}
             offset=observe?(pos%4-1)*4:(poll?0:4);
             if(hv2_trial){
@@ -835,6 +847,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             continue;
         }
         if(air && lm.sco_active && !ack_slot && !close)lm.power=air_fixed?air_fixed:air_step(stats_sco.sent);
+        if(hear_trial && lm.sco_active && !close)lm.power=hear_steps[stats_sco.sent/64%HEAR_STEPS];
         if(scotest && lm.power!=sco_step){
             if(!air && step_n<24){steps[step_n].frame=stats_sco.sent;steps[step_n++].step=lm.power;}
             sco_step=lm.power;
@@ -954,7 +967,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         }
         if(armed<=at+625*240){
             // Only a voice slot leaves time for the channel filter before the next transmission.
-            if(diagnostic && !ack_slot && h.type==voice_type){
+            if(diagnostic && (hear_trial || (!ack_slot && h.type==voice_type))){
                 const uint64_t begin=sdr_cycles64();
                 // Replies start 57 us into a punctual capture, and sooner into one that Wi-Fi delayed.
                 // Search 20 us either side. A slot allows 10.
@@ -967,7 +980,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                 // Groups of 4 samples at 16 MS/s take 60 cycles.
                 const int32_t from=(int32_t)(armed-at)+(int32_t)first*240;
                 const int due=(reply_at-from+30)/60;
-                if(!hit && reply_at)blind=br_blind_rx(&rx_iq,due,reply_ratio,reply+126,&read);
+                if(!hit && reply_at && !ack_slot)blind=br_blind_rx(&rx_iq,due,reply_ratio,reply+126,&read);
                 if(hit){
                     struct bt_header vh;
                     bool sure=false;
@@ -1025,6 +1038,12 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             else if(event.kind==SCO_EV_VOICE && trace.count<SCO_TRACE_MAX)trace_strong(&event,b.words,b.count,usual);
             if(checked && hdr.type==voice_type)usual=usual?(15*usual+16*event.head)/16:16*event.head;
             sco_trace_add(&trace,&event);
+            if(hear_trial && stats_sco.received && !lm.removing && armed<=at+625*240){
+                const unsigned c=freq-2402,step=stats_sco.sent/64%HEAR_STEPS;
+                if(sco_step!=hear_steps[step] || c>78){
+                }else if(ack_slot){hear[step][c].polls++;hear[step][c].answers+=checked && hdr.lt_addr==target;}
+                else{hear[step][c].frames++;hear[step][c].replies+=checked && hdr.lt_addr==target;}
+            }
             if(checked && hdr.type==voice_type && !gain_trial && !gain_fixed && ++gain_wait>=RX_GAIN_FRAMES){
                 gain_wait=0;
                 const int next=rx_gain_next(call_gain,usual/16);
@@ -1195,6 +1214,16 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     print_trace(anchor);
     for(unsigned i=0;i<late_n;i++)P("RAW LATE frame=%u armed=%u captured=%u next=%u ready=%u begin=%u\n",late_at[i].frame,
         late_at[i].armed,late_at[i].captured,late_at[i].next,late_at[i].ready,late_at[i].begin);
+    if(hear_trial)for(unsigned i=0;i<HEAR_STEPS;i++){
+        unsigned sum[4]={0};
+        for(unsigned c=0;c<79;c++){
+            sum[0]+=hear[i][c].polls;sum[1]+=hear[i][c].answers;sum[2]+=hear[i][c].frames;sum[3]+=hear[i][c].replies;
+            if(hear[i][c].polls)P("RAW HEARD step=%u channel=%u polls=%u answers=%u frames=%u replies=%u\n",hear_steps[i],c,
+                hear[i][c].polls,hear[i][c].answers,hear[i][c].frames,hear[i][c].replies);
+            if(c%16==15)sdr_sleep_ms(20);
+        }
+        P("RAW HEAR step=%u polls=%u answers=%u frames=%u replies=%u\n",hear_steps[i],sum[0],sum[1],sum[2],sum[3]);
+    }
     if(pace_n)P("RAW PACE n=%u processed_us=%u ready_us=%u ready_peak=%u\n",pace_n,pace_next/pace_n,pace_ready/pace_n,pace_peak);
     P("RAW late_tx=%u entry=%u begun=%u in_sound=%u polls_in_sound=%u slowest_begin_us=%u tx_step=%u\n",
       late_tx,late_entry,late_begin,late_sound,polls_in_sound,slowest_begin,lm.power);
@@ -1475,6 +1504,7 @@ static bool command(char **w,int n){
         return true;
     }
     if(n==1 && !strcmp(w[0],"filters") && ready && !used){lpf_trial=true;gain_trial=false;P("RAW filters\n");return true;}
+    if(n==1 && !strcmp(w[0],"hear") && ready && !used){hear_trial=true;P("RAW hear\n");return true;}
     if(n==1 && !strcmp(w[0],"fixgain") && ready && !used){gain_fixed=true;P("RAW fixgain\n");return true;}
     if(n==1 && !strcmp(w[0],"gains") && ready && !used){gain_trial=true;lpf_trial=false;P("RAW gains\n");return true;}
     if(n==1 && !strcmp(w[0],"replay") && !used && echo.ready){echo.replay=true;P("RAW replay\n");return true;}
