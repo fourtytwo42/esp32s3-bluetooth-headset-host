@@ -120,6 +120,7 @@ The current parser accepts a single name token up to 26 bytes.
 | `mix` | Type before a two-way trial. Replaces its tones with a steady tone, short beeps, a warble and your own clip, if `main/voice_clip.raw` existed at build time (16-bit little-endian mono at 8 kHz, up to 10 s). |
 | `echo` | Type before a two-way trial. One beep, speak for 4 s, two beeps, then the headset plays your own voice back. Twice per call. The speech stays in RAM and is wiped when the call ends. |
 | `filters` | Type before `air` to compare receive filter settings within one call. |
+| `gains` | The same for receive gain settings. |
 | `airfind <address> <step>` | Like `air`, after searching for the peer as for a headset. |
 | `compare`, `answers`, `sweep`, `wide` | Type before a trial. Count what the plain decoder reads too, record page answers without connecting, page without the clock a search found, or connect with the widest receive filter. |
 | `repairtalk CLASS NAME` | Same-peer repair followed by the two-way trial. |

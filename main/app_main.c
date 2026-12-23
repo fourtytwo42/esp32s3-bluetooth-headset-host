@@ -331,7 +331,10 @@ static bool lpf_trial;
 static bool lpf_wide;           // connect with the widest filter, then narrow it for voice
 static const uint8_t lpf_codes[]={0,8,16,24,32,48,63};
 enum { LPF_CODES=sizeof lpf_codes };
-static struct {unsigned n,valid,clean,wrong,busy,head,idle;} lpf_stats[LPF_CODES];
+// The same for the receive gain.
+static bool gain_trial;
+static const uint8_t gain_codes[LPF_CODES]={24,32,40,48,56,64,72};
+static struct {unsigned n,valid,clean,wrong,busy,head,idle,weak;} lpf_stats[LPF_CODES];
 static struct echo echo;            // holds speech: echo_wipe() before the command returns
 static void echo_wipe(void){
     for(unsigned i=0;i<ECHO_BLOCKS;i++)if(echo.block[i]){
@@ -1001,14 +1004,17 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             if(checked && hdr.type==voice_type)usual=usual?(15*usual+16*event.head)/16:16*event.head;
             sco_trace_add(&trace,&event);
             if(lpf_wide && event.kind==SCO_EV_VOICE){esp_sdr_rx_set_lpf(ESP_SDR_RX_LPF_MAX);lpf_wide=false;}
-            if(lpf_trial && event.kind==SCO_EV_VOICE && stats_sco.received){
+            if((lpf_trial || gain_trial) && event.kind==SCO_EV_VOICE && stats_sco.received){
                 const unsigned at=stats_sco.sent/64%LPF_CODES;
                 if(stats_sco.sent%64>=2){
                     lpf_stats[at].n++;lpf_stats[at].valid+=checked && hdr.type==voice_type;
                     lpf_stats[at].busy+=event.noise>20;lpf_stats[at].idle+=event.noise;
-                    if(checked && hdr.type==voice_type)lpf_stats[at].head+=event.head;
+                    if(checked && hdr.type==voice_type){lpf_stats[at].head+=event.head;lpf_stats[at].weak+=read.weak>=3;}
                 }
-                if(stats_sco.sent%64==63)esp_sdr_rx_set_lpf(lpf_codes[(at+1)%LPF_CODES]);
+                if(stats_sco.sent%64==63){
+                    if(gain_trial)esp_sdr_rx_next_gain(gain_codes[(at+1)%LPF_CODES]);
+                    else esp_sdr_rx_set_lpf(lpf_codes[(at+1)%LPF_CODES]);
+                }
             }
             // Before voice, silence is often the headset's choice, but it hits all channels alike.
             if(adapted && !ack_slot && h.type==voice_type){
@@ -1068,7 +1074,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                     const unsigned clean=stats_sco.air_clean,frames=stats_sco.air_frames,bits=stats_sco.air_bits;
                     stats_sco.bad=talk_trial?repair_mask(read.doubt):0;
                     if(!sco_level(&stats_sco,sec,(clk+2)&0xfffffff,c->local.uap,reply+126))done=true;
-                    if(lpf_trial && stats_sco.sent%64>=2){
+                    if((lpf_trial || gain_trial) && stats_sco.sent%64>=2){
                         lpf_stats[stats_sco.sent/64%LPF_CODES].clean+=stats_sco.air_clean-clean;
                         lpf_stats[stats_sco.sent/64%LPF_CODES].wrong+=stats_sco.air_bits-bits;
                     }
@@ -1172,9 +1178,10 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         echo.played[0],echo.played[1],ECHO_FRAMES,echo.gain[0],echo.gain[1]);
     if(filtered)P("RAW FILTER decodes=%u avg_us=%u peak_us=%u delayed=%u too_late=%u start_us=%d..%d astray=%u\n",
         filtered,filter_us/filtered,filter_peak,delayed,too_late,start_min,start_max,astray);
-    if(lpf_trial)for(unsigned i=0;i<LPF_CODES;i++)if(lpf_stats[i].n && lpf_stats[i].valid)
-        P("RAW LPF code=%u n=%u valid=%u clean=%u wrong_bits=%u busy=%u level=%u idle=%u\n",lpf_codes[i],lpf_stats[i].n,
-          lpf_stats[i].valid,lpf_stats[i].clean,lpf_stats[i].wrong,lpf_stats[i].busy,
+    if(lpf_trial || gain_trial)for(unsigned i=0;i<LPF_CODES;i++)if(lpf_stats[i].n && lpf_stats[i].valid)
+        P("RAW LPF %s=%u n=%u valid=%u clean=%u weak=%u wrong_bits=%u busy=%u level=%u idle=%u\n",
+          gain_trial?"gain":"code",gain_trial?gain_codes[i]:lpf_codes[i],lpf_stats[i].n,
+          lpf_stats[i].valid,lpf_stats[i].clean,lpf_stats[i].weak,lpf_stats[i].wrong,lpf_stats[i].busy,
           lpf_stats[i].head/lpf_stats[i].valid,lpf_stats[i].idle/lpf_stats[i].n);
     if(talk_trial){
         static const char *const names[]={"whole","no_header","no_sync"};
@@ -1430,7 +1437,8 @@ static bool command(char **w,int n){
         P("RAW wide rc=%d\n",esp_sdr_rx_set_lpf(0));
         return true;
     }
-    if(n==1 && !strcmp(w[0],"filters") && ready && !used){lpf_trial=true;P("RAW filters\n");return true;}
+    if(n==1 && !strcmp(w[0],"filters") && ready && !used){lpf_trial=true;gain_trial=false;P("RAW filters\n");return true;}
+    if(n==1 && !strcmp(w[0],"gains") && ready && !used){gain_trial=true;lpf_trial=false;P("RAW gains\n");return true;}
     if(n==1 && !strcmp(w[0],"echo") && !used && !mix_trial && !echo.ready){
         const bool ok=echo_begin();
         P("RAW echo ready=%d free=%u\n",ok,(unsigned)esp_get_free_heap_size());

@@ -34,6 +34,8 @@ struct esp_sdr_rx_burst {
 
 /** Hardware AGC (ESP_SDR_RX_GAIN_AUTO) or a fixed gain table index (not dB). 0, -EINVAL, -EAGAIN. */
 int esp_sdr_rx_set_gain(int index);
+/* The same from the next receive turn on, without retuning now. */
+int esp_sdr_rx_next_gain(int index);
 
 /** Raw low-pass capacitor code 0 (widest) to ESP_SDR_RX_LPF_MAX, or ESP_SDR_RX_LPF_AUTO. 0 or -EINVAL. */
 int esp_sdr_rx_set_lpf(int code);

@@ -154,6 +154,18 @@ int esp_sdr_rx_set_gain(int index)
 	return ret;
 }
 
+int esp_sdr_rx_next_gain(int index)
+{
+	int ret = 0;
+
+	if (index < ESP_SDR_RX_GAIN_AUTO) return -EINVAL;
+	sdr_mutex_lock(&esp_sdr_lock);
+	if (index > (int)gain_max()) ret = -EINVAL;
+	else gain_index = index;
+	sdr_mutex_unlock(&esp_sdr_lock);
+	return ret;
+}
+
 int esp_sdr_rx_set_lpf(int code)
 {
 	if (code < ESP_SDR_RX_LPF_AUTO || code > ESP_SDR_RX_LPF_MAX) return -EINVAL;
