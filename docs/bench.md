@@ -68,8 +68,8 @@ This `freshtalk` run had 4,777 of 5,601 intervals (85%), at power step 8 after
 14 requests. **The listener heard all five tones without static, each with a
 short dropout near its middle.**
 
-* Loss was even across channels, so this run says little about how much the
-  channel selection helps. One change was made, 15 s in, and dropped four
+* No group of eight channels fell below 83% in the traced part, so this run
+  says little about how much the channel selection helps. One change was made, 15 s in, and dropped four
   channels. Replies were 91, 89 and 91% in the next windows. The headset
   followed the switch.
 * What removed the static is not separated. Power and reception both improved.
@@ -79,7 +79,8 @@ short dropout near its middle.**
 The central gave up one voice frame every 128 frames, about half a second, to
 poll for commands. Tones last 107 frames and start 267 frames apart. From the
 start frame of this call, those polls fall 54 to 87 frames into each tone,
-which fits the report. They now wait for silence, for at most 1,024 frames
+which fits the report. The trace, which covers the three high tones, shows
+them there. They now wait for silence, for at most 1,024 frames
 (3.8 s). **The new rule has passed host tests only.** `polls_in_sound` should
 be zero in the next call.
 
