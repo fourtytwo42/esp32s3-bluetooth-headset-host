@@ -1,0 +1,96 @@
+# Wi-Fi and Bluetooth in one project
+
+This lab can keep an ESP-IDF Wi-Fi station connected while its software
+Bluetooth Classic controller uses the same radio. **The sharing layer is
+experimental.** It has been measured on a voice schedule without a headset.
+A headset call with Wi-Fi on is untested. See the
+[measurements](bench.md#sharing-the-radio-with-wi-fi).
+
+## Try it
+
+```text
+wifiset NETWORK PASSWORD
+reset
+wifiprepare
+share 192.0.2.10
+```
+
+Run `python3 tools/wifi_peer.py` on the machine whose address you give to
+`share`. Without an address the command only pings the gateway. For a headset,
+use `wifiprepare` instead of `prepare` and then any headset command.
+
+## How it works
+
+The ESP32-S3 has one 2.4 GHz radio. For each Bluetooth exchange the radio task
+
+1. makes the Wi-Fi MAC see a busy channel, so it starts no new frame
+2. waits for a frame already in the air to end
+3. retunes, transmits, listens
+4. puts back every register it changed and frees the channel.
+
+An HV3 call needs this every 3.75 ms. Wi-Fi gets the time between exchanges.
+The access point does not know the board is away and relies on its retries.
+
+## Add it to your project
+
+1. Copy `components/esp_sdr`, `components/bt_br`, `components/sdr_os` and
+   `third_party/esp-sdr`. Keep `third_party` beside `components`, or change
+   the path in the component's `CMakeLists.txt`.
+2. Take the settings in [sdkconfig.defaults](../sdkconfig.defaults). The
+   240 MHz clock, the certification-test PHY library, PLL tracking off, and
+   Wi-Fi and lwIP on core 0 matter most.
+3. Leave the 64 KiB at `0x3fcd0000` free. `radio_guard.ld` checks the static
+   image at link time.
+4. Run the SDR from one task pinned to core 1. Keep your application, Wi-Fi
+   and audio services on core 0.
+5. Join Wi-Fi first with power saving off and a 20 MHz channel.
+   [wifi_link.c](../main/wifi_link.c) is a small example. An existing station
+   works if you pass its channel's centre frequency.
+
+```c
+#include <esp_sdr/esp_sdr.h>
+#include <esp_sdr/esp_sdr_share.h>
+#include "sdr_os.h"
+
+esp_wifi_set_ps(WIFI_PS_NONE);
+esp_wifi_set_bandwidth(WIFI_IF_STA, WIFI_BW20);
+// ...connect, then find the channel's centre in MHz...
+
+if (esp_sdr_share_begin(wifi_mhz)) return;   // returns holding the radio
+// Set the filter, gain and transmitter as prepare() in main/app_main.c does.
+esp_sdr_fastlock_reset();
+esp_sdr_fastlock_enable(1);
+for (unsigned mhz = 2402; mhz <= 2480; mhz++) esp_sdr_set_freq(mhz);
+esp_sdr_share_give();                         // Wi-Fi runs again
+
+for (;;) {
+    // Sleep until ESP_SDR_SHARE_GUARD_US before your retune.
+    esp_sdr_share_take();
+    sdr_busy_wait_us(ESP_SDR_SHARE_GUARD_US);
+    // Retune, transmit, capture.
+    esp_sdr_share_give();
+}
+```
+
+Learning all 79 channels up front matters. A channel's first tune takes much
+longer and would overrun a voice slot.
+
+`cadence()` in [app_main.c](../main/app_main.c) shows a complete encrypted
+link that takes and gives the radio around each exchange. `probe()` and
+`connect_trial()` show longer inquiry and paging bursts with gaps for Wi-Fi.
+
+## Limits
+
+- Plan for a voice stream, not bulk transfers. Pause large downloads during a
+  call.
+- Inquiry and paging can stall Wi-Fi traffic for over a second.
+- Do not scan, change channel, roam or stop Wi-Fi while sharing. The driver
+  does not follow a channel change by the access point.
+- Only a station on a 20 MHz channel was tried, with one access point. SoftAP,
+  ESP-NOW and Espressif's own Bluetooth stack are untested or unsupported here.
+- It writes undocumented radio registers whose meaning was inferred from the
+  ESP32-S3 ROM. Other chips and ESP-IDF versions need their own check.
+- The transmitter and test-mode PHY calls are for bench use in a suitable RF
+  environment. This is not a certified Bluetooth product.
+- `wifiset` stores the password unencrypted in NVS.
+- The code is under the [AGPL](../LICENSE). Check that it suits your project.

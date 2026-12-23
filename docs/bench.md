@@ -1,8 +1,44 @@
 # Bench observations
 
 One T10 headset was tested with the original ESP32-S3 development build.
-The numbers describe short trials with Wi-Fi off. They do not establish
-compatibility with other devices.
+The numbers describe short trials. Wi-Fi was off except where a section
+says otherwise. They do not establish compatibility with other devices.
+
+## Sharing the radio with Wi-Fi
+
+**No headset took part in these runs.** The board joined a 2.4 GHz network
+on channel 11. The radio task then sent one identity packet and listened for
+one reply slot every 3.75 ms, on changing Bluetooth channels, which is the
+HV3 schedule. Each cell comes from one 3 s run with default options.
+
+| Load | Wi-Fi alone | Shared |
+| --- | --- | --- |
+| Ping replies, average | 61 of 61, 3 ms | 60 of 60, 2 ms |
+| TCP download | 5.5 Mbit/s | 0.39 Mbit/s |
+| TCP upload | 4.2 Mbit/s | 0.51 Mbit/s |
+| 64 kbit/s each way, slowest echo | 63 kbit/s each way, 21 ms | 63 kbit/s each way, 41 ms |
+
+Wi-Fi never disconnected. All 3,200 shared slots ran on time without a radio
+error. A second configuration with 802.11b rates and frame aggregation
+allowed did worse on the echo load in its single run, at 22 kbit/s down and a
+221 ms slowest echo. Results vary between runs.
+
+During a 10 s inquiry, which gives Wi-Fi 20 ms after every 60 ms, 87 of 95
+pings returned and the slowest echo took 1.6 s. **Expect voice services to
+stall while the board searches for a headset.**
+
+Two ways of holding Wi-Fi off were compared without retuning the radio, for
+1.13 ms in every 3.75 ms and 2 s per run.
+
+| Method | Download | Upload | Samples captured while held |
+| --- | --- | --- | --- |
+| None | 13.0 Mbit/s | 11.2 Mbit/s | Valid |
+| Forced busy channel | 11.1 Mbit/s | 10.8 Mbit/s | Valid |
+| Coexistence arbiter, Bluetooth grant | 0.6 Mbit/s | 1.1 Mbit/s | Constant, unusable |
+
+The driver uses the busy channel. Retuning costs far more throughput than
+waiting does. Frames that the access point sends while the board is away are
+lost, and it may respond by lowering its rate. That explanation is untested.
 
 ## Two-way HV3 audio on the T10
 

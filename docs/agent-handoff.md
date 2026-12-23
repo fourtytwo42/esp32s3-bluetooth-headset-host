@@ -11,8 +11,11 @@ leave the main goal unfinished.
 > fault. The headset sends HV3 four to six seconds after accepting the
 > link. See [bench notes](bench.md#two-way-hv3-audio-on-the-t10). Use
 > `scotalk`, `freshtalk` or `repairtalk` for the two-way check. The
-> "First engineering task" below is complete. Open work is concurrent
-> Wi-Fi, intelligible speech, connection reliability, EV3 and A2DP.
+> "First engineering task" below is complete. Open work is a headset
+> call with Wi-Fi on, intelligible speech, connection reliability, EV3 and
+> A2DP. Radio sharing works on the bench without a headset. See
+> [Wi-Fi and Bluetooth](wifi-sharing.md). Statements below that Wi-Fi is
+> disabled describe the earlier trials.
 
 ## Define success by device capabilities
 

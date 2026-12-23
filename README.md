@@ -6,23 +6,28 @@ to a headset and implements the audio gateway side of Hands-Free Profile.
 USB carries console commands and counters. No PC Bluetooth stack, phone,
 cloud service, or companion application is required.
 
-**Current limit** — hands-free control works on the test headset. Bidirectional
-audio is unresolved. Wi-Fi is disabled throughout this firmware. This is a
-radio development project for a dedicated bench board.
+**Status.** Two-way voice packets flow between the board and one test
+headset with Wi-Fi off. The listener heard the test tones with crackle, and
+nobody has judged speech yet. Wi-Fi stays connected while the radio is
+retuned on a voice schedule, but **a headset call with Wi-Fi on has not been
+tested**. This is a radio development project for a dedicated bench board.
 
 | Layer | Bench observation |
 | --- | --- |
 | Inquiry, paging and link setup | Discovered and connected to a T10 by name and class |
 | Pairing and reconnect | Secure Simple Pairing, mutual authentication and encrypted reconnect worked. The headset sometimes lost its bond after powering off. |
 | SDP and RFCOMM | Discovered the HFP channel dynamically and exchanged AT commands |
-| SCO and eSCO | Headset accepted setup. No valid incoming voice packets, speaker playback unconfirmed. |
+| SCO voice (HV3) | 4,417 of 5,601 incoming packets (79%) over 21 s, starting about 6 s after setup. Tones audible with crackle. |
+| eSCO (EV3) | Headset accepted setup. No valid incoming voice packets. |
+| Wi-Fi sharing | Station stayed connected during voice-timed radio use with no headset. A 64 kbit/s two-way stream kept up. Bulk transfers fell to about 0.4 to 0.5 Mbit/s. |
 | Codec and payload tests | CVSD and encrypted voice frames pass synthetic loopback |
 
 These observations came from the development hardware. The generic port
 removes board-specific power control and uses its own partition table.
 See [bench notes](docs/bench.md) for measurements and open questions.
 The [engineering handover](docs/agent-handoff.md) describes the next tests
-and the plan for hands-free and playback-only devices.
+and the plan for hands-free and playback-only devices. To use the radio
+sharing in another project, start with [Wi-Fi and Bluetooth](docs/wifi-sharing.md).
 
 ## Build and test
 
@@ -87,7 +92,11 @@ The current parser accepts a single name token up to 26 bytes.
 | --- | --- |
 | `version` | Identify this console build |
 | `reset` | Restart before another trial |
-| `prepare` | Run local checks and initialize the radio |
+| `prepare` | Run local checks and initialize the radio with Wi-Fi off |
+| `wifiset SSID PASSWORD` | Save the first Wi-Fi network in plain NVS. Refuses to replace one. No spaces. The console shows what you type. |
+| `wifiprepare [OPTIONS]` | Like `prepare`, but joins Wi-Fi first and shares the radio. Options add 1 to refuse 802.11b rates and 2 to turn off frame aggregation. The default is 3. |
+| `share [HOST]` | Measure Wi-Fi with and without voice-timed radio use. No headset needed. Run `tools/wifi_peer.py` on HOST for the data tests. |
+| `wifiload HOST MODE` | Start Wi-Fi traffic before a headset command. 0 pings, 1 adds download, 2 upload, 3 a 64 kbit/s echo. |
 | `inquire` | Count discovery replies without connecting |
 | `headset CLASS NAME` | Exercise setup before saving a first bond, without committing one |
 | `pair CLASS NAME` | Authenticate and store the first matching peer |
@@ -100,6 +109,10 @@ The current parser accepts a single name token up to 26 bytes.
 | `scotest` | Use the same simulated session on a bonded HV3-capable headset, with eSCO disabled. Keep the headset off your ears. |
 | `hv2` | Request HV2 with 20-byte CVSD frames every 2.5 ms on a bonded headset that supports it. No gain request. Keep the headset off your ears. |
 | `scofresh` | Refresh the saved peer's clock via inquiry before `scotest`. Requires a discoverable peer. Keep the headset off your ears. |
+| `scolong` | Longer HV3 trial with a private per-window trace. Keep the headset off your ears. |
+| `scotalk` | About 21 s of two-way HV3 with tones and microphone levels. Keep the headset off your ears. |
+| `freshlong`, `freshtalk` | The same two trials after refreshing the saved peer's clock through inquiry. |
+| `repairtalk CLASS NAME` | Same-peer repair followed by the two-way trial. |
 | `scomax` | Off-ear test only. Requests maximum HFP speaker gain during one bonded SCO test. |
 | `freshmax` | Off-ear test only. Refresh the saved peer's clock before `scomax`. |
 | `repairmax CLASS NAME` | Off-ear test only. Same-peer repair followed by the maximum gain trial. |
@@ -140,6 +153,7 @@ prevents a rebuild from reading the previous record.
 - [Baseband](components/bt_br) and [SDR](components/esp_sdr) handle packet and radio operations.
 - [Link setup](main/link_setup.h), [pairing](main/ssp.c) and [bond storage](main/bond_store.c) manage session state.
 - [SDP](main/headset_sdp.c), [RFCOMM](main/headset_rf.c) and [HFP](main/hfp_ag.c) implement the control path.
+- [Radio sharing](components/esp_sdr/include/esp_sdr/esp_sdr_share.h) and the [Wi-Fi station](main/wifi_link.c) let Wi-Fi run beside the controller.
 - [Voice transport](main/headset_sco.h) and [CVSD](main/cvsd.c) implement the experimental voice path.
 
 Based on [yu1745/esp32s3-classic-bt](https://github.com/yu1745/esp32s3-classic-bt/tree/74aadb3938120017b07fa8630664fa48ef27ea7b).
