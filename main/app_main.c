@@ -32,6 +32,8 @@
 static uint16_t tx[32],rx[32];
 static uint8_t id[68];
 static bool ready,used,persist,resume,refresh;
+static bool air;            // bench peer with a known bit pattern. Its key is never stored.
+static int air_fixed;       // one transmit step for the whole run, or 0 to alternate
 static bool voice,calltest,scotest;
 static int gain=30;
 static unsigned discovery_level;
@@ -371,11 +373,12 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     unsigned first_null=0,first_other=0,first_empty=0;
     unsigned data_llid[4]={0},first_control=0,first_cid=0;
     unsigned voice_mask=hv2_trial?0x18:0x28;
-    bool can_voice=voice && (resume || (persist && scotest && bond_known())) &&
+    bool can_voice=voice && (resume || air || (persist && scotest && bond_known())) &&
                    (ev || (c->remote_features[1]&voice_mask)==voice_mask) && (c->remote_features[2]&1);
     stats_sco.hv2=hv2_trial;
     stats_sco.talk=talk_trial;
     stats_sco.mix=mix_trial;
+    stats_sco.air=air;
 #ifdef BRLAB_VOICE_CLIP
     stats_sco.clip=(const int16_t *)clip_start;
     stats_sco.clip_length=(size_t)(clip_end-clip_start)/2;
@@ -428,7 +431,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             // HV3 has no payload acknowledgement. Keep a responsive SCO
             // link alive for the two quiet bursts even if it returns NULL.
             bool no_audio=!stats_sco.received && !voice_ack && (ev || !scotest || voice_types[0]<16);
-            if(sd.rf.ag.hangup || sd.failed || sd.rf.ag.stage!=AG_READY ||
+            if((!air && (sd.rf.ag.hangup || sd.failed || sd.rf.ag.stage!=AG_READY)) ||
                stats_sco.sent>=(talk_trial?(stats_sco.received?stats_sco.first_rx+TALK_FRAMES:TALK_WAIT):
                                long_trial?SCO_LONG_FRAMES:640) || (!long_trial && stats_sco.sent>=96 && no_audio))lm.removing=true;
             bool probe=!lm.removing && lm.extended_voice && !stats_sco.short_ev && pos>=48 && pos<144 &&
@@ -482,7 +485,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             if(s->phase==SSP_IDLE && connected>=8 && lm_post_setup(&lm)){
                 // P-192 only for peers without Secure Connections.
                 if(!(c->remote_features[6]&8) || !(lm.host[0]&1) ||
-                   (lm.host[0]&8) || (lm.controller[1]&1) ||
+                   (lm.host[0]&8) || (!air && (lm.controller[1]&1)) ||
                    (resume?!bond_resume(s,addr48(&c->local),addr48(&c->peer)):
                    !ssp_begin(s,addr48(&c->local),addr48(&c->peer),&out)))done=true;
             }else if(s->phase==SSP_CALCULATE){
@@ -497,6 +500,23 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                     }else if(sec->phase==ENC_ACTIVE){
                         out=(struct lmp_packet){6,{74,4,255,255,1,0}};
                         sec->phase=ENC_VERSION;
+                    }else if(sec->phase==ENC_VERIFIED && air){
+                        // No services on the bench peer. Encryption is on: open the voice link.
+                        lm.user_llid=0;
+                        if(++finish_polls<6 || lm.sco_pending){
+                        }else if(afh_peer && !switch_tick){
+                            out=sco_afh(clk,channels.used);
+                            switch_tick=tick+2*AFH_DELAY;
+                        }else if(!switch_tick || adapted){
+                            uint32_t first=(clk+2*SCO_TURN)&0xfffffff;
+                            out=sco_setup(first);
+                            sco_init=clk>>27?2:0;
+                            out.p[2]=sco_init;
+                            out.p[3]=sco_slot(first,sco_init);
+                            out.p[6]=3;     // transparent: the peer hands over the bits as received
+                            anchor=out.p[3];
+                            lm.sco_pending=true;
+                        }
                     }else if(sec->phase==ENC_VERIFIED){
                         // Pairing requires mutual authentication. A reconnect has
                         // verified the saved peer's challenge response. Both paths
@@ -602,9 +622,9 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                 if(sd.local_call && sd.rf.ag.call_step==4 && !sd.pending && !sd.rf.used){
                     if(rf_local_event(&sd,true))call_events++;
                 }
-                if(!sdp_poll(&sd))done=true;
+                if(!air && !sdp_poll(&sd))done=true;
                 struct lmp_packet out={0};
-                lm.user_llid=sdp_next(&sd,&out);
+                lm.user_llid=air?0:sdp_next(&sd,&out);
                 lm_queue(&lm,&out);
                 if(!out.n && !sd.rf.used && ++remove_ack>=5)done=true;
             }
@@ -642,6 +662,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             br_measure(&windows[3],probe.words,probe.count,hit,sample,valid);
             continue;
         }
+        if(air && lm.sco_active && !ack_slot && !close)lm.power=air_fixed?air_fixed:air_step(stats_sco.sent);
         if(scotest && lm.power!=sco_step){
             sco_step=lm.power;
             if(!select_sco_power()){rc=-50;break;}
@@ -803,7 +824,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                 }else if(!bt_decode_acl(reply+72,294,&hdr,c->local.uap,((clk+2)>>1)&63,
                                   &llid,data,&size,&crc))crc=false;
                 if(!crc){bad++;size=0;}
-                else if(llid!=3 && (sec->phase!=ENC_VERIFIED || !sd.started)){
+                else if(llid!=3 && !air && (sec->phase!=ENC_VERIFIED || !sd.started)){
                     unmatched++;size=0;done=true;
                 }
             }
@@ -821,7 +842,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                 struct bt_header base=hdr;
                 base.type=BT_TYPE_NULL;
                 lm_rx(&lm,&base,NULL,0);
-                if(lm.last!=hdr.seqn && !sdp_receive(&sd,llid,data,size)){
+                if(!air && lm.last!=hdr.seqn && !sdp_receive(&sd,llid,data,size)){
                     sd.failed=true;done=true;lm.ack=0;
                 }else{
                     lm.last=hdr.seqn;lm.ack=1;
@@ -832,7 +853,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                 if(!before && lm.sco_active)accepted_tick=tick;
             }
             // Default diagnostic mode never sends a final SSP acceptance.
-            if(!persist && !resume && s->phase==SSP_KEY_READY){
+            if(!persist && !resume && !air && s->phase==SSP_KEY_READY){
                 ssp_clear(lm.queued,sizeof lm.queued);
                 lm.length=0;
                 done=true;
@@ -879,6 +900,8 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             P("RAW LEVEL ms=%u frames=%u mean=%u tone=%u\n",i*TALK_BLOCK*15/4,stats_sco.heard[i],
               stats_sco.level[i]/(30*stats_sco.heard[i]),mix_trial?0:talk_tone(i*TALK_BLOCK+TALK_BLOCK/2));
     }
+    if(air)P("RAW AIR frames=%u clean=%u wrong_bits=%u filler=%u fixed_step=%d\n",
+        stats_sco.air_frames,stats_sco.air_clean,stats_sco.air_bits,stats_sco.air_filler,air_fixed);
     bool stored=persist && proof->phase==AUTH_FINISHED && lm.issue!=7 && bond_commit(s);
     P("RAW MAP changes=%u split=%u waiting=%d heard",map_n,map_split,plan.waiting);
     for(unsigned i=0;i<heard_n;i++)P(" %u%%",heard[i]);
@@ -964,7 +987,7 @@ static void connect_trial(void) {
     esp_sdr_share_take();
     sdr_busy_wait_us(ESP_SDR_SHARE_GUARD_US);
     if(scotest){
-        if(resume && !refresh)gain=40;
+        if(air || (resume && !refresh))gain=40;
         else if(discovery_level<45 && gain<40)gain+=10;
         else if(discovery_level>300 && gain>20)gain-=10;
     }else if((resume && !refresh) || gain>30)gain=20;
@@ -979,7 +1002,7 @@ static void connect_trial(void) {
     esp_sdr_fastlock_set_settle(18);
     struct br_central c;
     uint64_t start=sdr_cycles64()+1200*240;
-    uint32_t estimated=resume && !refresh?0:((audio.clk27_2<<2)+(start-observed)/75000)&0xfffffff;
+    uint32_t estimated=air || (resume && !refresh)?0:((audio.clk27_2<<2)+(start-observed)/75000)&0xfffffff;
     if(!br_page(&c,&local,&audio,(start/300000*4)&0xfffffff,estimated,8192))return;
     unsigned sends=0,first=0,second=0,replies=0,peak=0,late=0,setup=0;
     int missed=0,min_lead=1250;
@@ -1127,6 +1150,19 @@ static bool command(char **w,int n){
         if(!select_sco_power())return false;
         used=true;
         probe(cod,w[2]);
+        pairing_end();
+        return true;
+    }
+    // air <address> <step or 0>: call a bench peer directly. See tools/air_peer.py.
+    if(n==3 && !strcmp(w[0],"air") && ready && !used && strlen(w[1])==12 &&
+       strspn(w[1],"0123456789ABCDEFabcdef")==12 && atoi(w[2])>=0 && atoi(w[2])<=SCO_RF_STEP_MAX){
+        uint64_t peer=strtoull(w[1],NULL,16);
+        air_fixed=atoi(w[2]);
+        air=voice=calltest=scotest=long_trial=talk_trial=true;
+        if(!select_sco_power())return false;
+        audio=(struct bt_fhs){.nap=peer>>32,.uap=peer>>24,.lap=peer&0xffffff,.sr=1};
+        used=paged=true;
+        connect_trial();
         pairing_end();
         return true;
     }

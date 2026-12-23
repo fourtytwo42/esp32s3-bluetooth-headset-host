@@ -4,6 +4,7 @@
 #include "cvsd.h"
 #include "sco_trace.h"
 #include "talk_mix.h"
+#include "air_pattern.h"
 enum { VOICE_ADDR=2 };
 // Core Vol 2 Part C 4.1.4. Basic hopping until the agreed instant.
 // AHS(79) preserves the central's hop. Only the response frequency changes.
@@ -48,7 +49,8 @@ struct sco_stats {
     unsigned fec_bad,fec_fixed;
     unsigned crc_errors,sequence;
     // Two-way check: frame clock since the first inbound HV3, block levels only.
-    bool talk,mix;
+    bool talk,mix,air;
+    unsigned air_frames,air_clean,air_bits,air_filler;   // compared, perfect, wrong bits, no pattern at all
     const int16_t *clip;
     size_t clip_length;
     unsigned first_rx,level[TALK_FRAMES/TALK_BLOCK],heard[TALK_FRAMES/TALK_BLOCK];
@@ -69,7 +71,7 @@ static inline struct lmp_packet esco_short_setup(uint32_t clk){
 }
 // Is there silence to spend on a control poll?
 static inline bool sco_quiet(const struct sco_stats *a){
-    if(!a->received)return true;
+    if(!a->received || a->air)return true;
     unsigned frame=a->sent-a->first_rx;
     return a->mix?mix_quiet(frame,a->clip,a->clip_length):talk_quiet(frame);
 }
@@ -97,7 +99,8 @@ static inline size_t sco_generate(struct sco_stats *a,const struct acl_security 
     }else if((a->sent>=344 && a->sent<408) || (a->sent>=472 && a->sent<536))
         for(unsigned i=0;i<samples;i++)pcm[i]=tone[(a->sent*samples+i)%8];
     uint8_t octets[30];
-    cvsd_encode(&a->tx,pcm,octets,samples);
+    if(a->air)air_frame(a->sent,octets);
+    else cvsd_encode(&a->tx,pcm,octets,samples);
     for(unsigned i=0;i<samples*8;i++)bits[126+i]=(octets[i/8]>>(i%8))&1;
     unsigned width=samples*8+(a->ev?16:0);
     if(a->ev)bt_crc16(bits+126,samples*8,uap,bits+126+samples*8);
@@ -136,6 +139,11 @@ static inline bool sco_level(struct sco_stats *a,const struct acl_security *sec,
     for(unsigned i=0;i<samples*8;i++){
         octets[i/8]|=bits[i]<<(i%8);
         if(i>=3 && bits[i]==bits[i-1] && bits[i]==bits[i-2] && bits[i]==bits[i-3])a->runs++;
+    }
+    if(a->air){
+        unsigned wrong=air_errors(octets);
+        if(wrong>60)a->air_filler++;
+        else{a->air_frames++;a->air_clean+=!wrong;a->air_bits+=wrong;}
     }
     cvsd_decode(&a->rx,octets,pcm,samples);
     if(!a->received)a->first_rx=a->sent;
