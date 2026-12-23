@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include "bt_br/bt_bb.h"
+#include "channel_map.h"
+#include "hop_samples.h"
+static void published(void){
+    unsigned sets=sizeof hop_samples/sizeof *hop_samples;
+    assert(sets>=8);
+    for(unsigned s=0;s<sets;s++)for(unsigned i=0;i<64;i++)for(unsigned half=0;half<2;half++)
+        assert(bt_hop_adapted(hop_samples[s].address&0xfffffff,0x10+4*i+2*half,hop_samples[s].map)==hop_samples[s].channel[i]);
+}
+// One call window. Percent of replies on good and on weak channels.
+static void window(struct channel_map *m,unsigned from,unsigned to,unsigned good,unsigned weak){
+    static uint32_t clk,r=1;
+    for(unsigned i=0;i<CHANNEL_WINDOW;i++,clk+=12){
+        unsigned c=bt_hop_adapted(0xa96ef25,clk&0xffffffc,m->used);
+        assert(channel_used(m->used,c));
+        r=r*1103515245u+12345u;
+        channel_seen(m,c,(r>>16)%100<(c>=from && c<=to?weak:good));
+    }
+}
+static unsigned count(const struct channel_map *m){
+    unsigned n=0;
+    for(unsigned c=0;c<79;c++)n+=channel_used(m->used,c);
+    return n;
+}
+int main(void){
+    published();
+    struct channel_map m;
+    uint8_t next[10];
+    // All channels in use follows the basic sequence in the central's slots.
+    channel_start(&m);
+    assert(count(&m)==79 && !(m.used[9]&128));
+    for(uint32_t clk=0;clk<4000000;clk+=68)assert(bt_hop_adapted(0x7cba955,clk&~3u,m.used)==bt_hop_connection(0x7cba955,clk&~3u));
+    // Too little data, a dead link and an even loss all keep every channel.
+    for(unsigned c=0;c<79;c++)channel_seen(&m,c,c<40);
+    assert(!channel_next(&m,next));
+    for(unsigned t=0;t<200;t++){
+        channel_start(&m);window(&m,1,0,t%2?93:60,0);channel_next(&m,next);
+        unsigned lost=0;
+        for(unsigned c=0;c<79;c++)lost+=!channel_used(next,c);
+        assert(lost<=(t%2?0:12));
+    }
+    channel_start(&m);window(&m,1,0,5,0);assert(!channel_next(&m,next));
+    // A weak band goes, its neighbours stay, and it is tried again later.
+    channel_start(&m);window(&m,44,66,90,12);
+    assert(channel_next(&m,next));channel_use(&m,next);
+    for(unsigned c=46;c<=64;c++)assert(!channel_used(m.used,c));
+    for(unsigned c=0;c<=40;c++)assert(channel_used(m.used,c));
+    for(unsigned c=70;c<79;c++)assert(channel_used(m.used,c));
+    unsigned rounds=0;
+    while(!channel_used(m.used,55)){
+        window(&m,44,66,90,12);
+        if(channel_next(&m,next))channel_use(&m,next);
+        assert(++rounds<=CHANNEL_REST+1);
+    }
+    assert(rounds>=CHANNEL_REST-1);
+    // Never fewer than the specification's 20 channels, with some margin.
+    channel_start(&m);
+    for(unsigned t=0;t<6;t++){
+        window(&m,10,78,95,20);
+        if(channel_next(&m,next))channel_use(&m,next);
+        assert(count(&m)>=CHANNEL_LEAST && CHANNEL_LEAST>=20 && !(m.used[9]&128));
+    }
+    // The new map takes over on time once acknowledged. Until then, try both.
+    struct channel_plan p={0};
+    channel_start(&m);
+    memcpy(next,m.used,10);next[3]=0;
+    channel_plan(&p,next,1000);
+    assert(!channel_due(&p,&m,999,0) && channel_used(m.used,24) && p.waiting);
+    assert(channel_due(&p,&m,1000,1)==p.map);
+    assert(!channel_due(&p,&m,1012,0) && p.waiting);
+    p.acked=true;
+    assert(!channel_due(&p,&m,1024,0) && !p.waiting && !channel_used(m.used,24));
+    channel_plan(&p,next,3000);p.acked=true;
+    assert(!channel_due(&p,&m,2999,1) && p.waiting);
+    puts("Adapted hopping matches the published samples. Channel selection passed");
+}

@@ -114,6 +114,9 @@ uint8_t bt_hop_kernel(uint32_t addr28, uint8_t x, uint8_t y1, uint8_t a_xor,
 		      uint8_t c_xor, uint16_t d_xor, uint32_t f);
 /* Connection state: clk is the Central's 28-bit half-slot clock (CLK ticks 312.5 us). */
 uint8_t bt_hop_connection(uint32_t addr28, uint32_t clk);
+/* Adapted sequence (2.6.3): map bit k = channel k in use, least significant bit first.
+ * Both slots of an exchange use the Central's channel, so CLK1 is ignored. */
+uint8_t bt_hop_adapted(uint32_t addr28, uint32_t clk, const uint8_t map[10]);
 /* Page scan / inquiry scan: channel for native clock clkn (X = CLKN16-12, Y1 = 0). */
 uint8_t bt_hop_page_scan(uint32_t addr28, uint32_t clkn);
 uint8_t bt_hop_inquiry_scan(uint32_t clkn);

@@ -604,8 +604,9 @@ uint8_t bt_channel_from_index(uint32_t index)
 	return (uint8_t)((index * 2) % BT_CHANNEL_COUNT);
 }
 
-uint8_t bt_hop_kernel(uint32_t addr28, uint8_t x, uint8_t y1, uint8_t a_xor,
-		      uint8_t c_xor, uint16_t d_xor, uint32_t f)
+/* PERM5 out + E */
+static uint32_t hop_sum(uint32_t addr28, uint8_t x, uint8_t y1, uint8_t a_xor,
+			uint8_t c_xor, uint16_t d_xor)
 {
 	uint8_t a = (uint8_t)(((addr28 >> 23) & 0x1F) ^ (a_xor & 0x1F));
 	uint8_t b = (uint8_t)((addr28 >> 19) & 0x0F);
@@ -619,9 +620,14 @@ uint8_t bt_hop_kernel(uint32_t addr28, uint8_t x, uint8_t y1, uint8_t a_xor,
 			      ((addr28 >> 1) & 0x01));
 	uint8_t z = (uint8_t)((((x & 0x1F) + a) & 0x1F) ^ b);
 	uint8_t p_high = (uint8_t)(c ^ (y1 ? 0x1F : 0));
-	uint8_t perm = bt_perm5(z, p_high, d);
-	uint32_t idx = ((uint32_t)perm + e + (f % BT_CHANNEL_COUNT) + (y1 ? 32u : 0u)) % BT_CHANNEL_COUNT;
-	return bt_channel_from_index(idx);
+	return (uint32_t)bt_perm5(z, p_high, d) + e;
+}
+
+uint8_t bt_hop_kernel(uint32_t addr28, uint8_t x, uint8_t y1, uint8_t a_xor,
+		      uint8_t c_xor, uint16_t d_xor, uint32_t f)
+{
+	uint32_t sum = hop_sum(addr28, x, y1, a_xor, c_xor, d_xor);
+	return bt_channel_from_index((sum + (f % BT_CHANNEL_COUNT) + (y1 ? 32u : 0u)) % BT_CHANNEL_COUNT);
 }
 
 uint8_t bt_hop_connection(uint32_t addr28, uint32_t clk)
@@ -633,6 +639,25 @@ uint8_t bt_hop_connection(uint32_t addr28, uint32_t clk)
 	uint16_t d_xor = (uint16_t)((clk >> 7) & 0x1FF);
 	uint32_t f = ((clk >> 3) & 0x1FFFFF0u) % BT_CHANNEL_COUNT;
 	return bt_hop_kernel(addr28, x, y1, a_xor, c_xor, d_xor, f);
+}
+
+uint8_t bt_hop_adapted(uint32_t addr28, uint32_t clk, const uint8_t map[10])
+{
+	clk &= ~3u;
+	uint8_t ch = bt_hop_connection(addr28, clk);
+	if ((map[ch / 8] >> (ch % 8)) & 1) return ch;
+	uint32_t n = 0;
+	for (uint32_t c = 0; c < BT_CHANNEL_COUNT; c++) n += (map[c / 8] >> (c % 8)) & 1;
+	if (!n) return ch;
+	uint32_t sum = hop_sum(addr28, (clk >> 2) & 0x1F, 0, (clk >> 21) & 0x1F, (clk >> 16) & 0x1F,
+			       (clk >> 7) & 0x1FF);
+	uint32_t k = (sum + ((clk >> 3) & 0x1FFFFF0u)) % n;
+	/* Even used channels in ascending order, then the odd ones. */
+	for (uint32_t i = 0; i < BT_CHANNEL_COUNT; i++) {
+		uint8_t c = bt_channel_from_index(i);
+		if (((map[c / 8] >> (c % 8)) & 1) && !k--) return c;
+	}
+	return ch;
 }
 
 uint8_t bt_hop_page_scan(uint32_t addr28, uint32_t clkn)

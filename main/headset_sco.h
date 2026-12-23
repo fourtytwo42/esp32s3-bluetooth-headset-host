@@ -6,11 +6,13 @@
 enum { VOICE_ADDR=2 };
 // Core Vol 2 Part C 4.1.4. Basic hopping until the agreed instant.
 // AHS(79) preserves the central's hop. Only the response frequency changes.
+// During a call, channel_map.h then drops the channels that lose replies.
 enum { AFH_DELAY=480 };
-static inline struct lmp_packet sco_afh(uint32_t clk){
+static inline struct lmp_packet sco_afh(uint32_t clk,const uint8_t *map){
     uint32_t when=((clk>>1)+AFH_DELAY)&0x7ffffff;
-    return (struct lmp_packet){16,{60<<1,when,when>>8,when>>16,when>>24,1,
-                         255,255,255,255,255,255,255,255,255,127}};
+    struct lmp_packet out={16,{60<<1,when,when>>8,when>>16,when>>24,1}};
+    memcpy(out.p+6,map,10);
+    return out;
 }
 static inline uint32_t reply_hop_clock(uint32_t clk,bool afh){
     return afh?clk:(clk+2)&0xfffffff;
