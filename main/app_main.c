@@ -560,9 +560,14 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     int start_min=0,start_max=0;
     int call_gain=gain;
     unsigned gain_wait=0,gain_changes=0;
+    // Where the time went before a transmission that left late, in us after the previous one.
+    struct {uint16_t frame,armed,captured,next,ready,begin;} late_at[24];
+    unsigned late_n=0;
+    uint64_t mark_at=0,mark_armed=0,mark_captured=0,mark_next=0;
     unsigned usual=0,weak_n[10]={0},weak_found[10]={0},weak_clean[10]={0},weak_bits[10]={0};
     bool was_parked=false;
     for(unsigned k=1;k<=limit+33;k++){
+        mark_next=sdr_cycles64();
         // While waiting for the peer's SSP work, use a 15 ms interval.
         // Leave the next exchange fast whenever a control reply is queued.
         if(k>1 && s->phase>SSP_IDLE && lm.delivered && !lm.length && !done &&
@@ -871,6 +876,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             while(sdr_cycles64()+(tx_lead(180)+ESP_SDR_SHARE_GUARD_US)*240<at){}
             esp_sdr_share_take();
         }
+        const uint64_t mark_ready=sdr_cycles64();
         while(sdr_cycles64()+tx_lead(180)*240<at){}
         rc=sdr_cycles64()+110*240>=at?-ETIME:bt_tx_send((uint32_t)at,freq,&t);
         unsigned begin=(unsigned)((t.t_begin_done-t.t_begin_start)/240);
@@ -880,6 +886,12 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             esp_sdr_share_give();
             late_tx++;late_entry+=entry_late;late_begin+=t.t_begin_start!=0;
             late_sound+=lm.sco_active && !sco_quiet(&stats_sco);
+            if(lm.sco_active && late_n<24){
+                late_at[late_n].frame=stats_sco.sent-stats_sco.first_rx;
+                late_at[late_n].armed=(mark_armed-mark_at)/240;late_at[late_n].captured=(mark_captured-mark_at)/240;
+                late_at[late_n].next=(mark_next-mark_at)/240;late_at[late_n].ready=(mark_ready-mark_at)/240;
+                late_at[late_n++].begin=begin;
+            }
             if(k==voice_start)voice_start=0;    // the first voice exchange must carry the ACK
             if(++late_run<=64){rc=0;continue;}
             rc=-51;break;
@@ -916,6 +928,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         rc=esp_sdr_rx_capture_at(ESP_SDR_RATE_16MSPS,diagnostic?(long_trial && !talk_trial && h.type==voice_type?14400:8960):scan?8960:(width+22)*16,&b,
                                  at+(diagnostic?569:615)*240,650,&armed);
         esp_sdr_share_give();
+        mark_at=at;mark_armed=armed;mark_captured=sdr_cycles64();
         if(rc)break;
         struct bt_header hdr;
         bool checked=false;
@@ -1175,6 +1188,8 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     sound_stop(&stats_sco);
     wifi_mark(1);
     print_trace(anchor);
+    for(unsigned i=0;i<late_n;i++)P("RAW LATE frame=%u armed=%u captured=%u next=%u ready=%u begin=%u\n",late_at[i].frame,
+        late_at[i].armed,late_at[i].captured,late_at[i].next,late_at[i].ready,late_at[i].begin);
     P("RAW late_tx=%u entry=%u begun=%u in_sound=%u polls_in_sound=%u slowest_begin_us=%u tx_step=%u\n",
       late_tx,late_entry,late_begin,late_sound,polls_in_sound,slowest_begin,lm.power);
     P("RAW POWER changes=%u",step_n);
