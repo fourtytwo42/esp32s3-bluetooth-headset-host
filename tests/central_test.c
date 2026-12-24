@@ -204,24 +204,22 @@ static void predictions(void) {
 // also when the estimate is one 1.28 s step off.
 // Every moment and frequency a peer can start to listen at: how long until it hears an inquiry?
 static void searched(void) {
-    for(unsigned every=1024;every<=2048;every*=2)for(unsigned shared=0;shared<2;shared++){
-        unsigned worst=0;
-        uint64_t sum=0,n=0;
-        for(unsigned from=0;from<every;from+=3)for(unsigned k=0;k<32;k++){
-            bool heard=false;
-            for(unsigned at=from;!heard && at<48000;at+=every)for(unsigned i=0;!heard && i<9;i++){
-                const unsigned pair=at+i;
-                if(shared && br_inquiry_pause(pair))continue;
-                if(br_inquiry_step(pair)==((k+(at>>10))&31)){
-                    heard=true;sum+=pair;n++;
-                    if(pair>worst)worst=pair;
-                }
-            }
+    const double turn=BR_INQUIRY_TURN_CYCLES/240.;      // us
+    for(unsigned every=1280000;every<=2560000;every*=2)for(unsigned shared=0;shared<2;shared++){
+        double worst=0,sum=0;
+        unsigned n=0;
+        for(unsigned from=0;from<every;from+=3000)for(unsigned k=0;k<32;k++,n++){
+            double heard=0;
+            for(double at=from;!heard && at<60e6;at+=every)
+                for(uint32_t t=(uint32_t)(at/turn)+1;!heard && (t+.05)*turn<at+11250;t++)
+                    if(!(shared && br_inquiry_pause(t)) && br_inquiry_step(t)==((k+(unsigned)(at/1280000))&31))heard=t*turn;
             assert(heard);
+            sum+=heard;
+            if(heard>worst)worst=heard;
         }
-        printf("Synthetic search, peer listens every %u ms%s: heard after %u ms on average, %u at worst\n",
-               every*5/4,shared?", Wi-Fi on":"",(unsigned)(sum/n*5/4),worst*5/4);
-        assert(worst<(shared?16000u:8000u)*every/1024);
+        printf("Synthetic search, peer listens every %u ms%s: heard after %.1f s on average, %.1f at worst\n",
+               every/1000,shared?", Wi-Fi on":"",sum/n/1e6,worst/1e6);
+        assert(worst<(shared?22e6:12e6)*every/1280000);
     }
 }
 static void focused(void) {

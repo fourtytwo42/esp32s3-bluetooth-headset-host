@@ -41,12 +41,14 @@ bool br_finish(struct br_central *c,bool sent,const struct br_rx *rx);
 void br_cancel(struct br_central *c);
 // Leave Wi-Fi 20 ms in every 86.25 while nobody has answered. Peers listen every 1.28 s or
 // 2.56 s. A period of 80 ms divides both, so one pause over a peer's window covered them all.
-// Which of the 32 inquiry frequencies to send in a slot pair of 1.25 ms, counted from boot. A peer listens for
-// 9 slot pairs every 1.28 or 2.56 s and then moves up one frequency. A pattern that repeats in step with that
-// covers the same 9 each time and can miss it for half a minute. This one moves on by 9 per 1.28 s instead.
-static inline unsigned br_inquiry_step(uint32_t pair){return (pair+(pair>>10)*24)&31;}
-// 62.5 ms of inquiry, then 23.75 ms for Wi-Fi. Not a divisor of 1.28 s, for the same reason.
-static inline bool br_inquiry_pause(uint32_t pair){return pair%69>=50;}
+// Which of the 32 inquiry frequencies to send in a turn of the search, counted from boot. Sending, listening and
+// decoding take 1.4 ms, so 896 turns fill 1.28 s. A peer listens for 8 turns every 1.28 or 2.56 s and then moves up
+// one frequency. A pattern in step with that covers the same few each time and can miss it for half a minute.
+// This one moves on in each 1.28 s, so that successive windows cover different frequencies.
+enum { BR_INQUIRY_TURN_CYCLES=342857 };      // 1428.6 us at 240 MHz
+static inline unsigned br_inquiry_step(uint32_t turn){return (turn+turn/896*20)&31;}
+// 61.4 ms of inquiry, then 24.3 ms for Wi-Fi. Not a divisor of 1.28 s, for the same reason.
+static inline bool br_inquiry_pause(uint32_t turn){return turn%60>=43;}
 static inline bool br_page_pause(uint32_t elapsed){return elapsed%276>=212;}
 // With one ID per slot pair, half a train per 10 ms. Swap the halves every 2.56 s, so that a
 // window that missed its frequency gets the other half when the same train comes round.

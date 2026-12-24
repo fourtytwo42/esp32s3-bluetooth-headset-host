@@ -317,7 +317,6 @@ static void probe(uint32_t wanted_class,const char *wanted) {
     esp_sdr_share_take();
     sdr_busy_wait_us(ESP_SDR_SHARE_GUARD_US);
     uint64_t start=sdr_cycles64();
-    enum { PAIR=1250*240 };
     bool named=false;
     unsigned extended=0,audioHits=0;
     for(unsigned j=0;j<8192 && !(wanted_class?named:verified!=0);j++){
@@ -326,18 +325,18 @@ static void probe(uint32_t wanted_class,const char *wanted) {
             gain=gains[j/1024];
             if(esp_sdr_rx_set_gain(gain)){rc=-24;break;}
         }
-        uint32_t pair=(uint32_t)(sdr_cycles64()/PAIR)+1;
-        if(esp_sdr_share_active() && br_inquiry_pause(pair)){
+        uint32_t turn=(uint32_t)(sdr_cycles64()/BR_INQUIRY_TURN_CYCLES)+1;
+        if(esp_sdr_share_active() && br_inquiry_pause(turn)){
             esp_sdr_share_give();
-            while(br_inquiry_pause(pair))pair++;
-            while(sdr_cycles64()+(ESP_SDR_SHARE_GUARD_US+300)*240<(uint64_t)pair*PAIR){}
+            while(br_inquiry_pause(turn))turn++;
+            while(sdr_cycles64()+(ESP_SDR_SHARE_GUARD_US+300)*240<(uint64_t)turn*BR_INQUIRY_TURN_CYCLES){}
             esp_sdr_share_take();
             sdr_busy_wait_us(ESP_SDR_SHARE_GUARD_US);
         }
-        const unsigned x=br_inquiry_step(pair);
+        const unsigned x=br_inquiry_step(turn);
         struct bt_tx_report t={0};
         if(bt_tx_stage(id,68,tx[x],&t) || t.power_step!=expected_step() || t.air_cycles>100*240){rc=-20;break;}
-        while(sdr_cycles64()<(uint64_t)pair*PAIR){}
+        while(sdr_cycles64()<(uint64_t)turn*BR_INQUIRY_TURN_CYCLES){}
         uint64_t now=sdr_cycles64();
         if(now-start>=10240000ULL*240)break;
         rc=bt_tx_send(0,rx[x],&t);
