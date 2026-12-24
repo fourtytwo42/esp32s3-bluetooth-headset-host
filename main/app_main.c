@@ -574,6 +574,9 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     unsigned esco_n=0,esco_acked=0,esco_nacked=0,esco_again=0,esco_missed=0,again_peak=0,again_next=0;
     uint64_t again_at=0,again_from=0;       // a staged repeat that waits for its slot
     uint32_t again_freq=0;
+    enum {AGAIN_LOG=400};
+    static uint16_t again_log[AGAIN_LOG];   // frames sent twice, to compare with what the peer received
+    unsigned again_frame=0;
     unsigned late_n=0,pace_n=0,pace_ready=0,pace_next=0,pace_peak=0;     // the same for all voice frames
     uint64_t mark_at=0,mark_armed=0,mark_captured=0,mark_next=0;
     unsigned usual=0,weak_n[10]={0},weak_found[10]={0},weak_clean[10]={0},weak_bits[10]={0};
@@ -905,6 +908,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                 if(sdr_cycles64()+110*240<slot)rc2=bt_tx_send((uint32_t)slot,again_freq,&t2);
             }
             if(!rc2){
+                if(esco_again<AGAIN_LOG)again_log[esco_again]=(uint16_t)again_frame;
                 esco_again++;
                 if(t2.watchdog_fired || t2.session_over_limit){rc=-57;break;}
             }else if(rc2==-ETIME && (!t2.t_begin_start || tx_skipped(rc2,&t2)))esco_missed++;
@@ -1071,7 +1075,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                 if(ready2>again_peak)again_peak=ready2;
                 // Take the radio now: its guard time passes while the next frame is prepared.
                 esp_sdr_share_take();
-                again_at=at2;again_freq=f2;again_from=sdr_cycles64();
+                again_at=at2;again_freq=f2;again_frame=stats_sco.sent-1;again_from=sdr_cycles64();
             }
         }
         if(diagnostic && !resent)br_measure(&windows[ack_slot?0:ev_poll?1:2],b.words,b.count,hit,sample,checked);
@@ -1278,6 +1282,11 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     }
     if(esco_n)P("RAW ESCO frames=%u acked=%u refused=%u no_answer=%u again=%u too_late=%u ready_peak=%u next_peak=%u\n",esco_n,esco_acked,
         esco_nacked,esco_n-esco_acked-esco_nacked,esco_again,esco_missed,again_peak,again_next);
+    if(air)for(unsigned i=0;i<esco_again && i<AGAIN_LOG;i+=20){
+        P("RAW AGAIN");
+        for(unsigned j=i;j<i+20 && j<esco_again && j<AGAIN_LOG;j++)P(" %u",again_log[j]);
+        P("\n");
+    }
     if(pace_n)P("RAW PACE n=%u processed_us=%u ready_us=%u ready_peak=%u\n",pace_n,pace_next/pace_n,pace_ready/pace_n,pace_peak);
     P("RAW late_tx=%u entry=%u begun=%u in_sound=%u polls_in_sound=%u slowest_begin_us=%u tx_step=%u\n",
       late_tx,late_entry,late_begin,late_sound,polls_in_sound,slowest_begin,lm.power);

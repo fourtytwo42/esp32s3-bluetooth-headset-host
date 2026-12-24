@@ -13,7 +13,9 @@ what the adapter's own decoder makes of it: 16-bit little-endian, 8 kHz. With
 With `headset` as the last argument it can be found, and listens for 11.25 ms every
 1.28 s as headsets do, for the `airfind` command. Otherwise it listens all the time.
 
-  air_peer.py [seconds] [output.json] [fixed step, or 0 when the board alternates] [speak.pcm] [headset]
+With `quiet` as the last argument it stops listening for other devices during the call.
+
+  air_peer.py [seconds] [output.json] [fixed step, or 0 when the board alternates] [speak.pcm] [headset] [quiet]
 """
 import collections, fcntl, json, select, socket, struct, sys, time
 
@@ -98,6 +100,9 @@ class Adapter:
 
 
 def main():
+    quiet = sys.argv[-1] == 'quiet'                   # stop listening for others once connected
+    if quiet:
+        sys.argv.pop()
     sparse = sys.argv[-1] == 'headset'
     if sparse:
         sys.argv.pop()
@@ -195,7 +200,9 @@ def main():
         elif code == 0x08:
             note('encryption', d[0], d[3])
         elif code == 0x2C:
-            note('voice', d[0], 'type', d[9], 'rx', struct.unpack_from('<H', d, 12)[0], 'air', d[16])
+            if quiet:
+                hci.send(3, 0x1A, b'\x00')
+            note('voice', d[0], 'type', d[9], 'interval', d[10], 'window', d[11], 'rx', struct.unpack_from('<H', d, 12)[0], 'air', d[16])
         elif code == 0x05 and d[3] == 0x16:
             note('closed by this computer')
             break
