@@ -139,7 +139,9 @@ class Headset:
         h = self.hci = Adapter()
         listen = struct.pack('<HH', *self.p['scan'])
         eir = bytes([0, len(NAME) + 1, 9]) + NAME + b'\x05\x03\x1e\x11\x08\x11'
-        for command in ((3, 0x03), (3, 0x01, b'\xff' * 7 + b'\x3f'), (3, 0x13, NAME.ljust(248, b'\0')),
+        # A reset moved the clock of the bench adapter by 20.48 s, half its cycle of channels. Two leave it alone,
+        # as a headset's is between calls.
+        for command in ((3, 0x03), (3, 0x03), (3, 0x01, b'\xff' * 7 + b'\x3f'), (3, 0x13, NAME.ljust(248, b'\0')),
                         (3, 0x24, b'\x04\x04\x24'), (3, 0x52, eir.ljust(241, b'\0')), (3, 0x56, b'\x01'),
                         (3, 0x7A, b'\x00'), (3, 0x1C, listen), (3, 0x1E, listen), (3, 0x26, struct.pack('<H', self.p['air']))):
             h.setup(*command)
