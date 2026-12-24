@@ -13,8 +13,9 @@ static inline size_t long_eir_start(const uint8_t *bits,size_t n,uint8_t seed,un
     size_t have=n-126;
     if(type==10 || type==14){
         have=have/15*15;
-        if(bt_fec23_decode(bits+126,have,info,NULL))return 0;
-        have=have/15*10;
+        size_t blocks=0;
+        while(15*blocks<have && !bt_fec23_decode(bits+126+15*blocks,15,info+10*blocks,NULL))blocks++;
+        have=10*blocks;             // up to the first block that can't be corrected
     }else if(type==11 || type==15)memcpy(info,bits+126,have);
     else return 0;
     if(have<24)return 0;

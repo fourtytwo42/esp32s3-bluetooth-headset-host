@@ -158,9 +158,34 @@ static void rf_trial(void){
     assert(rf_drain(&c) && !c.rf.used && !c.rf.credits);
     puts("RFCOMM initiator, credit flow, HFP, invalid FCS and gating passed");
 }
+static void early_trial(void){
+    const uint8_t info[]={6,0,1,0,10,7,2,0,2,0},channel[]={8,0,1,0,2,17,4,0,1,0,0x57,0};
+    const uint8_t descriptor[]={18,0,0x41,0,6,0,9,0,13,0x35,3,0x19,0x11,0x1f,2,0,0x35,3,9,0,4,0};
+    struct lmp_packet p;
+    struct sdp_client c={0};
+    // In the clear: say what we support, refuse a channel, ignore the rest.
+    sdp_early(&c,false,2,info,sizeof info);
+    sdp_early(&c,false,2,channel,sizeof channel);
+    sdp_early(&c,false,2,descriptor,sizeof descriptor);
+    sdp_early(&c,false,1,info,sizeof info);
+    sdp_early(&c,false,2,info,9);
+    assert(c.pending==2 && !c.inbound && !c.early[0] && !c.started);
+    assert(sdp_next(&c,&p)==2 && p.p[4]==11 && p.p[5]==7);
+    assert(sdp_next(&c,&p)==2 && p.p[4]==3 && p.p[5]==17 && !p.p[8] && p.p[10]==0x57 && p.p[12]==3);
+    assert(sdp_start(&c) && !c.inbound);
+    // Encrypted, but still before the checks: the channel opens after them.
+    memset(&c,0,sizeof c);
+    sdp_early(&c,true,2,channel,sizeof channel);
+    assert(!c.pending && !c.inbound);
+    assert(sdp_start(&c) && c.inbound==0x57);
+    assert(sdp_next(&c,&p)==2 && p.p[4]==10);
+    assert(sdp_next(&c,&p)==2 && p.p[4]==3 && p.p[8]==0x41 && !p.p[12]);
+    puts("SSP SIG: early questions answered, early channels held or refused");
+}
 static void sdp_trial(void){
     struct sdp_client c={0};
     struct lmp_packet p;
+    early_trial();
     assert(sdp_start(&c) && sdp_next(&c,&p)==2 && p.n==10);
     {
         struct sdp_client in=c;

@@ -287,8 +287,7 @@ static void probe(uint32_t wanted_class,const char *wanted) {
         rx_count[RX_SEARCH].filtered+=good;rx_count[RX_SEARCH].both+=plain && good;
         if(!hit)continue;
         sync++;
-        if(!bt_decode_fhs(bits+72,294,&h,&f,&uap,&seed) || h.lt_addr || f.lt_addr ||
-            uap!=BT_DCI)continue;
+        if(!good || h.lt_addr || f.lt_addr)continue;       // decode once: the name follows closely
         valid++;
         // The EIR capture reuses the FHS sample buffer.
         unsigned level=br_magnitude(b.words,20);
@@ -1271,7 +1270,8 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                                   &llid,data,&size,&crc))crc=false;
                 if(!crc){bad++;size=0;}
                 else if(llid!=3 && !air && (sec->phase!=ENC_VERIFIED || !sd.started)){
-                    unmatched++;size=0;done=true;
+                    unmatched++;
+                    if(size)sdp_early(&sd,sec->phase>=ENC_ACTIVE,llid,data,size);
                 }
             }
             if(s->phase==SSP_CHECK_ACK || s->phase==SSP_CHECK)
@@ -1288,7 +1288,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                 struct bt_header base=hdr;
                 base.type=BT_TYPE_NULL;
                 lm_rx(&lm,&base,NULL,0);
-                if(!air && lm.last!=hdr.seqn && !sdp_receive(&sd,llid,data,size)){
+                if(!air && sd.started && lm.last!=hdr.seqn && !sdp_receive(&sd,llid,data,size)){
                     sd.failed=true;done=true;lm.ack=0;
                 }else{
                     lm.last=hdr.seqn;lm.ack=1;

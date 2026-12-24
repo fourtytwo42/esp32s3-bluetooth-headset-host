@@ -21,6 +21,7 @@ struct sdp_client {
     struct rf_link rf;
     bool assistant,local_call;
     bool echo;
+    uint8_t early[12];                      // a connection request to answer once started
 };
 bool rf_local_event(struct sdp_client *c,bool end);
 bool rf_speaker(struct sdp_client *c,unsigned value);
@@ -28,4 +29,6 @@ bool rf_send(struct sdp_client *c,const uint8_t *frame,unsigned n);
 bool sdp_start(struct sdp_client *c);
 bool sdp_poll(struct sdp_client *c);
 bool sdp_receive(struct sdp_client *c,unsigned llid,const uint8_t *data,size_t count);
+// Data from the peer before sdp_start. `secure`: it came encrypted. Never opens anything.
+void sdp_early(struct sdp_client *c,bool secure,unsigned llid,const uint8_t *data,size_t count);
 unsigned sdp_next(struct sdp_client *c,struct lmp_packet *packet);

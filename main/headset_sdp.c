@@ -35,10 +35,27 @@ static bool sig(struct sdp_client *c,unsigned code,unsigned id,const uint8_t *p,
     put(cmd+2,n);memcpy(cmd+4,p,n);
     return send_frame(c,1,cmd,n+4);
 }
+static bool control(struct sdp_client *c,unsigned code,unsigned id,const uint8_t *p,unsigned n);
 bool sdp_start(struct sdp_client *c){
     if(c->started)return false;
     c->started=true;
-    return sig(c,10,29,(uint8_t[]){2,0},2);
+    if(!sig(c,10,29,(uint8_t[]){2,0},2))return false;
+    return !c->early[0] || control(c,2,c->early[5],c->early+8,4);
+}
+// A peer may ask what we support as soon as the link is up, encrypted or not. The answer waits in
+// the queue. A channel waits for the security checks, or is refused when asked for in the clear.
+void sdp_early(struct sdp_client *c,bool secure,unsigned llid,const uint8_t *p,size_t n){
+    if(c->started || llid!=2 || n<8 || le(p)!=n-4 || le(p+2)!=1 || le(p+6)!=n-8 || !p[5])return;
+    if(p[4]==10 && n==10)control(c,10,p[5],p+8,2);
+    else if(p[4]==2 && n==12){
+        if(secure){
+            if(!c->early[0])memcpy(c->early,p,12);
+        }else{
+            uint8_t b[8]={0};
+            memcpy(b+2,p+10,2);b[4]=3;      // security block
+            sig(c,3,p[5],b,8);
+        }
+    }
 }
 bool sdp_poll(struct sdp_client *c){
     if(c->service && c->verified_resume && !c->pending){
