@@ -34,7 +34,10 @@ idf.py -B build-example -D SDKCONFIG=build-example/sdkconfig \
    `0x3fcd0000` have to stay free. A linker check fails if they are not.
 3. Keep everything of yours on core 0. A task of the component holds core 1 without a pause from
    `br_headset_connect()` until the call is over.
-4. Save a headset with the lab's `pair` command first. The component does not pair, and cannot choose between headsets yet.
+   This includes tasks that use floating point: they stay on the core where they first did so.
+4. Keep Wi-Fi's power saving off during a call. The component turns it off at the start, but does not notice when your
+   application turns it on again.
+5. Save a headset with the lab's `pair` command first. The component does not pair, and cannot choose between headsets yet.
    Its key is sealed with `.local/private_wrap.h` of the project that paired. An application needs the same file, and sets
    its folder with `BR_HEADSET_KEY_DIR` in CMake.
 
@@ -46,6 +49,27 @@ idf.py -B build-example -D SDKCONFIG=build-example/sdkconfig \
 | Static memory of the four components | mostly 30 KB for samples, 8 KB for tables, 4 KB for your sound |
 | Heap, from `br_headset_start()` | 21 KB for two tasks |
 | Core 1 | all of it while connecting or talking |
+
+## Beside a busy application
+
+Both cores share the instruction cache. In an application with a display, a wake word and cloud speech, the radio loop
+kept losing its code from it, and missed the start of 200 to 400 replies in a 15 s call. Three things changed that:
+
+- During the first half second of sound the component looks up in the cache which of its code the call uses, and locks
+  those lines there until the call ends: about 500 lines, 16 KB. It never takes more than half of the cache.
+- All code between sending and listening is in internal RAM, and the driver's lock no longer goes through FreeRTOS there.
+- A write to flash stops both cores for 20 ms or more. It now waits until the transmitter is off, and costs a few
+  frames. If the radio's work is interrupted anyway, the call goes on, unless that happens eight times in a few seconds.
+
+| Pretend headset, calls of 12 to 30 s | Late for a reply, per call | Frames confirmed the first time | Frames heard |
+| --- | --- | --- | --- |
+| Alone, with traffic | 0 | 87 to 96% | 92 to 97% |
+| In that application, before | 200 to 400 | 79 to 93% | 92 to 98% |
+| In that application, now | 0 to 10 | 94 to 99% | 94 to 99% |
+| Also with traffic, a changing display and 25 ms stops of the core | 1 to 6 | 84 to 96% | 91 to 97% |
+
+At the end of a call the component logs how many exchanges were late and how long the longest took. If the radio ended the
+call, it logs why.
 
 ## What to expect
 
