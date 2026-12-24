@@ -23,3 +23,5 @@ endif()
 set(KEY_DIR "${CMAKE_CURRENT_LIST_DIR}/../.local")
 execute_process(COMMAND "${PYTHON}" "${CMAKE_CURRENT_LIST_DIR}/../tools/local_key.py" "${KEY_DIR}" COMMAND_ERROR_IS_FATAL ANY)
 target_include_directories(${COMPONENT_LIB} PRIVATE "${KEY_DIR}")
+# The radio loop has to answer within a few hundred microseconds.
+set_source_files_properties(app_main.c PROPERTIES COMPILE_OPTIONS "-O2")

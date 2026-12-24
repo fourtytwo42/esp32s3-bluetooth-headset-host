@@ -1396,7 +1396,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         bool checked=false;
         unsigned sample=0;
         struct br_read read={0};
-        bool hit=false,blind=false,wide_read=false;
+        bool hit=false,blind=false,wide_read=false,summed=false;
         if(diagnostic && h.type==voice_type && armed>at+625*240){
             // Too late for the access code, but the sound starts 126 us after it.
             too_late++;
@@ -1426,6 +1426,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                 // Groups of 4 samples at 16 MS/s take 60 cycles.
                 const int32_t from=(int32_t)(armed-at)+(int32_t)first*240;
                 const int due=(reply_at-from+30)/60;
+                if(wide && reply_at){look.match=due;summed=true;}           // still in rx_iq if there is no header
                 if(!wide && !hit && reply_at && !ack_slot)blind=br_blind_rx(&rx_iq,due,reply_ratio,reply+126,&read);
                 if(hit){
                     struct bt_header vh;
@@ -1470,10 +1471,12 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         }
         if(wide && ev_slot && stats_sco.received && reply_at && !wide_read){
             // Without a header, or too late for one: the sound comes 131 us later, and has its own check.
-            const int32_t from=(int32_t)(armed-at);
-            const unsigned groups=b.count/4<BR_GROUPS?b.count/4&~3U:BR_GROUPS;
-            look.match=(reply_at-from)/60;
-            look.due=br_average(b.words,b.count,groups,&rx_iq);
+            look.due=summed;
+            if(!summed){
+                const unsigned groups=b.count/4<BR_GROUPS?b.count/4&~3U:BR_GROUPS;
+                look.match=(reply_at-(int32_t)(armed-at))/60;
+                look.due=br_average(b.words,b.count,groups,&rx_iq);
+            }
         }
         if(hit){
             bt_decode_header(reply+72,((clk+2)>>1)&63,c->local.uap,&hdr,&checked,NULL);
