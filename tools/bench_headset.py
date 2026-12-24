@@ -9,7 +9,7 @@ device. Everything it sees goes to a JSON file. Use a test link key only: it end
   bench_headset.py <profile> <seconds> <output.json> [link key in hex, or none]
   bench_headset.py list
 """
-import collections, json, select, signal, socket, struct, sys, time
+import base64, collections, json, select, signal, socket, struct, sys, time
 from air_peer import BYTES, Adapter, match
 
 BLUETOOTH, DEFER, VOICE = 274, 7, 11
@@ -346,7 +346,7 @@ class Headset:
         for i in range(min(good, default=0), max(good, default=-1) + 1):
             run = 0 if i in good else run + 1
             longest = max(longest, run)
-        return {'beeps': beeps(bytes(self.stream)) if decoded else [], 'longest_gap': longest, 'profile': self.profile, 'expect': self.p['expect'], 'about': self.p['about'], 'events': self.events, 'at': self.lines,
+        return {'beeps': beeps(bytes(self.stream)) if decoded else [], 'sound': base64.b64encode(self.stream).decode() if decoded else '', 'longest_gap': longest, 'profile': self.profile, 'expect': self.p['expect'], 'about': self.p['about'], 'events': self.events, 'at': self.lines,
                 'key': self.key.hex() if self.key else '', 'voice_bytes': len(self.stream),
                 'first': min(good, default=0), 'last': max(good, default=-1), 'clean': len(good)}
 

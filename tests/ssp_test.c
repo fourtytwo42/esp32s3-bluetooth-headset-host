@@ -107,6 +107,13 @@ static void sco_trial(void){
         seen[a.copy]++;
     }
     assert(seen[SECOND_ONLY]==SECOND_BEEPS*SECOND_BEEP && !seen[SECOND_NONE]);
+    // Beeps fade in and out within their own frames. The first group of `edges` does not.
+    a=(struct sco_stats){.ev=true,.talk=true,.edges=true};
+    const unsigned abrupt=SECOND_START,faded=SECOND_START+SECOND_GROUP;
+    assert(fade_sample(&a,abrupt,2048,0,30)==2048 && !fade_sample(&a,faded,2048,0,30));
+    assert(!fade_sample(&a,faded+SECOND_BEEP-1,2048,29,30) && fade_sample(&a,faded+4,-2048,0,30)==-2048);
+    assert(fade_sample(&a,faded+2,2048,0,30)==1024);
+    for(unsigned i=1,last=0;i<120;i++){const unsigned v=fade_sample(&a,faded+i/30,2048,i%30,30);assert(v>=last && v-last<40);last=v;}
     // Control polls settle where the peer answers. A good first place is kept without trying others.
     for(unsigned good=0;good<ESCO_PLACES;good++){
         struct esco_polls polls={0};

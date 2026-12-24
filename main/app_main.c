@@ -576,6 +576,7 @@ static int esco_send(struct esco_again *a){
 // Times in us from the start of the capture, 16 samples each. If Wi-Fi delays that, it is shorter by as much.
 enum { FAST_FROM=45, FAST_WORDS=6480, FAST_COUNT=FAST_FROM*16+FAST_WORDS, FAST_USUAL=57, FAST_SIDE=8, FAST_DELAY=40, FAST_SLIP=14 };
 static struct repeat_risk risk;
+static bool edges_trial;        // `edges`: abrupt beeps, then faded ones
 static bool second_trial;       // `second`: beeps that depend on the second copy
 static bool repeat_all;         // `always`: every frame twice, even while Wi-Fi shares the radio
 static uint32_t fast_words[FAST_WORDS] __attribute__((aligned(16)));
@@ -711,6 +712,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     stats_sco.hv2=hv2_trial;
     stats_sco.talk=talk_trial;
     stats_sco.second=second_trial;
+    stats_sco.edges=edges_trial;
     stats_sco.mix=mix_trial;
     stats_sco.air=air_raw();     // after `mix` or `echo`, send real CVSD audio
     stats_sco.echo=echo.ready?&echo:NULL;
@@ -1889,6 +1891,7 @@ static bool command(char **w,int n){
     if(n==1 && !strcmp(w[0],"esco") && ready && !used){esco_trial=true;P("RAW esco\n");return true;}
     if(n==1 && !strcmp(w[0],"short") && ready && !used && esco_trial){esco_window=2;P("RAW short\n");return true;}
     if(n==1 && !strcmp(w[0],"second") && ready && !used && esco_trial){second_trial=true;P("RAW second\n");return true;}
+    if(n==1 && !strcmp(w[0],"edges") && ready && !used){edges_trial=true;P("RAW edges\n");return true;}
     if(n==1 && !strcmp(w[0],"always") && ready && !used && esco_trial){repeat_all=true;P("RAW always\n");return true;}
     if(n==1 && !strcmp(w[0],"once") && ready && !used && esco_trial){esco_once=true;P("RAW once\n");return true;}
     if(n==1 && !strcmp(w[0],"pattern") && ready && !used){pattern=true;P("RAW pattern\n");return true;}

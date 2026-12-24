@@ -65,6 +65,7 @@ struct sco_stats {
     // Two-way check: frame clock since the first inbound HV3, block levels only.
     bool talk,mix,air;
     bool second;                // damage some first copies on purpose, see second_copy.h
+    bool edges;                 // the same two groups, the first without fades
     enum second_mode copy;      // how the latest frame went out
     unsigned air_frames,air_clean,air_bits,air_filler;   // compared, perfect, wrong bits, no pattern at all
     struct echo *echo;          // plays the microphone back instead of the test sounds
@@ -87,10 +88,24 @@ static inline struct lmp_packet esco_short_setup(uint32_t clk){
     return (struct lmp_packet){16,{254,12,1,VOICE_ADDR,clk>>27?2:0,0,4,0,7,7,20,0,20,0,2,0}};
 }
 // Is there silence to spend on a control poll?
+// A tone that starts or stops at once is a click by itself. Fade over its first and last frames.
+enum { FADE_FRAMES=4 };
+static inline unsigned sco_tone(const struct sco_stats *a,unsigned frame){
+    return a->second || a->edges?second_tone(frame):talk_tone(frame);
+}
+static inline int fade_sample(const struct sco_stats *a,unsigned frame,int x,unsigned i,unsigned samples){
+    if(a->edges && frame<SECOND_START+SECOND_GROUP)return x;        // the first group of `edges` keeps its clicks
+    unsigned before=0,after=0;
+    while(before<FADE_FRAMES && frame>before && sco_tone(a,frame-before-1))before++;
+    while(after<FADE_FRAMES && sco_tone(a,frame+after+1))after++;
+    const unsigned full=FADE_FRAMES*samples,in=before*samples+i,out=after*samples+samples-1-i;
+    const int64_t g=in<out?in:out;
+    return g>=full?x:(int)(x*g*g*(3*(int)full-2*g)/((int64_t)full*full*full));
+}
 static inline bool sco_quiet(const struct sco_stats *a){
     if(!a->received || a->air)return true;
     unsigned frame=a->sent-a->first_rx;
-    if(a->second)return second_quiet(frame);
+    if(a->second || a->edges)return second_quiet(frame);
     if(a->echo)return echo_quiet(echo_time(a->echo,frame));
     return a->mix?mix_quiet(frame,a->clip,a->clip_length):talk_quiet(frame);
 }
@@ -110,13 +125,13 @@ static inline size_t sco_generate(struct sco_stats *a,const struct acl_security 
         for(unsigned i=0;a->received && i<samples;i++)
             pcm[i]=mix_sample((a->sent-a->first_rx)*samples+i,a->clip,a->clip_length);
     }
-    unsigned period=a->talk && !a->mix && !a->echo && a->received?
-        (a->second?second_tone(a->sent-a->first_rx):talk_tone(a->sent-a->first_rx)):0;
+    unsigned period=a->talk && !a->mix && !a->echo && a->received?sco_tone(a,a->sent-a->first_rx):0;
     if(a->talk){
         // -24 dBFS triangle. Keep the headset off your ears.
         for(unsigned i=0;period && i<samples;i++){
             int x=((a->sent*samples+i)%period)*4*2048/period;
-            pcm[i]=x<2048?x:x<3*2048?2*2048-x:x-4*2048;
+            x=x<2048?x:x<3*2048?2*2048-x:x-4*2048;
+            pcm[i]=fade_sample(a,a->sent-a->first_rx,x,i,samples);
         }
     }else if((a->sent>=344 && a->sent<408) || (a->sent>=472 && a->sent<536))
         for(unsigned i=0;i<samples;i++)pcm[i]=tone[(a->sent*samples+i)%8];

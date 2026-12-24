@@ -126,6 +126,7 @@ The current parser accepts a single name token up to 26 bytes.
 | `filters` | Type before `air` to compare receive filter settings within one call. |
 | `gains` | The same for receive gain settings. |
 | `esco` | Type before `freshtalk`, `echo` or `air` to use eSCO, which checks each frame and repeats lost ones. Follow it with `once` to leave out the repeats, with `short` to ask for a two-slot window, with `always` to repeat every frame in such a window, or with `second` to learn whether the headset uses repeats there: it plays two groups of three beeps, and the second group depends on the second copies. Normally only the riskiest fifth is repeated there while Wi-Fi is on. |
+| `edges` | Type before `scotalk` to hear three beeps that start and stop abruptly, then three that fade in and out. Tells clicks in the sound from faults on the link. |
 | `hear` | Type before `freshtalk` to count how often the headset answers a POLL, by channel and at three transmit steps. It answers only when it heard one, so this shows the direction a headset does not report. |
 | `fixgain` | Keep the receive gain of the setup for the whole call. Normally it follows the level of the voice frames. |
 | `bench ADDRESS [KEY]` | Use a [pretend headset](docs/pretend-headsets.md) until the next restart. Leaves the saved headset alone. |
