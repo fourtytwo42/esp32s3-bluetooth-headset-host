@@ -6,7 +6,8 @@ idf_component_register(SRCS "app_main.c" "central.c" "pairing_check.c" "ssp.c" "
 set_source_files_properties(app_main.c br_cipher.c cvsd.c PROPERTIES COMPILE_OPTIONS "-O2")
 
 # wifi_hold.c has its own, stricter version of one check in the Wi-Fi library.
-target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--allow-multiple-definition")
+target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--allow-multiple-definition"
+    "-Wl,--wrap=esp_wifi_internal_tx" "-Wl,--wrap=esp_wifi_internal_tx_by_ref")
 
 target_include_directories(${COMPONENT_LIB} PRIVATE "${TC}/include" "${TC}/port")
 target_compile_definitions(${COMPONENT_LIB} PRIVATE uECC_SUPPORTS_secp192r1=1 BRLAB_SSP_TRIAL=1)

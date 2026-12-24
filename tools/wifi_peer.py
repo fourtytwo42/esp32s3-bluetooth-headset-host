@@ -62,20 +62,27 @@ def serve(conn):
 
 
 def stream(port):
-    """Numbered datagrams 5 ms apart for whoever asks. See wifi_hold.c."""
+    """Numbered datagrams for whoever asks. See wifi_hold.c."""
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         s.bind(("", port))
         while True:
-            ask, who = s.recvfrom(64)
-            if len(ask) != 8 or ask[:4] != b"STRM":
+            ask, who = s.recvfrom(256)
+            if len(ask) != 12 or ask[:4] != b"STRM":
                 continue
+            count, every = struct.unpack_from("<II", ask, 4)
             begin = time.monotonic()
-            for i in range(min(struct.unpack_from("<I", ask, 4)[0], 4096)):
-                time.sleep(max(0, begin + i * 0.005 - time.monotonic()))
+            for i in range(min(count, 4096)):
+                time.sleep(max(0, begin + i * max(every, 5) / 1000 - time.monotonic()))
                 try:
                     s.sendto(struct.pack("<I", i) + bytes(156), who)
                 except OSError as e:            # the board did not answer an address request
                     print("stream", i, e, flush=True)
+            s.setblocking(False)                    # what came meanwhile: speech, or the same request again
+            try:
+                while s.recvfrom(256):
+                    pass
+            except BlockingIOError:
+                s.setblocking(True)
 
 
 threading.Thread(target=stream, args=(int(sys.argv[1]) if len(sys.argv) > 1 else 5201,), daemon=True).start()

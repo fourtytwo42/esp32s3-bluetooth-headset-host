@@ -15,7 +15,7 @@
 enum { NULL_FUNCTION=0x48, TO_AP=0x01, ASLEEP=0x10, HEADER=24 };
 static uint8_t frame[2][HEADER];
 static bool ready;
-static volatile bool held;
+static volatile bool held,by_default;
 static TaskHandle_t speaker;
 static esp_timer_handle_t closing;
 static volatile unsigned gap_us,gap_lead;
@@ -43,14 +43,31 @@ void wifi_hold_say(bool hold){
     held=hold;
     if(esp_wifi_80211_tx(WIFI_IF_STA,frame[hold],HEADER,true)!=ESP_OK)counts.refused++;
 }
-static void on_close(void *arg){wifi_hold_say(true);}
+void wifi_hold_default(bool hold){
+    by_default=hold;
+    wifi_hold_say(hold);
+}
+// The network stack's way out. See the --wrap options in CMakeLists.txt.
+int __real_esp_wifi_internal_tx(wifi_interface_t ifx,void *buffer,uint16_t len);
+int __wrap_esp_wifi_internal_tx(wifi_interface_t ifx,void *buffer,uint16_t len){
+    const int rc=__real_esp_wifi_internal_tx(ifx,buffer,len);
+    if(by_default && held)wifi_hold_say(true);
+    return rc;
+}
+esp_err_t __real_esp_wifi_internal_tx_by_ref(wifi_interface_t ifx,void *buffer,size_t len,void *netstack);
+esp_err_t __wrap_esp_wifi_internal_tx_by_ref(wifi_interface_t ifx,void *buffer,size_t len,void *netstack){
+    const esp_err_t rc=__real_esp_wifi_internal_tx_by_ref(ifx,buffer,len,netstack);
+    if(by_default && held)wifi_hold_say(true);
+    return rc;
+}
+static void on_close(void *arg){wifi_hold_say(by_default);}
 static void speak(void *arg){
     for(;;){
         ulTaskNotifyTake(pdTRUE,portMAX_DELAY);
         wifi_hold_say(false);
         const int left=(int)(gap_us-gap_lead)-(int)((uint32_t)esp_timer_get_time()-gap_from);
         if(left>50)esp_timer_start_once(closing,left);
-        else wifi_hold_say(true);
+        else wifi_hold_say(by_default);
     }
 }
 bool wifi_hold_start(const uint8_t ap[6]){
@@ -68,6 +85,7 @@ bool wifi_hold_start(const uint8_t ap[6]){
 }
 void wifi_hold_gap(unsigned us,unsigned lead){
     if(!ready)return;
+    by_default=true;
     gap_us=us;gap_lead=lead;gap_from=(uint32_t)esp_timer_get_time();
     xTaskNotifyGive(speaker);
 }
@@ -100,30 +118,41 @@ bool wifi_rates_start(void){
 }
 void wifi_rates_read(struct rate_counts *o){*o=rates;memset(&rates,0,sizeof rates);}
 
-enum { STREAM_MS=5, STREAM_MAX=4096 };
+enum { STREAM_MAX=4096, TALK_MS=60, TALK_BYTES=180 };
 static struct stream_counts stream;
 static struct sockaddr_in source;
-static unsigned stream_ms;
+static unsigned stream_ms,stream_every;
+static bool stream_talk;
 static void listen_stream(void *arg){
     static uint8_t seen[STREAM_MAX/8],in[256];
     memset(seen,0,sizeof seen);
     int s=socket(AF_INET,SOCK_DGRAM,0);
     struct timeval wait={.tv_usec=20000};
-    const uint32_t ask[2]={0x4d525453,stream_ms/STREAM_MS};
+    static uint8_t speech[TALK_BYTES];
+    const uint32_t ask[3]={0x4d525453,stream_ms/stream_every,stream_every};
     if(s>=0 && !setsockopt(s,SOL_SOCKET,SO_RCVTIMEO,&wait,sizeof wait) &&
        sendto(s,ask,sizeof ask,0,(struct sockaddr *)&source,sizeof source)==sizeof ask){
-        int64_t first=0,end=esp_timer_get_time()+1000000;
+        int64_t first=0,begin=esp_timer_get_time(),end=begin+2000000,said_at=begin,asked=begin;
         while(esp_timer_get_time()<end){
             uint32_t n;
+            const int64_t t=esp_timer_get_time();
+            if(!first && t-asked>300000){       // the request itself can get lost
+                asked=t;
+                sendto(s,ask,sizeof ask,0,(struct sockaddr *)&source,sizeof source);
+            }
+            if(first && stream_talk && t-said_at>=TALK_MS*1000){
+                said_at=t;
+                sendto(s,speech,sizeof speech,0,(struct sockaddr *)&source,sizeof source);
+            }
             if(recv(s,in,sizeof in,0)<4)continue;
             memcpy(&n,in,4);
             if(n>=stream.expected)continue;
             const int64_t now=esp_timer_get_time();
-            if(!first){first=now-(int64_t)n*STREAM_MS*1000;end=first+(int64_t)stream_ms*1000+500000;}
+            if(!first){first=now-(int64_t)n*stream_every*1000;end=first+(int64_t)stream_ms*1000+500000;}
             if(seen[n/8]>>(n%8)&1){stream.twice++;continue;}
             seen[n/8]|=1<<(n%8);
             stream.received++;stream.while_held+=held;
-            const int64_t late=(now-first)/1000-(int64_t)n*STREAM_MS;
+            const int64_t late=(now-first)/1000-(int64_t)n*stream_every;
             if(late>(int64_t)stream.latest)stream.latest=(unsigned)late;
         }
     }
@@ -131,9 +160,10 @@ static void listen_stream(void *arg){
     stream.done=true;
     vTaskDelete(NULL);
 }
-void wifi_stream_start(const char *host,unsigned ms){
-    stream_ms=ms/STREAM_MS<STREAM_MAX?ms:(STREAM_MAX-1)*STREAM_MS;
-    stream=(struct stream_counts){.expected=stream_ms/STREAM_MS};
+void wifi_stream_start(const char *host,unsigned ms,unsigned every_ms,bool talk){
+    stream_every=every_ms?every_ms:20;stream_talk=talk;
+    stream_ms=ms/stream_every<STREAM_MAX?ms:(STREAM_MAX-1)*stream_every;
+    stream=(struct stream_counts){.expected=stream_ms/stream_every};
     source=(struct sockaddr_in){.sin_family=AF_INET,.sin_port=htons(5201)};
     if(!inet_aton(host,&source.sin_addr) ||
        xTaskCreatePinnedToCore(listen_stream,"stream",4096,NULL,6,NULL,0)!=pdPASS)stream.done=true;

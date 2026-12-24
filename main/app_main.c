@@ -82,6 +82,8 @@ static struct wifi_counts wifi_saved[2];
 static unsigned wifi_ms[2];
 static uint64_t wifi_from;
 static struct chat_counts chat_saved;
+static struct rate_counts rates_saved;
+static struct hold_counts hold_saved;
 static void wifi_mark(int phase){
     if(!esp_sdr_share_active())return;
     struct wifi_counts n;
@@ -89,11 +91,22 @@ static void wifi_mark(int phase){
     uint64_t now=sdr_cycles64();
     struct chat_counts talk;
     wifi_chat_read(&talk);
+    wifi_rates_read(&rates_saved);wifi_hold_read(&hold_saved);
     if(phase==1)chat_saved=talk;
     if(phase>=0){wifi_saved[phase]=n;wifi_ms[phase]=(unsigned)((now-wifi_from)/240000);}
     wifi_from=now;
 }
+static void rates_print(const struct rate_counts *r){
+    P("RAW RATES frames=%u repeats=%u 1M=%u 2-11M=%u 6-12M=%u 18-54M=%u ht",r->frames,r->repeats,r->slow,r->old,r->low,r->high);
+    for(int i=0;i<8;i++)P(" %u",r->ht[i]);
+    P("\n");
+}
+static void hold_print(const struct hold_counts *h){
+    P(" release=%u/%u us=%u/%u hold=%u/%u us=%u/%u refused=%u\n",h->sent[0],h->failed[0],h->mean[0],h->longest[0],
+      h->sent[1],h->failed[1],h->mean[1],h->longest[1],h->refused);
+}
 static void wifi_print(void){
+    if(wifi_ms[1]){rates_print(&rates_saved);P("RAW NOTICES");hold_print(&hold_saved);}
     static const char *const names[]={"search","link"};
     for(int i=0;i<2;i++)if(wifi_ms[i]){P("RAW WIFI %s",names[i]);wifi_report(&wifi_saved[i],wifi_ms[i]);wifi_ms[i]=0;}
     if(chat_saved.turns || chat_saved.missing){
@@ -202,20 +215,17 @@ static void hold_report(const char *name){
     struct hold_counts h;
     struct stream_counts s;
     wifi_hold_read(&h);wifi_stream_read(&s);
-    P("RAW HOLD %s stream=%u/%u twice=%u held=%u latest_ms=%u release=%u/%u us=%u/%u hold=%u/%u us=%u/%u refused=%u\n",
-      name,s.received,s.expected,s.twice,s.while_held,s.latest,h.sent[0],h.failed[0],h.mean[0],h.longest[0],
-      h.sent[1],h.failed[1],h.mean[1],h.longest[1],h.refused);
+    P("RAW HOLD %s stream=%u/%u twice=%u held=%u latest_ms=%u",name,s.received,s.expected,s.twice,s.while_held,s.latest);
+    hold_print(&h);
     struct rate_counts r;
     wifi_rates_read(&r);
-    P("RAW RATES frames=%u repeats=%u 1M=%u 2-11M=%u 6-12M=%u 18-54M=%u ht",r.frames,r.repeats,r.slow,r.old,r.low,r.high);
-    for(int i=0;i<8;i++)P(" %u",r.ht[i]);
-    P("\n");
+    rates_print(&r);
 }
 // Does the access point keep frames when asked, and does that save them from Bluetooth?
 static void hold_trial(const char *host,unsigned runs){
     enum { LEAD=230, PERIOD=3750, MS=6000 };
-    static const char *const names[]={"alone","voice","turn/16","turn+hold/16","voice","turn/32","turn+hold/32","voice","turn/64","turn+hold/64"};
-    static const unsigned turn[]={0,0,16,16,0,32,32,0,64,64};       // skip one slot in so many
+    static const char *const names[]={"alone","voice","hold/64","voice","hold/32","turn/32","hold/64","voice","hold/32","hold/16"};
+    static const unsigned turn[]={0,0,64,0,32,32,64,0,32,16};       // skip one slot in so many
     uint8_t a[6],own[68];
     struct stream_counts s;
     if(esp_read_mac(a,ESP_MAC_BT)!=ESP_OK || !wifi_hold_start(wifi_link_home()) || !wifi_rates_start())return;
@@ -223,14 +233,14 @@ static void hold_trial(const char *host,unsigned runs){
     for(unsigned mode=0;mode<runs;mode++){
         struct hold_counts none;
         sdr_sleep_ms(20);            // let a notice of the last run out first
-        wifi_hold_say(false);
+        wifi_hold_default(false);
         sdr_sleep_ms(200);
         wifi_hold_read(&none);
         struct rate_counts before;
         wifi_rates_read(&before);
         const bool hold=strstr(names[mode],"hold");
-        wifi_hold_say(hold);
-        wifi_stream_start(host,MS);
+        wifi_hold_default(hold);
+        wifi_stream_start(host,MS,20,true);
         uint64_t at=sdr_cycles64()+5000*240;
         for(unsigned slot=0;wifi_stream_read(&s),!s.done;slot++,at+=PERIOD*240){
             if(!mode){
@@ -255,7 +265,7 @@ static void hold_trial(const char *host,unsigned runs){
         }
         hold_report(names[mode]);
     }
-    wifi_hold_say(false);
+    wifi_hold_default(false);
 }
 
 // One 68-bit inquiry per slot pair. Use the other half of the TX slot
@@ -451,6 +461,7 @@ static bool brief;               // `brief`: end the call after 6 s of audio
 static unsigned minutes;         // `minutes`: or after this many
 static int fixed_step=-1;        // `step`: transmit at this step whatever the peer asks
 static struct wifi_turn turns;   // `turns`: leave out a voice frame now and then for Wi-Fi
+static bool turn_hold;           // and have the access point keep its frames until then
 static unsigned talk_frames(void){return minutes?minutes*16000:brief?1600:TALK_FRAMES;}
 static bool air_raw(void){return (air || pattern) && !mix_trial && !echo.ready;}
 static void trace_window(struct sco_event *e,const uint32_t *iq,unsigned words){
@@ -792,12 +803,14 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                 extra+=(phase+12-relative)%12;
             }
             // The skipped sound is lost rather than late: the headset hides the gap, and a call stays live.
-            if(turns.every && talk_trial && !poll && !observe && !lm.removing && stats_sco.received &&
+            if(turns.every && talk_trial && !again.at && !poll && !observe && !lm.removing && stats_sco.received &&
                !stats_sco.short_ev && !hv2_trial && !hear_trial && esp_sdr_share_active()){
                 const uint64_t due=start+(uint64_t)(c->elapsed-4+12*k+extra)*75000,now=sdr_cycles64();
                 if(turn_due(&turns,stats_sco.sent,wifi_link_beacon(esp_timer_get_time()+((int64_t)(due-now))/240))){
                     extra+=SCO_PERIOD;
                     stats_sco.sent++;
+                    const int64_t left=(int64_t)(due-now)/240+TURN_PERIOD-(int)tx_lead(180)-(int)ESP_SDR_SHARE_GUARD_US;
+                    if(turn_hold && left>0)wifi_hold_gap((unsigned)left,1500);
                 }
             }
             ack_slot=poll;
@@ -1438,6 +1451,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     esp_sdr_share_give();
     sound_stop(&stats_sco);
     wifi_mark(1);
+    if(turn_hold)wifi_hold_default(false);
     print_trace(anchor);
     for(unsigned i=0;i<late_n;i++)P("RAW LATE frame=%u armed=%u captured=%u next=%u ready=%u begin=%u\n",late_at[i].frame,
         late_at[i].armed,late_at[i].captured,late_at[i].next,late_at[i].ready,late_at[i].begin);
@@ -1766,10 +1780,13 @@ static bool command(char **w,int n){
     if(n==2 && !strcmp(w[0],"step") && ready && !used && atoi(w[1])>=0 && atoi(w[1])<=SCO_RF_STEP_MAX){
         fixed_step=sco_step=atoi(w[1]);P("RAW step=%d\n",sco_step);return true;
     }
-    // turns <frames> [aim]: skip one voice frame in so many, if asked when a beacon is due
-    if((n==2 || (n==3 && !strcmp(w[2],"aim"))) && !strcmp(w[0],"turns") && ready && !used && atoi(w[1])>=8 && atoi(w[1])<=2000){
-        turns=(struct wifi_turn){.every=atoi(w[1]),.aim=n==3};
-        P("RAW turns every=%u aim=%d\n",turns.every,turns.aim);return true;
+    // turns <frames> [aim] [hold]: skip one voice frame in so many, if asked when a beacon is due. With hold
+    // the access point keeps its frames until then.
+    if(n>=2 && n<=4 && !strcmp(w[0],"turns") && ready && !used && atoi(w[1])>=8 && atoi(w[1])<=2000){
+        turns=(struct wifi_turn){.every=atoi(w[1])};
+        for(int i=2;i<n;i++){turns.aim|=!strcmp(w[i],"aim");turn_hold|=!strcmp(w[i],"hold");}
+        if(turn_hold && (!esp_sdr_share_active() || !wifi_hold_start(wifi_link_home())))turn_hold=false;
+        P("RAW turns every=%u aim=%d hold=%d\n",turns.every,turns.aim,turn_hold);return true;
     }
     if(n==1 && !strcmp(w[0],"lostid") && ready && !used){lost_id=true;P("RAW lostid\n");return true;}
     if(n==1 && !strcmp(w[0],"brief") && ready && !used){brief=true;P("RAW brief\n");return true;}
@@ -1882,6 +1899,7 @@ static bool command(char **w,int n){
     if(n==3 && !strcmp(w[0],"wifiload") && ready && !used && esp_sdr_share_active()){
         wifi_load_start(w[1]);
         wifi_load_mode(atoi(w[2]));
+        P("RAW rates=%d\n",wifi_rates_start());
         return true;
     }
     if(!strcmp(w[0],"hold") && n>=2 && n<=3 && ready && !used && esp_sdr_share_active()){
