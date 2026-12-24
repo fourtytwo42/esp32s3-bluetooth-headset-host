@@ -20,11 +20,12 @@ struct sco_event {
 };
 struct sco_trace {
     unsigned count,dropped;
-    struct sco_event event[SCO_TRACE_MAX];
+    unsigned room;
+    struct sco_event *event;    // space for `room` events. Without any, all are dropped.
 };
 static inline uint8_t sco_clip(unsigned v){return v>255?255:v;}
 static inline void sco_trace_add(struct sco_trace *t,const struct sco_event *e){
-    if(t->count<SCO_TRACE_MAX)t->event[t->count++]=*e;
+    if(t->count<t->room)t->event[t->count++]=*e;
     else t->dropped++;
 }
 // Edges of the longest burst in per-bin magnitudes. One weak bin may be a

@@ -3,7 +3,8 @@
 #include <stdio.h>
 #include "sco_trace.h"
 #include "talk_mix.h"
-static struct sco_trace t;
+static struct sco_event events[SCO_TRACE_MAX];
+static struct sco_trace t={.room=SCO_TRACE_MAX,.event=events};
 int main(void){
     struct sco_cell c[3][6];
     // Real HV3 must visit all three even phases and return to the first.

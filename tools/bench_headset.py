@@ -9,7 +9,7 @@ device. Everything it sees goes to a JSON file. Use a test link key only: it end
   bench_headset.py <profile> <seconds> <output.json> [link key in hex, or none]
   bench_headset.py list
 """
-import base64, collections, json, select, signal, socket, struct, sys, time
+import base64, collections, json, math, select, signal, socket, struct, sys, time
 from air_peer import BYTES, Adapter, match
 
 BLUETOOTH, DEFER, VOICE = 274, 7, 11
@@ -92,6 +92,9 @@ def place(stream, period=16384, chunk=12000):
     return out
 
 
+WAVE = [round(3000 * math.sin(math.pi * i / 4)) for i in range(8)]
+
+
 def beeps(stream):
     """Start, length in ms, pitch and level of each beep in 16-bit sound. Pieces under 50 ms apart are one beep."""
     pcm = struct.unpack(f'<{len(stream) // 2}h', stream[:len(stream) // 2 * 2])
@@ -118,7 +121,7 @@ class Headset:
         self.p = dict(BASE, **PROFILES[profile])
         self.profile, self.seconds, self.key = profile, seconds, key
         self.t0, self.events, self.lines = time.time(), [], []
-        self.stream, self.sent = bytearray(), 0
+        self.stream, self.sent, self.spoken = bytearray(), 0, 0
         self.link = self.peer = self.sdp = self.rf = self.voice = self.voice_at = None
         self.requests, self.todo, self.buffer, self.steps = 0, [], b'', []
         self.sdp_rest, self.ready, self.wire = b'', False, collections.Counter()
@@ -246,7 +249,12 @@ class Headset:
             return
         self.stream += data
         try:
-            self.voice.send((b'\0' if self.p['air'] == 0x60 else b'\x5a') * len(data))
+            if self.p['air'] == 0x60:       # speak a steady 1 kHz tone, for the board's `echo` to play back
+                n = len(data) // 2
+                self.voice.send(struct.pack(f'<{n}h', *(WAVE[(self.spoken + i) % 8] for i in range(n))))
+                self.spoken += n
+            else:
+                self.voice.send(b'\x5a' * len(data))
         except OSError:
             self.wire['send failed'] += 1
 

@@ -508,6 +508,12 @@ __attribute__((optimize("O2"))) static void trace_strong(struct sco_event *e,con
 }
 // Printed after the radio stops. Raw rows can expose the hop sequence, so
 // keep the complete console output private. The tables are safe to publish.
+// The log takes 32 KB. `echo` needs that memory itself, and its call goes without.
+static void trace_begin(void){
+    if(trace.event || echo.ready)return;
+    for(unsigned n=SCO_TRACE_MAX;n>=400 && !trace.event;n-=200)
+        if((trace.event=malloc(n*sizeof *trace.event)))trace.room=n;
+}
 static void print_trace(unsigned anchor){
     if(!trace.count)return;
     static const unsigned cut[]={0,320,640,960,1280,SCO_TRACE_MAX};
@@ -758,6 +764,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     struct {uint16_t frame,armed,captured,next,ready,begin;} late_at[24];
     bool hear_gap=false;
     risk_init(&risk);
+    trace_begin();
     unsigned risk_lost=0,risk_hit=0,copies[3][4]={0},fast_before=0;
     unsigned esco_n=0,esco_acked=0,esco_nacked=0,again_peak=0,again_first=0;
     static struct esco_again again;
@@ -1380,7 +1387,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             .noise=use_fast?0:sco_clip(br_magnitude(b.words,480))};
             event.weak=sco_clip(read.weak);
             if(event.kind==SCO_EV_VOICE && !talk_trial)trace_window(&event,b.words,b.count);
-            else if(event.kind==SCO_EV_VOICE && trace.count<SCO_TRACE_MAX && !use_fast)trace_strong(&event,b.words,b.count,usual);
+            else if(event.kind==SCO_EV_VOICE && trace.count<trace.room && !use_fast)trace_strong(&event,b.words,b.count,usual);
             if(checked && hdr.type==voice_type)usual=usual?(15*usual+16*event.head)/16:16*event.head;
             sco_trace_add(&trace,&event);
             if(hear_trial && stats_sco.received && !lm.removing && armed<=at+625*240){
