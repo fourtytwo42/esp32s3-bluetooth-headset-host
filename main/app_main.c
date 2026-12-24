@@ -573,7 +573,7 @@ static int esco_send(struct esco_again *a){
 // That is too soon to read the reply first. So send every frame twice while there is sound, and read the reply,
 // copied out of the radio's memory, while the second one is on the air.
 // Times in us from the start of the capture, 16 samples each. If Wi-Fi delays that, it is shorter by as much.
-enum { FAST_FROM=45, FAST_WORDS=6480, FAST_COUNT=FAST_FROM*16+FAST_WORDS, FAST_USUAL=57, FAST_SIDE=8, FAST_DELAY=40 };
+enum { FAST_FROM=45, FAST_WORDS=6480, FAST_COUNT=FAST_FROM*16+FAST_WORDS, FAST_USUAL=57, FAST_SIDE=8, FAST_DELAY=40, FAST_SLIP=14 };
 static uint32_t fast_words[FAST_WORDS] __attribute__((aligned(16)));
 static struct {
     const uint8_t *ac;
@@ -1210,8 +1210,8 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         fast.done=false;
         const unsigned delay_us=armed>listen?(unsigned)((armed-listen)/240):0;
         if(want_fast)fast.delays[delay_us<4?0:delay_us<10?1:delay_us<20?2:delay_us<=40?3:4]++;
-        fast.off+=use_fast && !(delay_us<=wait+3 && delay_us+1>=wait && delay_us<=FAST_DELAY);
-        if(use_fast && !rc && delay_us<=wait+3 && delay_us+1>=wait && delay_us<=FAST_DELAY){
+        fast.off+=use_fast && !(delay_us<=wait+FAST_SLIP && delay_us+1>=wait && delay_us<=FAST_DELAY);
+        if(use_fast && !rc && delay_us<=wait+FAST_SLIP && delay_us+1>=wait && delay_us<=FAST_DELAY){
             const uint64_t at2=at+ESCO_AGAIN_FAST*75000;
             const uint8_t *map2=esco_slot?channel_esco(&plan,&channels,tick+ESCO_AGAIN_FAST,true):map;
             const uint32_t f2=2402+(adapted?bt_hop_adapted(addr,twice.clk,map2):bt_hop_connection(addr,twice.clk));
