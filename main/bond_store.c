@@ -46,6 +46,7 @@ bool bond_prepare(void){
     return true;
 }
 bool bond_known(void){return known;}
+bool bond_is_bench(void){return bench;}
 void bond_bench(uint64_t address,const uint8_t key[16]){
     bench=true;known=key!=NULL;
     ssp_clear(&saved,sizeof saved);

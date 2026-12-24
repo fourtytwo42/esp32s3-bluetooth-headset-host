@@ -207,13 +207,20 @@ static void rx_report(void){
           rx_count[i].plain,rx_count[i].both,rx_count[i].us/rx_count[i].n,rx_count[i].peak);
     memset(rx_count,0,sizeof rx_count);
 }
+static unsigned eir_missed,eir_unheard,eir_header,eir_types[16];   // why names went unread
 static bool eir(uint64_t when,uint8_t seed,const char *wanted) {
     uint8_t bits[400];
     char name[28];
     uint64_t armed=0;
     struct esp_sdr_rx_burst b;
     if(sdr_cycles64()>=when || esp_sdr_rx_capture_at(ESP_SDR_RATE_16MSPS,6752,&b,when-10*240,1400,&armed) ||
-       armed>when || !br_channel_rx(b.words,b.count,20,id,400,bits,sizeof(bits),NULL,&rx_iq))return false;
+       armed>when){eir_missed++;return false;}
+    if(!br_channel_rx(b.words,b.count,20,id,400,bits,sizeof(bits),NULL,&rx_iq)){eir_unheard++;return false;}
+    struct bt_header h;
+    bool ok=false;
+    bt_decode_header(bits+72,seed,BT_DCI,&h,&ok,NULL);
+    if(ok)eir_types[h.type&15]++;
+    else eir_header++;
     return short_eir_name(bits,sizeof(bits),seed,name,sizeof(name)) && !strcasecmp(name,wanted);
 }
 enum {SEARCHES=4};
@@ -310,7 +317,12 @@ static void probe(uint32_t wanted_class,const char *wanted) {
     P("RAW done rc=%d sent=%u captured=%u late=%u peak_us=%u ready_us=%u sync=%u valid=%u saved_match=%u\n",
         rc,sent,captured,late,peak,lag,sync,valid,verified);
     rx_report();
-    if(wanted_class)P("RAW audio=%u extended=%u name_match=%d\n",audioHits,extended,named);
+    if(wanted_class){
+        P("RAW audio=%u extended=%u name_match=%d\n",audioHits,extended,named);
+        P("RAW EIR missed=%u unheard=%u header=%u types",eir_missed,eir_unheard,eir_header);
+        for(unsigned i=0;i<16;i++)if(eir_types[i])P(" %u:%u",i,eir_types[i]);
+        P("\n");
+    }
     if(observed && ((refresh && addr48(&audio)==wanted_peer) ||
        (named && audio.class_of_device==wanted_class)) && !rc && !paged){
         paged=true;
@@ -714,7 +726,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             if(s->phase==SSP_IDLE && connected>=8 && lm_post_setup(&lm)){
                 // P-192 only for peers without Secure Connections.
                 if(!(c->remote_features[6]&8) || !(lm.host[0]&1) ||
-                   (lm.host[0]&8) || (!air && (lm.controller[1]&1)) ||
+                   (lm.host[0]&8) || (!air && !bond_is_bench() && (lm.controller[1]&1)) ||
                    (resume?!bond_resume(s,addr48(&c->local),addr48(&c->peer)):
                    !ssp_begin(s,addr48(&c->local),addr48(&c->peer),&out)))done=true;
             }else if(s->phase==SSP_CALCULATE){
