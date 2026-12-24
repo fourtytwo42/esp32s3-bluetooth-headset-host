@@ -204,7 +204,13 @@ popping than ordinary frames. Wi-Fi carried nothing during that call. Free memor
 echo test left 1 to 3 KB at the worst moment. The table for double packets has since moved to memory that
 only ordinary repeats use, which leaves 7 KB or more.
 A second call with both changes read 97% of the microphone frames, 3.4% were refused, and all three replies
-of the conversation came in time. The listener called it better again. Repeats have not been tried on it yet.
+of the conversation came in time. The listener called it better again. A third call, the first with repeats, was choppy throughout. This headset opens its audio about 4 seconds after
+the call is set up, but took longer this time. After 4.9 seconds without an answer the board used to try
+other slots, and the headset answered there: in its retransmission window. None of the 748 repeats was
+acknowledged, and 49% of the microphone frames arrived. The bench peer shows the same when the board is moved
+by two slots on purpose (`shift 2`), three calls each, alternating: 50 to 53% of the microphone frames, no
+acknowledged repeats and 96.9 to 98.4% of the sound, against 99.5 to 99.8% and 99.5 to 100% in the agreed slot. The
+board now keeps the agreed slot. Repeats still have to be heard on this headset.
 
 ## Limits
 
