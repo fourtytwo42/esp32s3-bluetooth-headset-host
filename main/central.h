@@ -25,6 +25,7 @@ struct br_central {
     uint8_t frozen, remote_features[8], remote_seq;
     bool request_acked, response_ok;
     bool focus;         // the peer clock comes from a fresh inquiry. Set after br_page().
+    bool blind;         // nothing is known of the peer clock. Set after br_page().
     bool raw_voice;     // also offer transparent SCO data. Set after br_page().
 };
 bool br_inquiry(struct br_central *c,uint32_t clock,uint32_t timeout_slots);
@@ -52,6 +53,8 @@ static inline bool br_inquiry_pause(uint32_t turn){return turn%60>=43;}
 // The pause moves in each 1.28 s. At a fixed place it could cover the same peer's window every time: one adapter
 // listened every 2.58 s, 30 whole pauses.
 static inline bool br_page_pause(uint32_t elapsed){return (elapsed+(elapsed>>12)*234)%276>=212;}
+// Paging without a clock is a search too: 1024 turns of 1.25 ms fill 1.28 s, and each 1.28 s covers other frequencies.
+static inline unsigned br_page_step(uint32_t elapsed){return ((elapsed>>2)+(elapsed>>12)*10)&31;}
 // With one ID per slot pair, half a train per 10 ms. Swap the halves every 2.56 s, so that a
 // window that missed its frequency gets the other half when the same train comes round.
 static inline unsigned br_page_half(uint32_t elapsed){return ((elapsed>>5)^(elapsed>>13))&1;}

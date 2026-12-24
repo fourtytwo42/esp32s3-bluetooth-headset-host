@@ -239,6 +239,45 @@ static void unpaused(void) {
         assert(worst<=2);
     }
 }
+// The same for a page to a peer whose clock is unknown, through to the FHS that follows its reply.
+static void called(void) {
+    static const unsigned intervals[]={4096,4132,8192,8266};      // ticks of 312.5 us
+    struct bt_fhs local={.lap=0x140883,.uap=0x15},peer={.lap=0x233445,.uap=0x41,.sr=1};
+    const uint32_t a=((peer.uap&15u)<<24)|peer.lap;
+    for(unsigned i=0;i<4;i++)for(unsigned shared=0;shared<2;shared++){
+        unsigned worst=0,n=0;
+        double sum=0;
+        for(unsigned from=0;from<intervals[i];from+=33)for(unsigned k=0;k<32;k++,n++){
+            bool heard=false;
+            for(unsigned at=from;!heard && at<200000;at+=intervals[i])for(unsigned t=(at+3)&~3u;!heard && t+1<=at+36;t+=4){
+                if((shared && br_page_pause(t)) || br_page_step(t)!=((k+(at>>12))&31))continue;
+                heard=true;sum+=t;
+                if(t>worst)worst=t;
+            }
+            assert(heard);
+        }
+        printf("Synthetic direct page, peer listens every %u ms%s: heard after %.1f s on average, %.1f at worst\n",
+               intervals[i]*5/16,shared?", Wi-Fi on":"",sum/n/3200,worst/3200.);
+        assert(worst<(shared?80000u:52000u)*(i<2?1:2));
+    }
+    for(unsigned k=0;k<32;k++){
+        const uint32_t listens=k*4096+1000;         // its clock when the window opens
+        struct br_central c;
+        struct br_round r;
+        assert(br_page(&c,&local,&peer,0,0,48000));
+        c.blind=true;
+        for(unsigned j=0;;j++){
+            assert(j<32 && br_plan(&c,&r));
+            const unsigned half=br_page_half(c.elapsed);
+            if(r.tx[half]!=bt_hop_page_scan(a,listens)){assert(!br_finish(&c,true,NULL));continue;}
+            assert(r.rx[half]==bt_hop_page_response(a,listens,2,0));
+            struct br_rx id={r.tick+2+half,r.rx[half],r.bits,68};
+            assert(br_finish(&c,true,&id) && br_plan(&c,&r));
+            assert(r.tx[0]==bt_hop_page_response(a,listens,0,1));
+            break;
+        }
+    }
+}
 static void focused(void) {
     struct bt_fhs local={.lap=0x140883,.uap=0x15},peer={.lap=0x233445,.uap=0x41,.sr=1};
     const uint32_t a=((peer.uap&15u)<<24)|peer.lap;
@@ -308,6 +347,7 @@ int main(void) {
     focused();
     searched();
     unpaused();
+    called();
     paused();
     predictions();
     unsigned passed=0;

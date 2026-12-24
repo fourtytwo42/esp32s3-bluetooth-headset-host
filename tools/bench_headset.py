@@ -33,6 +33,7 @@ BASE = dict(
     extra=(),                       # AT commands after the service level connection
     repeat_extra=0.0,               # send them again this often, in seconds
     scan=(0x800, 0x12),             # interval and window for being found and called, in slots
+    hidden=False,                   # listens for calls, but cannot be found
     split_sdp=0,                    # bytes per service discovery answer, 0 for all at once
     drop_after=0.0,                 # hang up this long after the voice link opened
     vanish_after=0.0,               # or stop answering without a word
@@ -56,6 +57,7 @@ PROFILES = {
     'fidgety': dict(about='reports its volume twice a second during the call', extra=('AT+VGS=9', 'AT+VGM=9'), repeat_extra=0.5),
     'wideband': dict(about='offers mSBC as well as CVSD', codecs='1,2'),
     'long-answers': dict(about='splits service discovery into short answers', split_sdp=12),
+    'hidden': dict(about='already paired, so it takes calls but cannot be found', hidden=True),
     'sleepy': dict(about='listens for a call only every 2.56 seconds', scan=(0x1000, 0x12)),
     'quitter': dict(about='hangs up two seconds into the call', drop_after=2.0, expect='drop'),
     'vanisher': dict(about='disappears two seconds into the call', vanish_after=2.0, expect='drop'),
@@ -124,7 +126,7 @@ class Headset:
         self.sco_listen.setsockopt(BLUETOOTH, DEFER, struct.pack('<I', 1))
         for s in self.sdp_listen, self.rf_listen, self.sco_listen:
             s.listen(2)
-        h.setup(3, 0x1A, b'\x03')
+        h.setup(3, 0x1A, b'\x02' if self.p['hidden'] else b'\x03')
         print('ready', flush=True)
 
     # Service discovery: one record with the RFCOMM channel, however it is asked.
