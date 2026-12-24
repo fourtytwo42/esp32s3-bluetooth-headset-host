@@ -4,6 +4,7 @@
 //   connect Wi-Fi: 20 MHz channel, WIFI_PS_NONE                       (or no Wi-Fi at all)
 //   br_headset_start()       once, on either core
 //   br_headset_connect()     looks for the headset for up to 40 s, then opens the call
+//   br_headset_connect_within()  the same with another limit, as for trying again and again
 //   br_headset_play()        sound for the headset, a little at a time
 //   br_headset_record()      sound from its microphone
 //   br_headset_disconnect()
@@ -34,13 +35,14 @@ enum br_headset_state {
 enum br_headset_end {
     BR_HEADSET_END_NONE,        // there was none yet
     BR_HEADSET_END_US,          // br_headset_disconnect()
-    BR_HEADSET_END_PEER,        // the headset hung up, as when its button is pressed
+    BR_HEADSET_END_PEER,        // the headset hung up, as when its button is pressed. Its wearer wants no call now.
     BR_HEADSET_END_LOST,        // no sign of it for 6 s: out of range, or it hung up and that was missed
     BR_HEADSET_END_SILENT,      // it never answered: off, out of range, or busy with another device
     BR_HEADSET_END_REFUSED,     // it answered, but no call came about
     BR_HEADSET_END_UNKNOWN,     // no headset is saved
     BR_HEADSET_END_WIFI,        // Wi-Fi is on another channel than at the first call. Restart to go on.
     BR_HEADSET_END_RADIO,       // the radio, or memory
+    BR_HEADSET_END_GONE,        // the headset closed the connection without hanging up, as when it is switched off
 };
 struct br_headset_status {
     enum br_headset_state state;
@@ -58,6 +60,7 @@ struct br_headset_status {
 bool br_headset_start(void);
 // False if it is not started, or not idle.
 bool br_headset_connect(void);
+bool br_headset_connect_within(unsigned seconds);     // to find it, 1 to 40
 void br_headset_disconnect(void);
 // Takes as many samples as fit, up to 128 ms ahead, and returns how many. None before the call is open.
 size_t br_headset_play(const int16_t *samples,size_t count);

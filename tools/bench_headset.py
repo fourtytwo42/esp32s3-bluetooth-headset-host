@@ -45,6 +45,7 @@ BASE = dict(
     split_sdp=0,                    # bytes per service discovery answer, 0 for all at once
     drop_after=0.0,                 # hang up this long after the voice link opened
     vanish_after=0.0,               # or stop answering without a word
+    button_after=0.0,               # or ask for the end of the call, as a button does
     forget=False,                   # has lost the link key
     wrong_key=False,
     air=0x63,                       # voice setting: 0x63 takes bits as they are, 0x60 has the adapter decode CVSD
@@ -137,7 +138,7 @@ class Headset:
         self.lib, self.wideband, self.shift = None, False, 0
         self.inbox, self.outbox, self.frames, self.holes = bytearray(), bytearray(), 0, 0
         for option in sys.argv[5:]:
-            for name in 'drop', 'vanish':
+            for name in 'drop', 'vanish', 'button':
                 if option.startswith(name + '='):
                     self.p[name + '_after'] = float(option.split('=')[1])
             if option.startswith('wide='):
@@ -382,6 +383,8 @@ class Headset:
                     self.hci.send(5, 7, struct.pack('<HB', self.link, which))
                 if p['drop_after']:
                     self.later(p['drop_after'], self.hang_up)
+                if p['button_after']:
+                    self.later(p['button_after'], lambda: self.say('AT+CHUP'))
                 if p['vanish_after']:
                     self.later(p['vanish_after'], self.vanish)
         elif code == 0x05 and struct.unpack_from('<H', d, 1)[0] == self.link:

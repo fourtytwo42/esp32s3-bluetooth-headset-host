@@ -1577,7 +1577,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         ESP_LOGI("br_headset","of %u exchanges: %u sent too late, %u heard too late, %u heard late, %u interrupted. Longest %u us, longest start %u us",
                  sent,late_tx,too_late,delayed,stumbles.total,worst,slowest_begin);
         live->end=rc?BR_HEADSET_END_RADIO:stopped()?BR_HEADSET_END_US:lost?BR_HEADSET_END_LOST:
-            stats_sco.received?BR_HEADSET_END_PEER:BR_HEADSET_END_REFUSED;
+            sd.rf.ag.hangup?BR_HEADSET_END_PEER:stats_sco.received?BR_HEADSET_END_GONE:BR_HEADSET_END_REFUSED;
     }
     // Nothing said in the call outlives it.
     ssp_clear(&wide_first,sizeof wide_first);ssp_clear(wide_in,sizeof wide_in);
@@ -1786,7 +1786,7 @@ static void connect_trial(void) {
     if(!fresh && !sweep_only && !clock_recalled)clock_recalled=clock_load(&clock_base);
     const bool recall=!fresh && !sweep_only && clock_recalled && wifi_air_clock(&home);
     if(recall)estimated=(clock_base+home+(uint32_t)((start-sdr_cycles64())/75000))&0x1ffff;
-    if(!br_page(&c,&local,&audio,(start/300000*4)&0xfffffff,estimated,page_map?24000:aimed?24576:fresh?16384:DIRECT_SLOTS))return;
+    if(!br_page(&c,&local,&audio,(start/300000*4)&0xfffffff,estimated,page_map?24000:aimed?24576:fresh?16384:live?live->patience*1600:DIRECT_SLOTS))return;
     c.raw_voice=air_raw() || live;
     c.wide_voice=lm_wide=wide_trial;
     c.focus=aimed || recall;c.blind=!aimed;

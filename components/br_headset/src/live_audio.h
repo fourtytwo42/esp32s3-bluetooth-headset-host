@@ -18,6 +18,7 @@ struct live_audio {
     unsigned missed,lost;
     unsigned sent,confirmed,due,heard;
     unsigned codecs;                    // offered by the headset
+    unsigned patience;                  // seconds to look for it
 };
 // Between calls, when nothing waits to be played: 128 ms of room at either rate.
 static inline void live_rate(struct live_audio *a,unsigned rate){

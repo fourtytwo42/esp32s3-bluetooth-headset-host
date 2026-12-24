@@ -45,10 +45,12 @@ bool br_headset_start(void){
     sdr_os_init();
     return headset_call_reserve() && xTaskCreatePinnedToCore(radio_task,"headset",16384,NULL,5,&radio,1)==pdPASS;
 }
-bool br_headset_connect(void){
+bool br_headset_connect(void){return br_headset_connect_within(40);}
+bool br_headset_connect_within(unsigned seconds){
     if(!radio || atomic_load(&busy))return false;
     live.missed=live.lost=live.sent=live.confirmed=live.due=live.heard=live.codecs=0;
     live_rate(&live,8000);
+    live.patience=seconds<1?1:seconds>40?40:seconds;
     atomic_store(&live.stop,false);
     atomic_store(&live.forget,false);
     atomic_store(&busy,true);

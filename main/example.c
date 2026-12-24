@@ -42,7 +42,7 @@ static void sound(void *arg){
 }
 static void report(void){
     static const char *const states[]={"off","idle","connecting","talking"};
-    static const char *const ends[]={"none","us","peer","lost","silent","refused","unknown","wifi","radio"};
+    static const char *const ends[]={"none","us","peer","lost","silent","refused","unknown","wifi","radio","gone"};
     struct br_headset_status s;
     br_headset_status(&s);
     P("BLOCK state=%s end=%s sent=%u confirmed=%u due=%u heard=%u missed=%u lost=%u codecs=%u rate=%u loudest=%d free=%u least=%u\n",states[s.state],ends[s.end],

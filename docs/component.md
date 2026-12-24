@@ -97,6 +97,10 @@ call, it logs why.
 
 Measured beside Wi-Fi with traffic, with a pretend headset unless noted.
 
+- Nothing calls again by itself. The end of a call says whether to: after `BR_HEADSET_END_PEER` the wearer hung
+  up and wants no call, after `BR_HEADSET_END_GONE` the headset was switched off or put away, and after
+  `BR_HEADSET_END_LOST` it went out of reach. `br_headset_connect_within(20)` keeps such an attempt short, since a
+  search takes radio time from Wi-Fi. Leave growing pauses between attempts.
 - Finding the headset takes a fraction of a second when its clock is known and has not changed, and up to 40 s
   otherwise. The component saves the clock after each call.
 - Over 30 calls, up to 8 in a row without a restart. Free memory did not shrink from call to call.
