@@ -1426,7 +1426,8 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             if(known && !acked){risk_lost++;risk_hit+=want_fast;}
             if(slide){late_acked+=acked;late_heard+=known && hdr.type==voice_type;}
             esco_n++;esco_acked+=acked;esco_nacked+=checked && hdr.lt_addr==VOICE_ADDR && !hdr.arqn;
-            if(!acked && !esco_once && stats_sco.received && lm.voice_request[7]>=ESCO_WINDOW){     // nothing to repeat before the peer opens its audio
+            // Packets of double size are not repeated yet.
+            if(!acked && !wide && !esco_once && stats_sco.received && lm.voice_request[7]>=ESCO_WINDOW){     // nothing to repeat before the peer opens its audio
                 const uint32_t clk2=(clk+ESCO_AGAIN)&0xfffffff;
                 const uint64_t at2=at+ESCO_AGAIN*75000;
                 const uint8_t *map2=esco_slot?channel_esco(&plan,&channels,tick+ESCO_AGAIN,true):map;
@@ -1988,7 +1989,7 @@ static bool command(char **w,int n){
     if(n==1 && !strcmp(w[0],"edges") && ready && !used){edges_trial=true;P("RAW edges\n");return true;}
     if(n>=1 && n<=3 && !strcmp(w[0],"double") && ready && !used && esco_trial && !bt_tx_edr_init()){
         edr_init(&wide_filter);
-        wide_trial=esco_once=true;                      // repeats are for ordinary frames so far
+        wide_trial=true;
         if(n>1 && !strcmp(w[1],"hold") && esp_sdr_share_active() && wifi_hold_start(wifi_link_home()))turn_hold=true;
         if(n>2 && atoi(w[2])>=300 && atoi(w[2])<=4000)wide_close=atoi(w[2]);
         P("RAW double hold=%d close=%u\n",turn_hold,wide_close);

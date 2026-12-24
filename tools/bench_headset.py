@@ -60,7 +60,7 @@ PROFILES = {
     'wideband': dict(about='offers mSBC as well as CVSD', codecs='1,2'),
     'long-answers': dict(about='splits service discovery into short answers', split_sdp=12),
     'hidden': dict(about='already paired, so it takes calls but cannot be found', hidden=True),
-    'tones': dict(about='like hidden, but decodes ordinary sound and lists the beeps', hidden=True, air=0x60, window=POWER),
+    'tones': dict(about='like hidden, but decodes ordinary sound and lists the beeps', hidden=True, air=0x60, window=POWER, packets=NO_EDR & ~0x40 | EV3 | HV3),
     'double': dict(about='like hidden, and takes voice packets of double size', hidden=True, packets=NO_EDR & ~0x40 | EV3 | HV3),
     'sleepy': dict(about='listens for a call only every 2.56 seconds', scan=(0x1000, 0x12)),
     'quitter': dict(about='hangs up two seconds into the call', drop_after=2.0, expect='drop'),
