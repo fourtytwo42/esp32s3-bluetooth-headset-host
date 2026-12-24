@@ -509,9 +509,9 @@ __attribute__((optimize("O2"))) static void trace_strong(struct sco_event *e,con
 // keep the complete console output private. The tables are safe to publish.
 static void print_trace(unsigned anchor){
     if(!trace.count)return;
-    static const unsigned cut[]={0,320,640,960,1280,1600,2000,2400,SCO_TRACE_MAX};
+    static const unsigned cut[]={0,320,640,960,1280,SCO_TRACE_MAX};
     P("RAW TRACE events=%u dropped=%u anchor=%u\n",trace.count,trace.dropped,anchor);
-    for(unsigned b=0;b<8;b++){
+    for(unsigned b=0;b<5;b++){
         struct sco_cell c[3][6];
         // Cut by outgoing voice frames, so control polls don't move a block.
         unsigned voice=0,from=trace.count,to=trace.count;
@@ -574,8 +574,8 @@ static int esco_send(struct esco_again *a){
 // copied out of the radio's memory, while the second one is on the air.
 // Times in us from the start of the capture, 16 samples each. If Wi-Fi delays that, it is shorter by as much.
 enum { FAST_FROM=45, FAST_WORDS=6480, FAST_COUNT=FAST_FROM*16+FAST_WORDS, FAST_USUAL=57, FAST_SIDE=8, FAST_DELAY=40 };
+static uint32_t fast_words[FAST_WORDS] __attribute__((aligned(16)));
 static struct {
-    uint32_t *copy;
     const uint8_t *ac;
     uint8_t *reply;
     size_t capacity;
@@ -586,15 +586,10 @@ static struct {
     unsigned sent,late,unready,slow,copied,staged,begun;        // the last three are the longest, in us from the frame
 } fast;
 extern void bt_tx_copy_symbols(uint32_t *to,const uint32_t **symbols,unsigned count);
-static bool fast_begin(void){
-    if(fast.copy)return true;
-    fast.copy=heap_caps_aligned_alloc(16,FAST_WORDS*4,MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
-    return fast.copy!=NULL;
-}
 static void fast_copy(const uint32_t *words,unsigned from){
     const uint32_t *symbols[FAST_WORDS/40];
     for(unsigned i=0;i<FAST_WORDS/40;i++)symbols[i]=words+from+i*40;
-    bt_tx_copy_symbols(fast.copy,symbols,FAST_WORDS/40);
+    bt_tx_copy_symbols(fast_words,symbols,FAST_WORDS/40);
 }
 // Runs while the first frame is on the air.
 struct fast_frame { const struct sco_stats *stats; const struct acl_security *sec; uint32_t lap,clk; uint8_t uap,*bits; bool ready; };
@@ -607,7 +602,7 @@ static void fast_prepare(void *arg){
 }
 static void fast_read(void *arg){
     (void)arg;
-    fast.average=br_average(fast.copy+fast.first*16-fast.from,fast.count-fast.first*16,4*(2*FAST_SIDE+382)+4,&rx_iq);
+    fast.average=br_average(fast_words+fast.first*16-fast.from,fast.count-fast.first*16,4*(2*FAST_SIDE+382)+4,&rx_iq);
     fast.hit=fast.average && br_filtered_rx(&rx_iq,2*FAST_SIDE,fast.ac,382,fast.reply,fast.capacity,&fast.sample,&fast.read);
     fast.done=true;
 }
@@ -1135,7 +1130,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         }
         again_ready=false;
         const unsigned again_ticks=esco_trial && !esco_once?esco_again(lm.voice_request[7]):0;
-        const bool want_fast=again_ticks==ESCO_AGAIN_FAST && fast.copy && lm.sco_active && lm.extended_voice && !lm.removing &&
+        const bool want_fast=again_ticks==ESCO_AGAIN_FAST && lm.sco_active && lm.extended_voice && !lm.removing &&
                              h.type==7 && !ack_slot && !close && stats_sco.received && (pattern || !sco_quiet(&stats_sco));
         if(again_ticks==ESCO_AGAIN && lm.sco_active && !lm.removing && h.type==7 && !ack_slot &&
            sdr_cycles64()+(tx_lead(180)+ESP_SDR_SHARE_GUARD_US+350)*240<at){
@@ -1225,7 +1220,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             fast_copy(b.words,fast.from);
             const unsigned copied=(unsigned)((sdr_cycles64()-at)/240);
             if(copied>fast.copied)fast.copied=copied;
-            b.words=fast.copy-fast.from;
+            b.words=fast_words-fast.from;
             if(bt_tx_stage_prepared(f2,&t2) || t2.power_step!=expected_step()){rc=-56;break;}
             const unsigned staged=(unsigned)((sdr_cycles64()-at)/240);
             if(staged>fast.staged)fast.staged=staged;
@@ -1871,7 +1866,7 @@ static bool command(char **w,int n){
         return true;
     }
     if(n==1 && !strcmp(w[0],"filters") && ready && !used){lpf_trial=true;gain_trial=false;P("RAW filters\n");return true;}
-    if(n==1 && !strcmp(w[0],"esco") && ready && !used){esco_trial=true;P("RAW esco fast=%d\n",fast_begin());return true;}
+    if(n==1 && !strcmp(w[0],"esco") && ready && !used){esco_trial=true;P("RAW esco\n");return true;}
     if(n==1 && !strcmp(w[0],"short") && ready && !used && esco_trial){esco_window=2;P("RAW short\n");return true;}
     if(n==1 && !strcmp(w[0],"once") && ready && !used && esco_trial){esco_once=true;P("RAW once\n");return true;}
     if(n==1 && !strcmp(w[0],"pattern") && ready && !used){pattern=true;P("RAW pattern\n");return true;}

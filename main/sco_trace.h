@@ -5,7 +5,7 @@
 #include <stdint.h>
 #include <string.h>
 
-enum { SCO_TRACE_MAX=3300, SCO_LONG_FRAMES=2560 };
+enum { SCO_TRACE_MAX=1600, SCO_LONG_FRAMES=2560 };
 enum sco_kind { SCO_EV_POLL, SCO_EV_VOICE, SCO_EV_LISTEN };
 enum { SCO_RX_SYNC=1, SCO_RX_VALID=2, SCO_RX_ARQN=4, SCO_RX_SEQN=8, SCO_RX_CRC=16 };
 struct sco_event {
