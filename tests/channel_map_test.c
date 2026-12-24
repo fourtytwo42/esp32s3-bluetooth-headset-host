@@ -86,6 +86,22 @@ int main(void){
         assert(channel_quiet(&m,next)>=30);
         for(unsigned c=0;c<34;c++)assert(channel_used(next,c));
     }
+    // Frames that the headset refuses count, even if every channel answers alike.
+    for(unsigned share=0;share<=30;share+=30){
+        channel_start(&m);
+        uint32_t r=3;
+        for(unsigned i=0;i<2*CHANNEL_WINDOW;i++){
+            unsigned c=bt_hop_connection(0xa96ef25,12*i&~3u);
+            r=r*1103515245u+12345u;
+            const bool refused=(r>>16)%100<(c>=40 && c<=63?share:2);
+            channel_seen(&m,c,!refused);channel_heard(&m,c,6);
+            if(refused)channel_refused(&m,c);
+        }
+        memcpy(next,m.used,10);
+        const unsigned dropped=channel_quiet(&m,next);
+        assert(share?dropped>=16:dropped<=2);
+        for(unsigned c=0;c<34;c++)assert(channel_used(next,c));
+    }
     // The same share everywhere is no reason to hop over fewer channels.
     for(unsigned share=0;share<=45;share+=15){
         unsigned lost=0;

@@ -155,6 +155,25 @@ static inline size_t esco_repeat(const struct sco_stats *a,const struct acl_secu
 // Slots from a voice frame to a control poll. A peer with a short window may ignore other
 // addresses inside it, so poll in the slot pair that follows.
 static inline unsigned esco_poll_slot(unsigned window){ return window>=ESCO_WINDOW?2:4; }
+// With its audio open a headset may stop answering there. Try each place a few times and keep the
+// best. Slot 0 takes the place of one voice frame. The others cost two.
+enum { ESCO_PLACES=3, ESCO_TRIES=4 };
+struct esco_polls { uint16_t tries[ESCO_PLACES],answers[ESCO_PLACES]; };
+static inline unsigned esco_poll_place(const struct esco_polls *p){
+    unsigned best=0;
+    for(unsigned i=0;i<ESCO_PLACES;i++)if(p->tries[i]<ESCO_TRIES){
+        // Already good enough: do not spend voice on the rest.
+        if(i && 4*p->answers[best]>=3*p->tries[best])return best;
+        return i;
+    }else if(p->answers[i]*p->tries[best]>p->answers[best]*p->tries[i])best=i;
+    return best;
+}
+static inline void esco_polled(struct esco_polls *p,unsigned place,bool answered){
+    if(place>=ESCO_PLACES)return;
+    p->tries[place]++;p->answers[place]+=answered;
+}
+// Voice frames between two attempts to deliver a control message.
+static inline unsigned esco_poll_rest(bool quiet){ return quiet?3:8; }
 // If the peer answers control polls but never an audio frame, try the two other slot pairs:
 // it may count the offset differently. Most headsets open their audio within six seconds.
 static inline unsigned esco_sweep(unsigned sent){ return sent<1300?0:sent<2000?2:4; }

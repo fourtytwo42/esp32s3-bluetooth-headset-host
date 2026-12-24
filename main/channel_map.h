@@ -47,6 +47,9 @@ static inline bool channel_heard(struct channel_map *m,unsigned c,unsigned level
     m->busy[c]+=busy;
     return busy;
 }
+// The headset answered, but had not received our frame. Its own surroundings are to blame, so this
+// counts like a burst: no other channel's replies can hide it.
+static inline void channel_refused(struct channel_map *m,unsigned c){ if(c<79)m->busy[c]++; }
 static inline void channel_use(struct channel_map *m,const uint8_t *map){
     memcpy(m->used,map,10);
     channel_clear(m);

@@ -537,6 +537,8 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     struct br_window windows[4]={0};
     unsigned voice_types[16]={0},voice_start=0,pre_voice=0,voice_ack=0;
     bool ack_slot=false;
+    struct esco_polls places={0};
+    unsigned poll_place=ESCO_PLACES;
     unsigned acl_checks=0,acl_returns=0,voice_miss=0;
     unsigned listen_hits[3]={0},listen_voice[3]={0},control_phase=0;
     bool echo_sent=false;
@@ -630,7 +632,6 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             if(!voice_start)voice_start=k;
             if(!esco_trial)shift=long_trial && !talk_trial?sco_sweep(stats_sco.sent):0;
             else if(!air && !lm.removing && !esco_acked && !esco_nacked)shift=esco_sweep(stats_sco.sent);
-            const unsigned poll_slot=esco_trial?esco_poll_slot(lm.voice_request[7]):2;
             // Use a single POLL to ACK SCO setup before the first HV3.
             // The separate eSCO diagnostic still probes return phases.
             unsigned pos=k-voice_start;
@@ -651,11 +652,15 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             bool probe=!esco_trial && !lm.removing && lm.extended_voice && !stats_sco.short_ev && pos>=48 && pos<144 &&
                        !stats_sco.received && !voice_ack;
             observe=probe && (pos%4!=0);
-            bool poll=probe?!observe:(pos<(scotest?1u:16u) || voice_miss>=3 || lm.removing || lm.length || sd.pending || sd.rf.used);
+            bool poll=probe?!observe:(pos<(scotest?1u:16u) || voice_miss>=(esco_trial && stats_sco.received?64:3) || lm.removing || lm.length || sd.pending || sd.rf.used);
             // HV3 replies carry no ACL-U. Give up a frame about twice a second, in
             // silence, so the headset can still deliver volume and call commands.
             bool quiet=sco_quiet(&stats_sco);
             if(talk_trial && sco_poll_due(stats_sco.sent-last_poll,quiet))poll=true;
+            const bool open=esco_trial && stats_sco.received && !lm.removing;
+            poll_place=open?esco_poll_place(&places):ESCO_PLACES;
+            const unsigned poll_slot=open?2*poll_place:esco_trial?esco_poll_slot(lm.voice_request[7]):2;
+            if(open && stats_sco.sent-last_poll<=esco_poll_rest(quiet))poll=false;
             if(hear_trial && stats_sco.received && !lm.removing){
                 if(hear_gap)extra+=SCO_PERIOD;      // time to filter the answer
                 poll=!hear_gap && stats_sco.sent-last_poll>=2;
@@ -1170,6 +1175,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             if(adapted && !ack_slot && h.type==voice_type && !unsettled){
                 channel_seen(&channels,freq-2402,checked && hdr.lt_addr==target && (!ev_slot || hdr.arqn || !stats_sco.received));
                 channel_heard(&channels,freq-2402,event.noise);
+                if(ev_slot && stats_sco.received && checked && hdr.lt_addr==target && !hdr.arqn)channel_refused(&channels,freq-2402);
             }
         }
         if(adapted){adapted_tx++;adapted_rx+=checked && hdr.lt_addr==target;}
@@ -1181,6 +1187,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                 else first_other++;
             }
         }
+        if(diagnostic && ack_slot && esco_trial)esco_polled(&places,poll_place,checked && hdr.lt_addr==1);
         if(diagnostic && ack_slot){
             unsigned block=lm.removing?3:k-voice_start<16?0:(k-voice_start>=48 && k-voice_start<144)?1:2;
             ctrl_n[block]++;ctrl_ok[block]+=checked && hdr.lt_addr==1;
@@ -1325,8 +1332,9 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         }
         P("RAW HEAR step=%u polls=%u answers=%u frames=%u replies=%u\n",hear_steps[i],sum[0],sum[1],sum[2],sum[3]);
     }
-    if(esco_n)P("RAW ESCO frames=%u acked=%u refused=%u no_answer=%u again=%u too_late=%u ready_peak=%u before_next=%u window=%u shift=%u\n",esco_n,esco_acked,
-        esco_nacked,esco_n-esco_acked-esco_nacked,again.sent,again.late,again_peak,again_first,lm.voice_request[7],shift);
+    if(esco_n)P("RAW ESCO frames=%u acked=%u refused=%u no_answer=%u again=%u too_late=%u ready_peak=%u before_next=%u window=%u shift=%u polls=%u/%u %u/%u %u/%u\n",esco_n,esco_acked,
+        esco_nacked,esco_n-esco_acked-esco_nacked,again.sent,again.late,again_peak,again_first,lm.voice_request[7],shift,places.answers[0],places.tries[0],
+        places.answers[1],places.tries[1],places.answers[2],places.tries[2]);
     if(air)for(unsigned i=0;i<again.sent && i<AGAIN_LOG;i+=20){
         P("RAW AGAIN");
         for(unsigned j=i;j<i+20 && j<again.sent && j<AGAIN_LOG;j++)P(" %u",again.log[j]);

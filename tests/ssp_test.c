@@ -91,6 +91,13 @@ static void sco_trial(void){
         assert(br_crypt_payload(sec.key,sec.addr,clk,first+126,256) && br_crypt_payload(sec.key,sec.addr,again,second+126,256));
         assert(!memcmp(first+126,second+126,256) && bt_crc16_check(second+126,240,second+366,42));
     }
+    // Control polls settle where the peer answers. A good first place is kept without trying others.
+    for(unsigned good=0;good<ESCO_PLACES;good++){
+        struct esco_polls polls={0};
+        for(unsigned i=0;i<40;i++){const unsigned at=esco_poll_place(&polls);esco_polled(&polls,at,at==good || i%9==8);}
+        assert(esco_poll_place(&polls)==good && polls.tries[good]>=28);
+        if(!good)assert(polls.tries[0]==40);
+    }
     a=(struct sco_stats){.ev=true,.short_ev=true};
     for(unsigned i=0;i<640;i++){
         uint32_t clk=i*8;
