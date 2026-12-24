@@ -740,7 +740,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     unsigned acl_acks=0,post_data=0,remove_wait=0,remove_ack=0;
     unsigned ev_polls=0,ev_poll_rx=0,ev_packets=0,ev_bad=0,first_ev=0;
     bool ev=(!scotest || esco_trial) && (c->remote_features[3]&128)!=0;
-    unsigned anchor=0,off_slot=0,shift=0,last_poll=0,polls_in_sound=0,late_tx=0,late_begin=0,late_entry=0,late_sound=0,late_run=0,slowest_begin=0;
+    unsigned anchor=0,off_slot=0,shift=0,last_poll=0,polls_in_sound=0,late_tx=0,late_begin=0,late_entry=0,late_sound=0,late_redo=0,late_voice=0,late_run=0,slowest_begin=0;
     bool afh_peer=(c->remote_features[4]&8)!=0,afh_ack=false,adapted=false;
     unsigned switch_tick=0,adapted_tx=0,adapted_rx=0;
     struct channel_plan plan={0};
@@ -1282,7 +1282,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         // A late slot costs one exchange. The peer saw nothing, and control PDUs stay queued.
         if(rc==-ETIME && (!t.t_begin_start || tx_skipped(rc,&t))){
             esp_sdr_share_give();
-            late_tx++;late_entry+=entry_late;late_begin+=t.t_begin_start!=0;
+            late_tx++;late_redo+=redo;late_voice+=!redo && h.lt_addr==VOICE_ADDR;late_entry+=entry_late;late_begin+=t.t_begin_start!=0;
             late_sound+=lm.sco_active && !sco_quiet(&stats_sco);
             if(lm.sco_active && late_n<24){
                 late_at[late_n].frame=stats_sco.sent-stats_sco.first_rx;
@@ -1810,8 +1810,8 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         P("\n");
     }
     if(pace_n)P("RAW PACE n=%u processed_us=%u ready_us=%u ready_peak=%u\n",pace_n,pace_next/pace_n,pace_ready/pace_n,pace_peak);
-    P("RAW late_tx=%u entry=%u begun=%u in_sound=%u polls_in_sound=%u slowest_begin_us=%u tx_step=%u\n",
-      late_tx,late_entry,late_begin,late_sound,polls_in_sound,slowest_begin,lm.power);
+    P("RAW late_tx=%u repeats=%u voice=%u entry=%u begun=%u in_sound=%u polls_in_sound=%u slowest_begin_us=%u tx_step=%u\n",
+      late_tx,late_redo,late_voice,late_entry,late_begin,late_sound,polls_in_sound,slowest_begin,lm.power);
     P("RAW POWER changes=%u",step_n);
     for(unsigned i=0;i<step_n;i++)P(" %u:%u",steps[i].frame,steps[i].step);
     P("\n");
