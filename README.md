@@ -133,6 +133,8 @@ The current parser accepts a single name token up to 26 bytes.
 | `fixgain` | Keep the receive gain of the setup for the whole call. Normally it follows the level of the voice frames. |
 | `bench ADDRESS [KEY]` | Use a [pretend headset](docs/pretend-headsets.md) until the next restart. Leaves the saved headset alone. |
 | `pattern`, `brief` | Type before `freshtalk` to send known bits, and to end the call after 6 s of audio. |
+| `clock N` | Type before a call to a test peer: the clock an earlier call printed as `RAW PEER clock=`. The saved headset's is kept in flash. |
+| `pace ON PERIOD` | Type before a call to change how the radio is shared while the peer does not answer, in units of 312.5 us. |
 | `minutes N` | Type before a call to make it last 1 to 10 minutes. |
 | `step N` | Fix the transmit step, to imitate distance. Low steps lose frames and the lowest do not connect. |
 | `lostid` | Test only. Forces the case where the peer misses the end of a page answer. |

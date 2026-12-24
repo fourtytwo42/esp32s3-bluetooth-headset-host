@@ -225,11 +225,35 @@ read while the repeat is on the air. At transmit step 4, 1 to 3% of the repeats 
 instead of 27 to 70%, and 97.4, 98.6 and 97.9% of the sound arrived undamaged (91.4 to 92.8% before).
 A damaged microphone packet is only known after decoding it, so some repeats for those are still skipped.
 
+## Calling a known headset
+
+A headset that waits for a call listens for 11.25 ms every 1.28 s or 2.56 s, on one of 32 channels that its
+clock selects. Without that clock a call is a search: half of the answered ones took more than about 3 s, and one 16 s.
+
+The channel it answers on gives its clock to within 0.64 s. The board keeps that clock as a difference from the
+access point's, which runs on while the board restarts (`br_clock_heard()`, `wifi_link_clock()`). The next call uses
+every other turn for the predicted channel and its two neighbours. The other turns search as before, because a
+headset that was switched off may have a new clock. After 5.3 s all turns do.
+
+The link manager could ask for the clock offset instead. The bench adapter answers that with a value that
+follows the board's clock, not the difference, so the board does not ask.
+
+After 2.7 s without an answer Wi-Fi gets half of the radio, in turns of about 22 ms. The search goes on for 40 s.
+
+| Bench peer, conversation over Wi-Fi | Result |
+| --- | --- |
+| Clock remembered, 14 calls | answered after 0.19 to 1.53 s, 13 of them within 0.29 s |
+| Clock wrong, 4 calls | 0.3, 4.2, 10.5 and 18.2 s |
+| Nobody there, 3 searches of 40 s | all 10 replies complete. One needed 3.0 s of buffer, the others up to 1.5 s |
+
+The bench adapter's clock can jump by 20.48 s when it is reset. Use `keep` with `tools/bench_headset.py` for these tests.
+This has not been tried on a real headset yet.
+
 ## Limits
 
 - Plan for a voice stream, not bulk transfers. Pause large downloads during a
   call.
-- Inquiry and paging can stall Wi-Fi traffic for over a second.
+- Inquiry can stall Wi-Fi traffic for over a second.
 - Do not scan, change channel, roam or stop Wi-Fi while sharing. The driver
   does not follow a channel change by the access point.
 - Only a station on a 20 MHz channel was tried, with one access point. SoftAP,
