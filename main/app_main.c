@@ -309,14 +309,15 @@ static bool eir(uint64_t when,uint8_t seed,const char *wanted) {
     else eir_header++;
     return short_eir_name(bits,sizeof(bits),seed,name,sizeof(name)) && !strcasecmp(name,wanted);
 }
-enum {SEARCHES=4};
+enum {SEARCHES=6};
 static void probe(uint32_t wanted_class,const char *wanted) {
     unsigned sent=0,late=0,captured=0,sync=0,valid=0,verified=0,peak=0,lag=0;
     uint8_t bits[366];
     int rc=0;
     esp_sdr_share_take();
     sdr_busy_wait_us(ESP_SDR_SHARE_GUARD_US);
-    uint64_t start=sdr_cycles64(),next=start;
+    uint64_t start=sdr_cycles64();
+    enum { PAIR=1250*240 };
     bool named=false;
     unsigned extended=0,audioHits=0;
     for(unsigned j=0;j<8192 && !(wanted_class?named:verified!=0);j++){
@@ -325,21 +326,20 @@ static void probe(uint32_t wanted_class,const char *wanted) {
             gain=gains[j/1024];
             if(esp_sdr_rx_set_gain(gain)){rc=-24;break;}
         }
-        if(esp_sdr_share_active() && j && !(j%48)){
-            // 60 ms of inquiry, then 20 ms for Wi-Fi.
+        uint32_t pair=(uint32_t)(sdr_cycles64()/PAIR)+1;
+        if(esp_sdr_share_active() && br_inquiry_pause(pair)){
             esp_sdr_share_give();
-            sdr_busy_wait_us(20000);
+            while(br_inquiry_pause(pair))pair++;
+            while(sdr_cycles64()+(ESP_SDR_SHARE_GUARD_US+300)*240<(uint64_t)pair*PAIR){}
             esp_sdr_share_take();
             sdr_busy_wait_us(ESP_SDR_SHARE_GUARD_US);
-            next=sdr_cycles64()+200*240;
         }
-        unsigned x=(j+(j>>5)*5)&31;
+        const unsigned x=br_inquiry_step(pair);
         struct bt_tx_report t={0};
         if(bt_tx_stage(id,68,tx[x],&t) || t.power_step!=expected_step() || t.air_cycles>100*240){rc=-20;break;}
-        while(sdr_cycles64()<next){}
+        while(sdr_cycles64()<(uint64_t)pair*PAIR){}
         uint64_t now=sdr_cycles64();
         if(now-start>=10240000ULL*240)break;
-        next=now+1250*240;
         rc=bt_tx_send(0,rx[x],&t);
         if(t.session_us>peak)peak=t.session_us;
         if(rc || t.watchdog_fired || t.session_over_limit || !t.t_front_off ||
@@ -1754,8 +1754,9 @@ static void connect_trial(void) {
 
 // One 10 s search often hears nothing from a headset that is ready. Go on until it answers.
 static void search(void){
-    for(unsigned i=0;i<SEARCHES && !linked;i++){
-        if(i==SEARCHES-1)sweep_only=true;       // in case the headset reports a wrong clock
+    const bool sweep=sweep_only;
+    for(unsigned i=0,pages=0;i<SEARCHES && !linked;i++,pages+=paged){
+        sweep_only=sweep || pages>=2;           // in case the headset reports a wrong clock
         paged=false;observed=0;gain=30;
         if(i && esp_sdr_rx_set_gain(gain))break;
         probe(0,NULL);

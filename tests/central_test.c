@@ -202,6 +202,28 @@ static void predictions(void) {
 }
 // With a known clock, every 11.25 ms listening window has to contain a page on its frequency,
 // also when the estimate is one 1.28 s step off.
+// Every moment and frequency a peer can start to listen at: how long until it hears an inquiry?
+static void searched(void) {
+    for(unsigned every=1024;every<=2048;every*=2)for(unsigned shared=0;shared<2;shared++){
+        unsigned worst=0;
+        uint64_t sum=0,n=0;
+        for(unsigned from=0;from<every;from+=3)for(unsigned k=0;k<32;k++){
+            bool heard=false;
+            for(unsigned at=from;!heard && at<48000;at+=every)for(unsigned i=0;!heard && i<9;i++){
+                const unsigned pair=at+i;
+                if(shared && br_inquiry_pause(pair))continue;
+                if(br_inquiry_step(pair)==((k+(at>>10))&31)){
+                    heard=true;sum+=pair;n++;
+                    if(pair>worst)worst=pair;
+                }
+            }
+            assert(heard);
+        }
+        printf("Synthetic search, peer listens every %u ms%s: heard after %u ms on average, %u at worst\n",
+               every*5/4,shared?", Wi-Fi on":"",(unsigned)(sum/n*5/4),worst*5/4);
+        assert(worst<(shared?16000u:8000u)*every/1024);
+    }
+}
 static void focused(void) {
     struct bt_fhs local={.lap=0x140883,.uap=0x15},peer={.lap=0x233445,.uap=0x41,.sr=1};
     const uint32_t a=((peer.uap&15u)<<24)|peer.lap;
@@ -269,6 +291,7 @@ static void paused(void) {
 int main(void) {
     failures();
     focused();
+    searched();
     paused();
     predictions();
     unsigned passed=0;

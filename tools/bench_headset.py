@@ -56,6 +56,7 @@ PROFILES = {
     'fidgety': dict(about='reports its volume twice a second during the call', extra=('AT+VGS=9', 'AT+VGM=9'), repeat_extra=0.5),
     'wideband': dict(about='offers mSBC as well as CVSD', codecs='1,2'),
     'long-answers': dict(about='splits service discovery into short answers', split_sdp=12),
+    'sleepy': dict(about='listens for a call only every 2.56 seconds', scan=(0x1000, 0x12)),
     'quitter': dict(about='hangs up two seconds into the call', drop_after=2.0, expect='drop'),
     'vanisher': dict(about='disappears two seconds into the call', vanish_after=2.0, expect='drop'),
     'amnesiac': dict(about='has forgotten the pairing', forget=True, expect='fail'),
