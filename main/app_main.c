@@ -434,6 +434,36 @@ static bool tx_skipped(int rc,const struct bt_tx_report *t){
     return rc==-ETIME && t->rc_fire==-ETIME && !t->rc_end && !t->watchdog_fired &&
            !t->session_over_limit && t->t_front_off>=t->t_front_on;
 }
+// An eSCO frame staged a second time, waiting for its slot in the retransmission window.
+enum {AGAIN_LOG=400};
+struct esco_again {
+    uint64_t at,from;                   // slot, and when Wi-Fi was told to stop
+    uint32_t freq;
+    unsigned frame,sent,late;
+    bool held;                          // the radio was not handed back
+    uint16_t log[AGAIN_LOG];            // frames sent twice, to compare with what the peer received
+};
+static int esco_send(struct esco_again *a){
+    const uint64_t slot=a->at,now=sdr_cycles64();
+    struct bt_tx_report t={0};
+    int rc=-ETIME;
+    uint64_t begin=slot-tx_lead(180)*240;
+    const uint64_t clear=a->from+(esp_sdr_share_active()?ESP_SDR_SHARE_GUARD_US:0)*240;
+    if(clear>begin)begin=clear;
+    a->at=0;a->held=esp_sdr_share_active();
+    if(now<slot && begin+110*240<slot){
+        while(sdr_cycles64()<begin){}
+        if(sdr_cycles64()+110*240<slot)rc=bt_tx_send((uint32_t)slot,a->freq,&t);
+    }
+    if(!rc){
+        if(a->sent<AGAIN_LOG)a->log[a->sent]=(uint16_t)a->frame;
+        a->sent++;
+        return t.watchdog_fired || t.session_over_limit?-57:0;
+    }
+    if(rc!=-ETIME || (t.t_begin_start && !tx_skipped(rc,&t)))return -58;
+    a->late++;
+    return 0;
+}
 // Incoming sound goes to the core that runs Wi-Fi. This one only has time for the radio.
 enum { SOUND_QUEUE=32 };
 static struct {
@@ -571,12 +601,9 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     // Where the time went before a transmission that left late, in us after the previous one.
     struct {uint16_t frame,armed,captured,next,ready,begin;} late_at[24];
     bool hear_gap=false;
-    unsigned esco_n=0,esco_acked=0,esco_nacked=0,esco_again=0,esco_missed=0,again_peak=0,again_next=0;
-    uint64_t again_at=0,again_from=0;       // a staged repeat that waits for its slot
-    uint32_t again_freq=0;
-    enum {AGAIN_LOG=400};
-    static uint16_t again_log[AGAIN_LOG];   // frames sent twice, to compare with what the peer received
-    unsigned again_frame=0;
+    unsigned esco_n=0,esco_acked=0,esco_nacked=0,again_peak=0,again_first=0;
+    static struct esco_again again;
+    memset(&again,0,sizeof again);
     static uint8_t again_bits[400];         // the repeat, prepared while waiting to send the first
     uint32_t again_clk=0;
     enum {STAGES=6};
@@ -875,7 +902,14 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             if(!select_sco_power()){rc=-50;break;}
         }
         size_t n=lm_request(&lm,data);
-        if(again_at)STAGE(3);
+        if(again.at){
+            STAGE(3);
+            // Too late to prepare the next frame first: send the repeat now, and prepare it afterwards.
+            if(sdr_cycles64()+(300+tx_lead(180))*240>again.at){
+                if((rc=esco_send(&again)))break;
+                again_first++;
+            }
+        }
         if(close){data[0]=7<<1;data[1]=proof->phase==AUTH_FAILED?5:0x13;n=2;}
         struct bt_header h={.lt_addr=1,.type=n?BT_TYPE_DM1:BT_TYPE_POLL,
                             .flow=1,.arqn=lm.ack,.seqn=lm_tx_seq(&lm,n!=0)};
@@ -903,31 +937,14 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                                     n?data:NULL,n,bits);
         struct bt_tx_report t={0};
         bool holding=false;
-        if(again_at){
+        if(again.at){
             STAGE(4);
             // The next frame is ready but for its samples, so the repeat costs it little.
-            const uint64_t slot=again_at,now=sdr_cycles64();
-            const unsigned next=(unsigned)((now-(slot-ESCO_AGAIN*75000))/240);
-            if(next>again_next)again_next=next;
-            again_at=0;
-            struct bt_tx_report t2={0};
-            int rc2=-ETIME;
-            uint64_t begin=slot-tx_lead(180)*240;
-            const uint64_t clear=again_from+(esp_sdr_share_active()?ESP_SDR_SHARE_GUARD_US:0)*240;
-            if(clear>begin)begin=clear;
-            if(now<slot && begin+110*240<slot){
-                while(sdr_cycles64()<begin){}
-                if(sdr_cycles64()+110*240<slot)rc2=bt_tx_send((uint32_t)slot,again_freq,&t2);
-            }
-            if(!rc2){
-                if(esco_again<AGAIN_LOG)again_log[esco_again]=(uint16_t)again_frame;
-                esco_again++;
-                if(t2.watchdog_fired || t2.session_over_limit){rc=-57;break;}
-            }else if(rc2==-ETIME && (!t2.t_begin_start || tx_skipped(rc2,&t2)))esco_missed++;
-            else{rc=-58;break;}
+            if((rc=esco_send(&again)))break;
             STAGE(5);
-            holding=esp_sdr_share_active();     // no time to hand the radio over in between
         }
+        holding=again.held;                 // no time to hand the radio over in between
+        again.held=false;
         if(!len || bt_tx_stage(bits,len,2402+channel,&t) ||
            t.power_step!=expected_step() || t.air_cycles>400*240){rc=-50;break;}
         uint32_t freq=2402+(adapted?channel:bt_hop_connection(addr,reply_hop_clock(clk,false)));
@@ -1099,7 +1116,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                 STAGE(2);
                 // Take the radio now: its guard time passes while the next frame is prepared.
                 esp_sdr_share_take();
-                again_at=at2;again_freq=f2;again_frame=stats_sco.sent-1;again_from=sdr_cycles64();
+                again.at=at2;again.freq=f2;again.frame=stats_sco.sent-1;again.from=sdr_cycles64();
             }
         }
         if(diagnostic && !resent)br_measure(&windows[ack_slot?0:ev_poll?1:2],b.words,b.count,hit,sample,checked);
@@ -1305,11 +1322,11 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         }
         P("RAW HEAR step=%u polls=%u answers=%u frames=%u replies=%u\n",hear_steps[i],sum[0],sum[1],sum[2],sum[3]);
     }
-    if(esco_n)P("RAW ESCO frames=%u acked=%u refused=%u no_answer=%u again=%u too_late=%u ready_peak=%u next_peak=%u\n",esco_n,esco_acked,
-        esco_nacked,esco_n-esco_acked-esco_nacked,esco_again,esco_missed,again_peak,again_next);
-    if(air)for(unsigned i=0;i<esco_again && i<AGAIN_LOG;i+=20){
+    if(esco_n)P("RAW ESCO frames=%u acked=%u refused=%u no_answer=%u again=%u too_late=%u ready_peak=%u before_next=%u\n",esco_n,esco_acked,
+        esco_nacked,esco_n-esco_acked-esco_nacked,again.sent,again.late,again_peak,again_first);
+    if(air)for(unsigned i=0;i<again.sent && i<AGAIN_LOG;i+=20){
         P("RAW AGAIN");
-        for(unsigned j=i;j<i+20 && j<esco_again && j<AGAIN_LOG;j++)P(" %u",again_log[j]);
+        for(unsigned j=i;j<i+20 && j<again.sent && j<AGAIN_LOG;j++)P(" %u",again.log[j]);
         P("\n");
     }
     if(stage_n){
