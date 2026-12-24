@@ -214,8 +214,8 @@ static void hold_report(const char *name){
 // Does the access point keep frames when asked, and does that save them from Bluetooth?
 static void hold_trial(const char *host,unsigned runs){
     enum { LEAD=230, PERIOD=3750, MS=6000 };
-    static const char *const names[]={"alone","asked","voice","voice+500","voice","voice+500","voice","voice","voice","voice","voice"};
-    static const unsigned leads[]={0,0,0,500,0,500,0,0,0,0};
+    static const char *const names[]={"alone","voice","turn/16","turn+hold/16","voice","turn/32","turn+hold/32","voice","turn/64","turn+hold/64"};
+    static const unsigned turn[]={0,0,16,16,0,32,32,0,64,64};       // skip one slot in so many
     uint8_t a[6],own[68];
     struct stream_counts s;
     if(esp_read_mac(a,ESP_MAC_BT)!=ESP_OK || !wifi_hold_start(wifi_link_home()) || !wifi_rates_start())return;
@@ -228,12 +228,13 @@ static void hold_trial(const char *host,unsigned runs){
         wifi_hold_read(&none);
         struct rate_counts before;
         wifi_rates_read(&before);
+        const bool hold=strstr(names[mode],"hold");
+        wifi_hold_say(hold);
         wifi_stream_start(host,MS);
         uint64_t at=sdr_cycles64()+5000*240;
         for(unsigned slot=0;wifi_stream_read(&s),!s.done;slot++,at+=PERIOD*240){
-            if(mode<2){
+            if(!mode){
                 sdr_sleep_ms(20);
-                if(mode)wifi_hold_say(slot&1);
                 continue;
             }
             struct bt_tx_report t={0};
@@ -247,8 +248,10 @@ static void hold_trial(const char *host,unsigned runs){
                !bt_tx_send((uint32_t)at,2402+(slot*23)%79,&t))
                 esp_sdr_rx_capture_at(ESP_SDR_RATE_16MSPS,8960,&b,at+569*240,650,&armed);
             esp_sdr_share_give();
+            if(!turn[mode] || slot%turn[mode]!=turn[mode]-1)continue;
+            at+=PERIOD*240;             // a longer turn for Wi-Fi
             const uint64_t next=at+(PERIOD-LEAD-ESP_SDR_SHARE_GUARD_US)*240,now=sdr_cycles64();
-            if(leads[mode] && next>now)wifi_hold_gap((unsigned)((next-now)/240),leads[mode]);
+            if(hold && next>now)wifi_hold_gap((unsigned)((next-now)/240),1500);
         }
         hold_report(names[mode]);
     }
