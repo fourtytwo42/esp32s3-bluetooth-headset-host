@@ -579,6 +579,10 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     unsigned again_frame=0;
     static uint8_t again_bits[400];         // the repeat, prepared while waiting to send the first
     uint32_t again_clk=0;
+    enum {STAGES=6};
+    uint32_t stage_us[STAGES]={0},stage_peak[STAGES]={0};      // where a repeated exchange spends its time
+    unsigned stage_n=0;
+    #define STAGE(i) do{const uint32_t v=(uint32_t)((sdr_cycles64()-mark_at)/240);stage_us[i]+=v;if(v>stage_peak[i])stage_peak[i]=v;}while(0)
     bool again_ready=false;
     unsigned late_n=0,pace_n=0,pace_ready=0,pace_next=0,pace_peak=0;     // the same for all voice frames
     uint64_t mark_at=0,mark_armed=0,mark_captured=0,mark_next=0;
@@ -871,6 +875,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             if(!select_sco_power()){rc=-50;break;}
         }
         size_t n=lm_request(&lm,data);
+        if(again_at)STAGE(3);
         if(close){data[0]=7<<1;data[1]=proof->phase==AUTH_FAILED?5:0x13;n=2;}
         struct bt_header h={.lt_addr=1,.type=n?BT_TYPE_DM1:BT_TYPE_POLL,
                             .flow=1,.arqn=lm.ack,.seqn=lm_tx_seq(&lm,n!=0)};
@@ -899,6 +904,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         struct bt_tx_report t={0};
         bool holding=false;
         if(again_at){
+            STAGE(4);
             // The next frame is ready but for its samples, so the repeat costs it little.
             const uint64_t slot=again_at,now=sdr_cycles64();
             const unsigned next=(unsigned)((now-(slot-ESCO_AGAIN*75000))/240);
@@ -919,6 +925,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                 if(t2.watchdog_fired || t2.session_over_limit){rc=-57;break;}
             }else if(rc2==-ETIME && (!t2.t_begin_start || tx_skipped(rc2,&t2)))esco_missed++;
             else{rc=-58;break;}
+            STAGE(5);
             holding=esp_sdr_share_active();     // no time to hand the radio over in between
         }
         if(!len || bt_tx_stage(bits,len,2402+channel,&t) ||
@@ -1082,12 +1089,14 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                 const uint32_t f2=2402+(adapted?bt_hop_adapted(addr,clk2,map2):bt_hop_connection(addr,clk2));
                 struct bt_tx_report t2={0};
                 resent=true;            // staging overwrites the capture
+                stage_n++;stage_us[0]+=(uint32_t)((mark_captured-mark_at)/240);STAGE(1);
                 const size_t len2=again_ready && again_clk==clk2?
                     esco_repeat_ack(&stats_sco,c->local.lap,c->local.uap,clk2,checked,again_bits):
                     esco_repeat(&stats_sco,sec,c->local.lap,c->local.uap,clk2,checked,again_bits);
                 if(!len2 || bt_tx_stage(again_bits,len2,f2,&t2)){rc=-56;break;}
                 const unsigned ready2=(unsigned)((sdr_cycles64()-at)/240);
                 if(ready2>again_peak)again_peak=ready2;
+                STAGE(2);
                 // Take the radio now: its guard time passes while the next frame is prepared.
                 esp_sdr_share_take();
                 again_at=at2;again_freq=f2;again_frame=stats_sco.sent-1;again_from=sdr_cycles64();
@@ -1301,6 +1310,11 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     if(air)for(unsigned i=0;i<esco_again && i<AGAIN_LOG;i+=20){
         P("RAW AGAIN");
         for(unsigned j=i;j<i+20 && j<esco_again && j<AGAIN_LOG;j++)P(" %u",again_log[j]);
+        P("\n");
+    }
+    if(stage_n){
+        P("RAW STAGES captured,read,staged,looped,next,sent avg/peak");
+        for(unsigned i=0;i<STAGES;i++)P(" %u/%u",(unsigned)(stage_us[i]/stage_n),(unsigned)stage_peak[i]);
         P("\n");
     }
     if(pace_n)P("RAW PACE n=%u processed_us=%u ready_us=%u ready_peak=%u\n",pace_n,pace_next/pace_n,pace_ready/pace_n,pace_peak);
