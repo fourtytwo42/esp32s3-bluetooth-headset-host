@@ -822,11 +822,14 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     #define STAGE(i) do{const uint32_t v=(uint32_t)((sdr_cycles64()-mark_at)/240);stage_us[i]+=v;if(v>stage_peak[i])stage_peak[i]=v;}while(0)
     bool again_ready=false;
     unsigned late_n=0,pace_n=0,pace_ready=0,pace_next=0,pace_peak=0;     // the same for all voice frames
+    // Where the time before a second exchange goes, in us after the first one began.
+    unsigned redo_us[8]={0},redo_n=0;bool redo_mark=false;
+#define REDO(i) do{if(redo_mark)redo_us[i]+=(unsigned)((sdr_cycles64()-mark_at)/240);}while(0)
     uint64_t mark_at=0,mark_armed=0,mark_captured=0,mark_next=0;
     unsigned usual=0,weak_n[10]={0},weak_found[10]={0},weak_clean[10]={0},weak_bits[10]={0};
     bool was_parked=false;
     for(unsigned k=1;k<=limit+33;k++){
-        mark_next=sdr_cycles64();
+        mark_next=sdr_cycles64();REDO(1);
         // While waiting for the peer's SSP work, use a 15 ms interval.
         // Leave the next exchange fast whenever a control reply is queued.
         if(k>1 && s->phase>SSP_IDLE && lm.delivered && !lm.length && !done &&
@@ -943,6 +946,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             ack_slot=poll;
             if(poll){acl_checks++;voice_miss=0;}
         }
+        REDO(2);
         const uint32_t tick=c->elapsed-4+12*k+extra+slide;
         const uint32_t clk=(c->start+tick)&0xfffffff;
         if(switch_tick && tick>=switch_tick)adapted=true;
@@ -954,6 +958,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         const bool unsettled=esco_slot && !slide && !redo && channel_between(&plan,tick) &&
             channel!=bt_hop_adapted(addr,clk,channel_esco(&plan,&channels,tick,true));
         const uint64_t at=start+(uint64_t)tick*75000;
+        REDO(3);
         if(lm.voice_refused!=voice_refused){
             voice_refused=lm.voice_refused;
             voice_again=tick+(voice_refused==2?0:1600);         // half a second for a busy headset
@@ -1207,6 +1212,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             ev_polls++;
         }else if(wide && lm.sco_active && !ack_slot && !close && !n){
             const uint64_t begin=sdr_cycles64();
+            REDO(4);
             if(redo){
                 len=redo_ready && wide_repeat_head(&stats_sco,c->local.lap,c->local.uap,clk,!wide_first.waiting,&h,bits)?126:0;
                 wide_log.again++;
@@ -1234,6 +1240,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         }
         holding=again.held || radio_kept;radio_kept=false;                 // no time to hand the radio over in between
         again.held=false;
+        REDO(5);
         const bool wide_now=wide && h.type==WIDE_TYPE && h.lt_addr==VOICE_ADDR;
         if(!len || (wide_now?bt_tx_stage_edr(bits,redo?wide_twice:wide_out,WIDE_BITS,2402+channel,&t):bt_tx_stage(bits,len,2402+channel,&t)) ||
            t.power_step!=expected_step() || t.air_cycles>(wide_now?410:400)*240){rc=-50;break;}
@@ -1242,6 +1249,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         if(wide_now)wide_log.stage_us+=(unsigned)((t.t_stage_done-t.t_stage_start)/240);
         uint32_t freq=2402+(adapted?channel:bt_hop_connection(addr,reply_hop_clock(clk,false)));
         const uint64_t mark_ready=sdr_cycles64();
+        REDO(6);redo_n+=redo_mark;redo_mark=false;
         if(lm.sco_active && stats_sco.received && mark_at){
             const unsigned ready=(unsigned)((mark_ready-mark_at)/240);
             pace_n++;pace_ready+=ready;pace_next+=(unsigned)((mark_next-mark_at)/240);
@@ -1553,7 +1561,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                 if(redo_due){
                     // Take the radio now: its guard time passes while the packet is built.
                     esp_sdr_share_take();
-                    redo_from=sdr_cycles64();radio_kept=true;
+                    redo_from=sdr_cycles64();radio_kept=true;redo_mark=true;REDO(0);
                 }
                 if(redo_due && !good){
                     wide_first.waiting=true;wide_first.any=any;wide_first.sure=known;
@@ -1796,6 +1804,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         fast.delays[0],fast.delays[1],fast.delays[2],fast.delays[3],fast.delays[4]);
     if(fast.sent || fast.unready)P("RAW FAST covered=%u/%u sent=%u late=%u slow=%u unready=%u copied=%u staged=%u begun=%u\n",risk_hit,risk_lost,fast.sent,fast.late,
         fast.slow,fast.unready,fast.copied,fast.staged,fast.begun);
+    if(redo_n){P("RAW REDO n=%u us",redo_n);for(unsigned i=0;i<7;i++)P(" %u",redo_us[i]/redo_n);P("\n");}
     if(esco_n)P("RAW ESCO frames=%u acked=%u refused=%u no_answer=%u again=%u too_late=%u ready_peak=%u before_next=%u window=%u shift=%u polls=%u/%u %u/%u %u/%u\n",esco_n,esco_acked,
         esco_nacked,esco_n-esco_acked-esco_nacked,again.sent,again.late,again_peak,again_first,lm.voice_request[7],shift,places.answers[0],places.tries[0],
         places.answers[1],places.tries[1],places.answers[2],places.tries[2]);
