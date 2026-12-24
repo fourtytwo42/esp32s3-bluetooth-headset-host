@@ -154,8 +154,8 @@ its reserved slots. The peer still gets every frame, and sends its own there too
 long gap to the access point.
 
 With a computer's adapter as the headset, calls of 21 s with conversation traffic lost no more sound
-than without: 98.8 to 100% arrived undamaged. Wi-Fi gained little. Of 24 kbit/s sent, 4 to 12 arrived
-with `late 2 hold`, 0 with `late 2` and 6 with neither, one to three calls each. An access point at
+than without: 98.8 to 100% arrived undamaged. Wi-Fi gained little. Of 24 kbit/s sent, 0 to 12 arrived
+with `late 2 hold`, 0 with `late 2` and 6 with neither. That is five calls, one and one. An access point at
 1 Mbit/s hardly fits a frame into 3.3 ms either. Not tried on a real headset yet.
 
 ## Limits
