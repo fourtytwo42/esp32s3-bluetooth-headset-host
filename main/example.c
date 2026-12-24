@@ -42,8 +42,8 @@ static void report(void){
     static const char *const ends[]={"none","us","peer","lost","silent","refused","unknown","wifi","radio"};
     struct br_headset_status s;
     br_headset_status(&s);
-    P("BLOCK state=%s end=%s sent=%u confirmed=%u due=%u heard=%u missed=%u lost=%u loudest=%d free=%u least=%u\n",states[s.state],ends[s.end],
-      s.sent,s.confirmed,s.due,s.heard,s.play_missed,s.record_lost,loudest,(unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),
+    P("BLOCK state=%s end=%s sent=%u confirmed=%u due=%u heard=%u missed=%u lost=%u codecs=%u loudest=%d free=%u least=%u\n",states[s.state],ends[s.end],
+      s.sent,s.confirmed,s.due,s.heard,s.play_missed,s.record_lost,s.codecs,loudest,(unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),
       (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT));
     loudest=0;
 }

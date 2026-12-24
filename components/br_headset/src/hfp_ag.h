@@ -12,6 +12,7 @@ struct hfp_ag {
     uint8_t call_step;
     uint8_t requests;
     uint16_t hf_features;
+    uint16_t codecs;            // what the headset offers: bit 0 for codec 1 (CVSD), bit 1 for codec 2 (mSBC)
     uint8_t speaker,mic,used;
     char line[96];
 };

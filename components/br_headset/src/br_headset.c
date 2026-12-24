@@ -33,7 +33,7 @@ bool br_headset_start(void){
 }
 bool br_headset_connect(void){
     if(!radio || atomic_load(&busy))return false;
-    live.missed=live.lost=live.sent=live.confirmed=live.due=live.heard=0;
+    live.missed=live.lost=live.sent=live.confirmed=live.due=live.heard=live.codecs=0;
     atomic_store(&live.stop,false);
     atomic_store(&live.forget,false);
     atomic_store(&busy,true);
@@ -51,5 +51,5 @@ void br_headset_status(struct br_headset_status *out){
     *out=(struct br_headset_status){
         .state=!radio?BR_HEADSET_OFF:!on?BR_HEADSET_IDLE:atomic_load(&live.talking)?BR_HEADSET_TALKING:BR_HEADSET_CONNECTING,
         .end=on?BR_HEADSET_END_NONE:live.end,.sent=live.sent,.confirmed=live.confirmed,.due=live.due,.heard=live.heard,
-        .play_missed=live.missed,.record_lost=live.lost};
+        .play_missed=live.missed,.record_lost=live.lost,.codecs=live.codecs};
 }

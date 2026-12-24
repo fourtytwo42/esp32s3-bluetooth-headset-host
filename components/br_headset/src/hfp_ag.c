@@ -60,6 +60,7 @@ static const char *command(struct hfp_ag *a){
     if(!strncmp(s,"AT+BRSF=",8) && decimal(s+8,65535,&v)){
         a->hf_features=v;
         a->events=false;
+        a->codecs=0;
         a->negotiate=(a->assistant || a->local_call) && (v&128);
         a->cvsd=a->selecting=a->selected=false;
         a->stage=AG_INDICATORS;
@@ -69,7 +70,9 @@ static const char *command(struct hfp_ag *a){
     if(a->stage<AG_INDICATORS)return ERROR;
     if(a->negotiate && !strncmp(s,"AT+BAC=",7)){
         a->cvsd=a->selecting=a->selected=false;
+        a->codecs=0;
         bool found=false;
+        uint16_t codecs=0;
         for(const char *p=s+7;;){
             unsigned id=0;
             if(*p<'1'||*p>'9')return ERROR;
@@ -78,10 +81,12 @@ static const char *command(struct hfp_ag *a){
                 if(id>255)return ERROR;
             }
             found|=id==1;
+            if(id && id<=16)codecs|=(uint16_t)(1u<<(id-1));
             if(!*p)break;
             if(*p++!=',')return ERROR;
         }
         a->cvsd=found;
+        a->codecs=codecs;
         return found?OK:ERROR;
     }
     if(!strcmp(s,"AT+CIND=?")){

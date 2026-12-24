@@ -15,6 +15,7 @@ struct live_audio {
     int end;                            // enum br_headset_end
     unsigned missed,lost;
     unsigned sent,confirmed,due,heard;
+    unsigned codecs;                    // offered by the headset
 };
 static inline unsigned live_held(const struct live_ring *r){
     return atomic_load_explicit(&r->in,memory_order_acquire)-atomic_load_explicit(&r->out,memory_order_acquire);

@@ -796,6 +796,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                             announced=true;
                         }
                         struct hfp_ag *ag=&sd.rf.ag;
+                        if(live && ag->stage==AG_READY)live->codecs=ag->codecs;
                         if(max_trial && !call_ready && ag->stage==AG_READY)call_ready=tick+6400;
                         if(sd.local_call && ag->stage==AG_READY && !sd.pending && !sd.rf.used &&
                            call_events<4 && finish_polls>=16+4*call_events){

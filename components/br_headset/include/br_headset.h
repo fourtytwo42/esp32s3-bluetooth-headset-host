@@ -47,6 +47,7 @@ struct br_headset_status {
     unsigned due,heard;         // the headset's, and how many arrived
     unsigned play_missed;       // samples the headset had to do without, because br_headset_play() was late
     unsigned record_lost;       // samples thrown away, because br_headset_record() was late
+    unsigned codecs;            // offered by the headset: 1 CVSD, 2 mSBC (wideband), 4 LC3-SWB, or 0 if it gave no list. Calls use CVSD.
 };
 
 // Reserves 21 KB of internal memory for its two tasks, on top of its static memory. False if there is not enough.
