@@ -6,7 +6,6 @@
 #include "bt_br/bt_edr.h"
 
 #include <errno.h>
-#include <stdlib.h>
 #include <string.h>
 
 #include <esp_sdr/esp_sdr.h>
@@ -154,13 +153,13 @@ int bt_tx_stage(const uint8_t *bits, size_t nbits, uint32_t mhz, struct bt_tx_re
 	return stage(symbols, nbits, NULL, 0, mhz, rep);
 }
 
-static int32_t (*g_pieces)[8][40];	/* 7.5 KB, only when needed */
+static int32_t (*g_pieces)[8][40];
 
-int bt_tx_edr_init(void)
+_Static_assert(BT_TX_EDR_WORDS * 4 == BT_EDR_PIECES * sizeof(int32_t[8][40]), "size of the table");
+int bt_tx_edr_init(uint32_t *space, size_t words)
 {
-	if (g_pieces) return 0;
-	g_pieces = malloc(BT_EDR_PIECES * sizeof *g_pieces);
-	if (!g_pieces) return -ENOMEM;
+	if (!space || words < BT_TX_EDR_WORDS) return -EINVAL;
+	g_pieces = (int32_t (*)[8][40])space;
 	bt_edr_init(g_pieces, g_sign);
 	return 0;
 }

@@ -1996,7 +1996,9 @@ static bool command(char **w,int n){
         P("RAW ballast held=%d free=%u\n",held,(unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT));
         return held;
     }
-    if(n>=1 && n<=3 && !strcmp(w[0],"double") && ready && !used && esco_trial && !bt_tx_edr_init()){
+    if(n>=1 && n<=3 && !strcmp(w[0],"double") && ready && !used && esco_trial &&
+       !bt_tx_edr_init(fast_words,FAST_WORDS)){            // a call with double packets never repeats ordinary ones
+
         edr_init(&wide_filter);
         wide_trial=true;
         if(n>1 && !strcmp(w[1],"hold") && esp_sdr_share_active() && wifi_hold_start(wifi_link_home()))turn_hold=true;

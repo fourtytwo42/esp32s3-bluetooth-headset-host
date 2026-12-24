@@ -58,8 +58,10 @@ int bt_tx_prepare(const uint8_t *bits, size_t nbits);
 int bt_tx_stage_prepared(uint32_t mhz, struct bt_tx_report *rep);
 
 /* A packet whose payload goes out at 2 Mbit/s: 126 bits of access code and header, then up to 496 bits of payload,
- * CRC included, already whitened. See bt_edr.h. Call bt_tx_edr_init() first. */
-int bt_tx_edr_init(void);
+ * CRC included, already whitened. See bt_edr.h. Call bt_tx_edr_init() first,
+ * with memory for its table that stays untouched until the last such packet is staged. */
+#define BT_TX_EDR_WORDS 1920U
+int bt_tx_edr_init(uint32_t *space, size_t words);
 int bt_tx_stage_edr(const uint8_t *head, const uint8_t *payload, size_t nbits, uint32_t mhz, struct bt_tx_report *rep);
 
 /* Send the staged packet: arm the 3 ms watchdog and start the 3 ms budget immediately before
