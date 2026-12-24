@@ -402,6 +402,21 @@ static void link_replay(void){
     assert(m.step==LM_ACCEPTED && !m.ack && m.length==6);       // held, not a reason to hang up
     lm_rx(&m,&h,(uint8_t[]){14,0x13},2);
     assert(m.step==LM_STOP && m.reason==0x13);                  // but a detach is
+    // The same loss, but the peer asks for our name before it answers.
+    lm_start(&m,false,1);
+    m.step=LM_ACCEPTED;m.security.phase=ENC_START;
+    lm_queue(&m,&out);
+    h=(struct bt_header){.type=BT_TYPE_DM1,.lt_addr=1,.seqn=0};
+    lm_encrypted(&m,&h);
+    lm_rx(&m,&h,(uint8_t[]){3,0},2);
+    assert(m.security.phase==ENC_ACTIVE && m.step==LM_ACCEPTED && m.ack && lm_request(&m,data)==17 && data[0]==5);
+    h.seqn=1;h.arqn=0;
+    lm_encrypted(&m,&h);
+    lm_rx(&m,&h,(uint8_t[]){6,17},2);
+    assert(m.step==LM_ACCEPTED && !m.ack);          // our answer first
+    h.arqn=1;
+    lm_rx(&m,&h,(uint8_t[]){6,17},2);
+    assert(m.step==LM_ACCEPTED && m.ack && m.delivered && m.security.phase==ENC_ACTIVE);
     auth_session()->phase=proved;
     ssp_clear(&trial,sizeof trial);
 }

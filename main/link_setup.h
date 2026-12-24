@@ -81,6 +81,14 @@ static inline size_t lm_request(const struct lm_setup *l,uint8_t *data) {
     return 12;
 }
 #ifdef BRLAB_SSP_TRIAL
+// A packet that decrypts with a valid CRC proves the peer has our start of encryption, even if its
+// acknowledgement was lost. Its first one need not be the answer: it may ask for our name before that,
+// and would wait for us as we wait for it.
+static inline void lm_encrypted(struct lm_setup *l,struct bt_header *h){
+    if(l->security.phase!=ENC_START)return;
+    if(!l->delivered && !l->user_llid && l->length && l->queued[0]==34)h->arqn=1;
+    l->security.phase=ENC_ACTIVE;
+}
 // A headset may turn a voice link down because it is busy, or because it wants the other kind.
 // Ask for eSCO twice, then for SCO twice. An unsupported setting won't change, so skip ahead.
 enum {VOICE_REFUSALS=4};

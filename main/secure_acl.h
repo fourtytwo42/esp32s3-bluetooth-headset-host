@@ -30,8 +30,8 @@ static inline bool enc_accept(struct acl_security *sec,const struct ssp *s,
         *out=(struct lmp_packet){17,{34}};
         memcpy(out->p+1,sec->random,16);
         sec->phase=ENC_START;
-    }else if(n==2 && p[0]==6 && p[1]==17 && sec->phase==ENC_START){
-        sec->phase=ENC_ACTIVE;
+    }else if(n==2 && p[0]==6 && p[1]==17 && sec->phase>=ENC_START && sec->phase<=ENC_VERSION){
+        if(sec->phase==ENC_START)sec->phase=ENC_ACTIVE;     // or lm_encrypted was first
     }else if(n==6 && p[0]==76 && sec->phase==ENC_VERSION){
         sec->phase=ENC_VERIFIED;
     }else return false;

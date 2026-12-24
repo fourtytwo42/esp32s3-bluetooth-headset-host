@@ -1279,7 +1279,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                 firstData=hdr.type;
                 if(sec->phase>=ENC_START){
                     crc=enc_receive(sec,c->local.uap,(clk+2)&0xfffffff,&hdr,reply+126,240,&llid,data,&size);
-                    if(crc)secure_rx++;else secure_bad++;
+                    if(crc){secure_rx++;lm_encrypted(&lm,&hdr);}else secure_bad++;
                 }else if(!bt_decode_acl(reply+72,294,&hdr,c->local.uap,((clk+2)>>1)&63,
                                   &llid,data,&size,&crc))crc=false;
                 if(!crc){bad++;size=0;}
