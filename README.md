@@ -108,7 +108,7 @@ The current parser accepts a single name token up to 26 bytes.
 | `inquire` | Count discovery replies without connecting |
 | `headset CLASS NAME` | Exercise setup before saving a first bond, without committing one |
 | `pair CLASS NAME` | Authenticate and store the first matching peer |
-| `resume` | Use the stored peer and attempt encrypted HFP control |
+| `resume` | Call the stored peer directly for up to 30 s and attempt encrypted HFP control. It does not have to be discoverable. |
 | `refresh` | Refresh the stored peer's clock through discovery |
 | `repair CLASS NAME` | Re-pair only the saved headset after fresh authentication |
 | `repairtone CLASS NAME` | Same-peer repair plus one simulated SCO call test in that session. Keep the headset off your ears. |
@@ -118,7 +118,7 @@ The current parser accepts a single name token up to 26 bytes.
 | `hv2` | Request HV2 with 20-byte CVSD frames every 2.5 ms on a bonded headset that supports it. No gain request. Keep the headset off your ears. |
 | `scofresh` | Refresh the saved peer's clock via inquiry before `scotest`. Requires a discoverable peer. Keep the headset off your ears. |
 | `scolong` | Longer HV3 trial with a private per-window trace. Keep the headset off your ears. |
-| `scotalk` | About 21 s of two-way HV3 with tones and microphone levels. Keep the headset off your ears. |
+| `scotalk` | Direct call as in `resume`, then about 21 s of two-way HV3 with tones and microphone levels. Keep the headset off your ears. |
 | `freshlong`, `freshtalk` | The same two trials after refreshing the saved peer's clock through inquiry. |
 | `mix` | Type before a two-way trial. Replaces its tones with a steady tone, short beeps, a warble and your own clip, if `main/voice_clip.raw` existed at build time (16-bit little-endian mono at 8 kHz, up to 10 s). |
 | `echo` | Type before a two-way trial. One beep, speak for 4 s, two beeps, then the headset plays your own voice back. Twice per call. The speech stays in RAM and is wiped when the call ends. |

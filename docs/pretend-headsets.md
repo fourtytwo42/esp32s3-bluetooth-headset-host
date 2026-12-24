@@ -25,6 +25,9 @@ freshtalk
 changed. `pattern` sends known bits, so each one can be checked. `brief` ends the call after 6 s of audio.
 For the `new` profile leave the key out of both, then use `pair 240404 BRHeadset`.
 
+The profile `hidden` cannot be found by a search, like most headsets that are already paired. Use `scotalk`
+in place of `freshtalk` to call it directly.
+
 Save the console output, then
 
 ```sh
