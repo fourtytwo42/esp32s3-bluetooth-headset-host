@@ -11,6 +11,7 @@
 #include "esp_sdr/esp_sdr_share.h"
 #include "wifi_link.h"
 #include "wifi_turn.h"
+#include "wifi_hold.h"
 #include "esp_timer.h"
 #include "sdr_os.h"
 #include "bt_br/bt_bb.h"
@@ -195,6 +196,55 @@ static void share_trial(const char *host){
           slots,late,errors,strong,level/slots,tune,give);
     }
     wifi_load_mode(0);
+}
+
+static void hold_report(const char *name){
+    struct hold_counts h;
+    struct stream_counts s;
+    wifi_hold_read(&h);wifi_stream_read(&s);
+    P("RAW HOLD %s stream=%u/%u twice=%u held=%u latest_ms=%u release=%u/%u us=%u/%u hold=%u/%u us=%u/%u refused=%u\n",
+      name,s.received,s.expected,s.twice,s.while_held,s.latest,h.sent[0],h.failed[0],h.mean[0],h.longest[0],
+      h.sent[1],h.failed[1],h.mean[1],h.longest[1],h.refused);
+}
+// Does the access point keep frames when asked, and does that save them from Bluetooth?
+static void hold_trial(const char *host){
+    enum { LEAD=230, PERIOD=3750, MS=6000 };
+    static const char *const names[]={"alone","asked","voice","voice+150","voice+300","voice+500","voice"};
+    static const unsigned leads[]={0,0,0,150,300,500,0};
+    uint8_t a[6],own[68];
+    struct stream_counts s;
+    if(esp_read_mac(a,ESP_MAC_BT)!=ESP_OK || !wifi_hold_start(wifi_link_home()))return;
+    bt_id_packet((a[3]<<16)|(a[4]<<8)|a[5],own);    // our own address. Nobody answers it.
+    for(unsigned mode=0;mode<7;mode++){
+        struct hold_counts none;
+        wifi_hold_say(false);
+        sdr_sleep_ms(200);
+        wifi_hold_read(&none);
+        wifi_stream_start(host,MS);
+        uint64_t at=sdr_cycles64()+5000*240;
+        for(unsigned slot=0;wifi_stream_read(&s),!s.done;slot++,at+=PERIOD*240){
+            if(mode<2){
+                sdr_sleep_ms(20);
+                if(mode)wifi_hold_say(slot&1);
+                continue;
+            }
+            struct bt_tx_report t={0};
+            struct esp_sdr_rx_burst b;
+            uint64_t armed=0;
+            if(bt_tx_stage(own,68,2402+(slot*37)%79,&t))continue;
+            while(sdr_cycles64()+(LEAD+ESP_SDR_SHARE_GUARD_US)*240<at){}
+            esp_sdr_share_take();
+            while(sdr_cycles64()+LEAD*240<at){}
+            if(sdr_cycles64()+(LEAD-20)*240<=at &&
+               !bt_tx_send((uint32_t)at,2402+(slot*23)%79,&t))
+                esp_sdr_rx_capture_at(ESP_SDR_RATE_16MSPS,8960,&b,at+569*240,650,&armed);
+            esp_sdr_share_give();
+            const uint64_t next=at+(PERIOD-LEAD-ESP_SDR_SHARE_GUARD_US)*240,now=sdr_cycles64();
+            if(leads[mode] && next>now)wifi_hold_gap((unsigned)((next-now)/240),leads[mode]);
+        }
+        hold_report(names[mode]);
+    }
+    wifi_hold_say(false);
 }
 
 // One 68-bit inquiry per slot pair. Use the other half of the TX slot
@@ -1821,6 +1871,11 @@ static bool command(char **w,int n){
     if(n==3 && !strcmp(w[0],"wifiload") && ready && !used && esp_sdr_share_active()){
         wifi_load_start(w[1]);
         wifi_load_mode(atoi(w[2]));
+        return true;
+    }
+    if(!strcmp(w[0],"hold") && n==2 && ready && !used && esp_sdr_share_active()){
+        used=true;
+        hold_trial(w[1]);
         return true;
     }
     if(!strcmp(w[0],"share") && n<=2 && ready && !used && esp_sdr_share_active()){

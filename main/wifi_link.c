@@ -34,6 +34,7 @@ static void on_clock(void *arg){
     const int64_t tsf=esp_wifi_get_tsf_time(WIFI_IF_STA),now=esp_timer_get_time();
     beacon_phase=up && tsf>0?(int)(((tsf-now)%BEACON_US+BEACON_US)%BEACON_US):-1;
 }
+const uint8_t *wifi_link_home(void){return home;}
 int wifi_link_beacon(int64_t us){
     const int phase=beacon_phase;
     return phase<0?-1:(int)((us+phase)%BEACON_US);
@@ -106,6 +107,7 @@ int wifi_link_start(unsigned options){
        esp_event_handler_register(WIFI_EVENT,ESP_EVENT_ANY_ID,on_event,NULL)!=ESP_OK ||
        esp_event_handler_register(IP_EVENT,IP_EVENT_STA_GOT_IP,on_event,NULL)!=ESP_OK ||
        esp_wifi_set_mode(WIFI_MODE_STA)!=ESP_OK ||
+       esp_wifi_config_80211_tx_rate(WIFI_IF_STA,WIFI_PHY_RATE_24M)!=ESP_OK ||      // for wifi_hold.c
        ((options&1) && esp_wifi_config_11b_rate(WIFI_IF_STA,true)!=ESP_OK) || esp_wifi_start()!=ESP_OK ||
        esp_wifi_set_bandwidth(WIFI_IF_STA,WIFI_BW20)!=ESP_OK ||
        esp_wifi_set_ps(WIFI_PS_NONE)!=ESP_OK){

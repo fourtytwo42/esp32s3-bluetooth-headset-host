@@ -15,6 +15,7 @@ int wifi_link_start(unsigned options);
 uint32_t wifi_link_mhz(void);
 bool wifi_link_up(void);
 int wifi_link_rssi(void);
+const uint8_t *wifi_link_home(void);     // address of the access point
 // Time from the access point's last beacon to the given esp_timer time, in us. Negative if unknown.
 int wifi_link_beacon(int64_t us);
 int wifi_link_save(const char *ssid,const char *password);

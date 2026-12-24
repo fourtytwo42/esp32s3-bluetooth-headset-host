@@ -61,6 +61,21 @@ def serve(conn):
             pass
 
 
+def stream(port):
+    """Numbered datagrams 5 ms apart for whoever asks. See wifi_hold.c."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.bind(("", port))
+        while True:
+            ask, who = s.recvfrom(64)
+            if len(ask) != 8 or ask[:4] != b"STRM":
+                continue
+            begin = time.monotonic()
+            for i in range(min(struct.unpack_from("<I", ask, 4)[0], 4096)):
+                time.sleep(max(0, begin + i * 0.005 - time.monotonic()))
+                s.sendto(struct.pack("<I", i) + bytes(156), who)
+
+
+threading.Thread(target=stream, args=(int(sys.argv[1]) if len(sys.argv) > 1 else 5201,), daemon=True).start()
 with socket.socket() as server:
     server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     if len(sys.argv) > 2:

@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include "wifi_hold.h"
+#include <string.h>
+#include <errno.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "esp_timer.h"
+#include "esp_wifi.h"
+#include "esp_mac.h"
+#include "lwip/sockets.h"
+#include "lwip/inet.h"
+
+// IEEE 802.11 null function: no data, to the access point. The flag in the second byte says that the
+// station is about to sleep, so the access point keeps its frames until one arrives without the flag.
+enum { NULL_FUNCTION=0x48, TO_AP=0x01, ASLEEP=0x10, HEADER=24 };
+static uint8_t frame[2][HEADER];
+static bool ready;
+static volatile bool held;
+static TaskHandle_t speaker;
+static esp_timer_handle_t closing;
+static volatile unsigned gap_us,gap_lead;
+static volatile uint32_t gap_from,said[2];
+static struct hold_counts counts;
+static unsigned total[2];
+
+// Replaces the driver's check of esp_wifi_80211_tx(), which refuses the flag. This one is stricter: it lets
+// nothing pass but the two frames above, from this station to its own access point.
+int ieee80211_raw_frame_sanity_check(int32_t ifx,const void *buffer,int32_t len,bool number){
+    return ready && ifx==WIFI_IF_STA && number && len==HEADER &&
+           (!memcmp(buffer,frame[0],HEADER) || !memcmp(buffer,frame[1],HEADER))?ESP_OK:ESP_ERR_INVALID_ARG;
+}
+static void on_sent(const esp_80211_tx_info_t *t){
+    if(!t->data || t->data[0]!=NULL_FUNCTION)return;
+    const int hold=!!(t->data[1]&ASLEEP);
+    const uint32_t us=(uint32_t)esp_timer_get_time()-said[hold];
+    if(t->tx_status!=WIFI_SEND_SUCCESS){counts.failed[hold]++;return;}
+    counts.sent[hold]++;total[hold]+=us;
+    if(us>counts.longest[hold])counts.longest[hold]=us;
+}
+void wifi_hold_say(bool hold){
+    if(!ready)return;
+    said[hold]=(uint32_t)esp_timer_get_time();
+    held=hold;
+    if(esp_wifi_80211_tx(WIFI_IF_STA,frame[hold],HEADER,true)!=ESP_OK)counts.refused++;
+}
+static void on_close(void *arg){wifi_hold_say(true);}
+static void speak(void *arg){
+    for(;;){
+        ulTaskNotifyTake(pdTRUE,portMAX_DELAY);
+        wifi_hold_say(false);
+        const int left=(int)(gap_us-gap_lead)-(int)((uint32_t)esp_timer_get_time()-gap_from);
+        if(left>50)esp_timer_start_once(closing,left);
+        else wifi_hold_say(true);
+    }
+}
+bool wifi_hold_start(const uint8_t ap[6]){
+    if(ready)return true;
+    uint8_t own[6];
+    if(esp_read_mac(own,ESP_MAC_WIFI_STA)!=ESP_OK || esp_wifi_register_80211_tx_cb(on_sent)!=ESP_OK)return false;
+    for(int i=0;i<2;i++){
+        frame[i][0]=NULL_FUNCTION;frame[i][1]=TO_AP|(i?ASLEEP:0);
+        memcpy(frame[i]+4,ap,6);memcpy(frame[i]+10,own,6);memcpy(frame[i]+16,ap,6);
+    }
+    const esp_timer_create_args_t t={.callback=on_close,.name="hold"};
+    if(esp_timer_create(&t,&closing)!=ESP_OK ||
+       xTaskCreatePinnedToCore(speak,"hold",3072,NULL,21,&speaker,0)!=pdPASS)return false;
+    return ready=true;
+}
+void wifi_hold_gap(unsigned us,unsigned lead){
+    if(!ready)return;
+    gap_us=us;gap_lead=lead;gap_from=(uint32_t)esp_timer_get_time();
+    xTaskNotifyGive(speaker);
+}
+bool wifi_held(void){return held;}
+void wifi_hold_read(struct hold_counts *o){
+    for(int i=0;i<2;i++)counts.mean[i]=counts.sent[i]?total[i]/counts.sent[i]:0;
+    *o=counts;
+    memset(&counts,0,sizeof counts);
+    total[0]=total[1]=0;
+}
+
+enum { STREAM_MS=5, STREAM_MAX=4096 };
+static struct stream_counts stream;
+static struct sockaddr_in source;
+static unsigned stream_ms;
+static void listen_stream(void *arg){
+    static uint8_t seen[STREAM_MAX/8],in[256];
+    memset(seen,0,sizeof seen);
+    int s=socket(AF_INET,SOCK_DGRAM,0);
+    struct timeval wait={.tv_usec=20000};
+    const uint32_t ask[2]={0x4d525453,stream_ms/STREAM_MS};
+    if(s>=0 && !setsockopt(s,SOL_SOCKET,SO_RCVTIMEO,&wait,sizeof wait) &&
+       sendto(s,ask,sizeof ask,0,(struct sockaddr *)&source,sizeof source)==sizeof ask){
+        int64_t first=0,end=esp_timer_get_time()+1000000;
+        while(esp_timer_get_time()<end){
+            uint32_t n;
+            if(recv(s,in,sizeof in,0)<4)continue;
+            memcpy(&n,in,4);
+            if(n>=stream.expected)continue;
+            const int64_t now=esp_timer_get_time();
+            if(!first){first=now-(int64_t)n*STREAM_MS*1000;end=first+(int64_t)stream_ms*1000+500000;}
+            if(seen[n/8]>>(n%8)&1){stream.twice++;continue;}
+            seen[n/8]|=1<<(n%8);
+            stream.received++;stream.while_held+=held;
+            const int64_t late=(now-first)/1000-(int64_t)n*STREAM_MS;
+            if(late>(int64_t)stream.latest)stream.latest=(unsigned)late;
+        }
+    }
+    if(s>=0)close(s);
+    stream.done=true;
+    vTaskDelete(NULL);
+}
+void wifi_stream_start(const char *host,unsigned ms){
+    stream_ms=ms/STREAM_MS<STREAM_MAX?ms:(STREAM_MAX-1)*STREAM_MS;
+    stream=(struct stream_counts){.expected=stream_ms/STREAM_MS};
+    source=(struct sockaddr_in){.sin_family=AF_INET,.sin_port=htons(5201)};
+    if(!inet_aton(host,&source.sin_addr) ||
+       xTaskCreatePinnedToCore(listen_stream,"stream",4096,NULL,6,NULL,0)!=pdPASS)stream.done=true;
+}
+void wifi_stream_read(struct stream_counts *o){*o=stream;}
