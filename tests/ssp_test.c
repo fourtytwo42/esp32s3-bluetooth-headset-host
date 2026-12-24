@@ -105,6 +105,40 @@ static void sco_trial(void){
         sco_prepare(&ahead,&sec,42,4);
         assert(sco_generate(&ahead,&sec,0x123456,42,8,&h,bits)==382 && !ahead.ahead_width);
     }
+    // Two frames in one packet: every byte in its place, and damage costs only its own part.
+    {
+        struct lmp_packet setup=esco_setup(100);
+        wide_setup(&setup,100);
+        assert(setup.n==16 && setup.p[5]==2 && setup.p[6]==12 && setup.p[8]==0x26 && setup.p[9]==0x26 && setup.p[10]==60 && setup.p[12]==60);
+        bool control=true;
+        assert(wide_wait(0,&control,false)==0 && !control);             // voice goes first
+        control=true;assert(wide_wait(4,&control,false)==2 && control);
+        control=true;assert(wide_wait(6,&control,false)==0 && control);
+        control=false;assert(wide_wait(6,&control,false)==6 && !control);
+        control=true;assert(wide_wait(10,&control,false)==2 && !control);
+        control=false;assert(wide_wait(7,&control,true)==11 && control);
+        struct sco_stats out={.ev=true,.talk=true,.air=true,.ack=true},in={.ev=true,.talk=true,.air=true,.sent=2};
+        uint8_t head[126],wide[WIDE_BITS],doubt[WIDE_BYTES+2]={0},octets[30];
+        assert(wide_generate(&out,&sec,0x123456,42,24,&h,head,wide) && out.sent==2 && !out.ack && h.type==6 && h.arqn);
+        acl_whiten(wide,WIDE_BITS,24);
+        assert(br_crypt_payload(sec.key,sec.addr,24,wide,WIDE_BITS) && bt_crc16_check(wide,480,wide+480,42));
+        for(unsigned frame=0;frame<2;frame++){
+            air_frame(frame,octets);
+            for(unsigned i=0;i<240;i++)assert(wide[240*frame+i]==((octets[i/8]>>(i%8))&1));
+        }
+        for(unsigned pass=0;pass<3;pass++){
+            for(unsigned i=0;i<480;i++)wide[i]=(AIR_REPLY>>(i%8))&1;
+            bt_crc16(wide,480,42,wide+480);
+            assert(br_crypt_payload(sec.key,sec.addr,26,wide,WIDE_BITS));
+            acl_whiten(wide,WIDE_BITS,26);
+            if(pass==1){wide[250]^=1;doubt[31]=4;}
+            in.ack=false;
+            assert(wide_level(&in,&sec,26,42,pass<2?wide:NULL,doubt) && in.ack==!pass);
+            in.sent+=2;
+        }
+        assert(in.received==4 && in.first_rx==1 && in.crc_errors==1 && in.air_clean==3 && in.air_bits==1);
+        assert(in.kept_samples[0]==119 && in.kept_wrong[0]==0 && in.lost_frames==2);
+    }
     // `second`: a damaged first copy fails its check and holds silence. The second copy is whole.
     a=(struct sco_stats){.ev=true,.talk=true,.second=true,.received=1};
     unsigned seen[3]={0};

@@ -3,8 +3,10 @@
 #include "bt_br/bt_tx.h"
 #include "bt_br/bt_bb.h"
 #include "bt_br/bt_gfsk.h"
+#include "bt_br/bt_edr.h"
 
 #include <errno.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <esp_sdr/esp_sdr.h>
@@ -126,7 +128,7 @@ static bool tx_preconditions_ok(void)
 
 static const uint32_t *prepared[400];
 static size_t prepared_n;
-static int stage(const uint32_t **symbols, size_t nbits, uint32_t mhz, struct bt_tx_report *rep);
+static int stage(const uint32_t **symbols, size_t nbits, const uint8_t *phase, unsigned nphase, uint32_t mhz, struct bt_tx_report *rep);
 
 int bt_tx_prepare(const uint8_t *bits, size_t nbits)
 {
@@ -141,7 +143,7 @@ int bt_tx_stage_prepared(uint32_t mhz, struct bt_tx_report *rep)
 	const size_t n = prepared_n;
 	if (!g_tx_ready || !n || !rep) return -EINVAL;
 	prepared_n = 0;
-	return stage(prepared, n, mhz, rep);
+	return stage(prepared, n, NULL, 0, mhz, rep);
 }
 
 int bt_tx_stage(const uint8_t *bits, size_t nbits, uint32_t mhz, struct bt_tx_report *rep)
@@ -149,17 +151,37 @@ int bt_tx_stage(const uint8_t *bits, size_t nbits, uint32_t mhz, struct bt_tx_re
 	if (!g_tx_ready || !bits || !rep || nbits == 0 || nbits > 400) return -EINVAL;
 	const uint32_t *symbols[400];
 	choose(bits, nbits, symbols);
-	return stage(symbols, nbits, mhz, rep);
+	return stage(symbols, nbits, NULL, 0, mhz, rep);
 }
 
-static int stage(const uint32_t **symbols, size_t nbits, uint32_t mhz, struct bt_tx_report *rep)
+static int32_t (*g_pieces)[8][40];	/* 7.5 KB, only when needed */
+
+int bt_tx_edr_init(void)
+{
+	if (g_pieces) return 0;
+	g_pieces = malloc(BT_EDR_PIECES * sizeof *g_pieces);
+	if (!g_pieces) return -ENOMEM;
+	bt_edr_init(g_pieces, g_sign);
+	return 0;
+}
+
+int bt_tx_stage_edr(const uint8_t *head, const uint8_t *payload, size_t nbits, uint32_t mhz, struct bt_tx_report *rep)
+{
+	if (!g_tx_ready || !g_pieces || !head || !payload || !rep || nbits == 0 || nbits % 8 || nbits > BT_EDR_MAX_BITS) return -EINVAL;
+	const uint32_t *symbols[BT_EDR_HEAD];
+	uint8_t phase[1 + BT_EDR_SYNC + BT_EDR_MAX_BITS / 2 + BT_EDR_TRAILER];
+	choose(head, BT_EDR_HEAD, symbols);
+	return stage(symbols, BT_EDR_HEAD, phase, bt_edr_phases(payload, nbits, phase), mhz, rep);
+}
+
+static int stage(const uint32_t **symbols, size_t nbits, const uint8_t *phase, unsigned nphase, uint32_t mhz, struct bt_tx_report *rep)
 {
 	if (g_session_open) return -EBUSY;
 	if (!freq_allowed(mhz)) return -EINVAL;
 	if (!tx_preconditions_ok()) return -EINVAL;
 	if (nbits == 0 || nbits > 400) return -EINVAL;
 
-	const size_t nwords0 = nbits * BT_TX_SPS;
+	const size_t nwords0 = nphase ? BT_EDR_FROM + (nphase + BT_EDR_PIECES - 1) * BT_TX_SPS : nbits * BT_TX_SPS;
 	const size_t tail = ESP_SDR_SAMPLES_MIN;
 	if (nwords0 < ESP_SDR_SAMPLES_MIN || nwords0 > ESP_SDR_SAMPLES_MAX) return -EINVAL;
 	const uint32_t rate_hz = esp_sdr_tx_rate_hz(ESP_SDR_RATE_40MSPS);
@@ -179,6 +201,10 @@ static int stage(const uint32_t **symbols, size_t nbits, uint32_t mhz, struct bt
 	/* CPU owns the DAC banks outside a session: make sure the dump engine has released them. */
 	esp_sdr_tx_cpu_own();
 	bt_tx_copy_symbols(b0, symbols, nbits);
+	if (nphase) {
+		memset(b0 + nbits * BT_TX_SPS, 0, (BT_EDR_FROM - nbits * BT_TX_SPS) * sizeof(uint32_t));
+		bt_edr_shape(g_pieces, phase, nphase, b0 + BT_EDR_FROM);
+	}
 	memset(b0 + nwords0, 0, (samples-nwords0)*sizeof(uint32_t));
 	
 	rep->t_stage_done = sdr_cycles64();

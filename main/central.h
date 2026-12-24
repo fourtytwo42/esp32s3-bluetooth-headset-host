@@ -26,6 +26,7 @@ struct br_central {
     bool request_acked, response_ok;
     bool focus;         // the peer clock comes from a fresh inquiry. Set after br_page().
     bool blind;         // nothing is known of the peer clock. Set after br_page().
+    bool wide_voice;    // and double-size voice frames
     bool raw_voice;     // also offer transparent SCO data. Set after br_page().
 };
 bool br_inquiry(struct br_central *c,uint32_t clock,uint32_t timeout_slots);

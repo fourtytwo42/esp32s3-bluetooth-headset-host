@@ -7,9 +7,11 @@
 #include "ssp.h"
 #include "bond_store.h"
 #include "secure_acl.h"
+// Double-size voice frames, 2-EV3. The peer offers them only to those that claim EDR eSCO, bit 45.
+static bool lm_wide;
 static inline void lm_trial_features(uint8_t *data,unsigned page){
     data[3]=1;
-    if(!page){data[4]=4;data[5]=0x38;data[6]=1;data[7]=128;data[9]=8;data[10]=8;data[11]=128;}
+    if(!page){data[4]=4;data[5]=0x38;data[6]=1;data[7]=128;data[9]=lm_wide?0x28:8;data[10]=8;data[11]=128;}
     if(page==1)data[4]=1;
 }
 #endif
@@ -186,7 +188,7 @@ static inline void lm_rx(struct lm_setup *l,const struct bt_header *h,
         memset(l->queued,0,sizeof(l->queued));
         l->queued[0]=81;l->queued[8]=128;l->length=9;
 #ifdef BRLAB_SSP_TRIAL
-        l->queued[1]=4;l->queued[2]=0x38;l->queued[3]=1;l->queued[4]=128;l->queued[6]=8;l->queued[7]=8;
+        l->queued[1]=4;l->queued[2]=0x38;l->queued[3]=1;l->queued[4]=128;l->queued[6]=lm_wide?0x28:8;l->queued[7]=8;
         if(l->raw_voice)l->queued[3]|=8;
 #endif
     }else if(l->delivered && n==6 && p[0]==75){

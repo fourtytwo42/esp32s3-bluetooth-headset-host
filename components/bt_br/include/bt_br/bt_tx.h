@@ -57,6 +57,11 @@ int bt_tx_stage(const uint8_t *bits, size_t nbits, uint32_t mhz, struct bt_tx_re
 int bt_tx_prepare(const uint8_t *bits, size_t nbits);
 int bt_tx_stage_prepared(uint32_t mhz, struct bt_tx_report *rep);
 
+/* A packet whose payload goes out at 2 Mbit/s: 126 bits of access code and header, then up to 496 bits of payload,
+ * CRC included, already whitened. See bt_edr.h. Call bt_tx_edr_init() first. */
+int bt_tx_edr_init(void);
+int bt_tx_stage_edr(const uint8_t *head, const uint8_t *payload, size_t nbits, uint32_t mhz, struct bt_tx_report *rep);
+
 /* Send the staged packet: arm the 3 ms watchdog and start the 3 ms budget immediately before
  * esp_sdr_tx_loop_begin_on(), then begin -> fire -> end on rx_mhz back to back. target_cycle is the
  * first-sample cycle (32-bit CCOUNT), or 0 to fire 20 us after begin returns. Fills rep including

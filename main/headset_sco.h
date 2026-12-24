@@ -40,6 +40,23 @@ static inline unsigned hv2_delay(uint32_t previous,unsigned anchor,bool control)
     unsigned target=(anchor+(control?2:0))%4;
     return 8+2*((target+4-((previous>>1)&3))%4);
 }
+// 2-EV3: two frames of sound in one packet at 2 Mbit/s, every 12 slots.
+enum { WIDE_SLOTS=12, WIDE_BYTES=60, WIDE_BITS=WIDE_BYTES*8+16, WIDE_TYPE=6 };
+static inline unsigned wide_slot(uint32_t clock,unsigned init){
+    return (((clock^((init&2u)<<26))&0xfffffff)>>1)%WIDE_SLOTS;
+}
+static inline void wide_setup(struct lmp_packet *esco,uint32_t clk){
+    esco->p[5]=wide_slot(clk,esco->p[4]);esco->p[6]=WIDE_SLOTS;
+    esco->p[8]=esco->p[9]=0x26;
+    esco->p[10]=esco->p[12]=WIDE_BYTES;
+}
+// Half a period after each voice packet the slots are free. Control goes there and costs no sound. Given the slot
+// that comes next, counted from a voice packet's: how many more to wait. A due voice packet goes before control.
+static inline unsigned wide_wait(unsigned slot,bool *control,bool only_control){
+    if(only_control)*control=true;
+    else if(!slot || slot>WIDE_SLOTS/2)*control=false;
+    return ((*control?WIDE_SLOTS/2:0)+WIDE_SLOTS-slot)%WIDE_SLOTS;
+}
 static inline struct lmp_packet hv2_setup(uint32_t clk){
     return (struct lmp_packet){7,{43<<1,1,clk>>27?2:0,(clk>>1)&3,4,1,2}};
 }
@@ -113,10 +130,9 @@ static inline bool sco_quiet(const struct sco_stats *a){
     if(a->echo)return echo_quiet(echo_time(a->echo,frame));
     return a->mix?mix_quiet(frame,a->clip,a->clip_length):talk_quiet(frame);
 }
-// The sound of one frame, encoded, encrypted and whitened for the clock of its slot. Returns the bits written.
-static inline unsigned sco_payload(struct sco_stats *a,const struct acl_security *sec,uint8_t uap,uint32_t clk,uint8_t *out){
+// The sound of one frame, encoded.
+static inline void sco_octets(struct sco_stats *a,unsigned samples,uint8_t octets[30]){
     int16_t pcm[30]={0};
-    unsigned samples=a->hv2 || (a->ev && a->short_ev)?20:30;
     // Two short, quiet 1 kHz bursts at -36 dBFS. No microphone loopback.
     static const int16_t tone[8]={0,362,512,362,0,-362,-512,-362};
     if(a->talk && a->echo){
@@ -135,9 +151,32 @@ static inline unsigned sco_payload(struct sco_stats *a,const struct acl_security
         }
     }else if((a->sent>=344 && a->sent<408) || (a->sent>=472 && a->sent<536))
         for(unsigned i=0;i<samples;i++)pcm[i]=tone[(a->sent*samples+i)%8];
-    uint8_t octets[30];
     if(a->air)air_frame(a->sent%AIR_PERIOD,octets);
     else cvsd_encode(&a->tx,pcm,octets,samples);
+}
+// Two of them in one packet. The caller has the header sent at 1 Mbit/s and this at 2.
+static inline bool wide_generate(struct sco_stats *a,const struct acl_security *sec,uint32_t lap,uint8_t uap,uint32_t clk,
+                                 struct bt_header *h,uint8_t *bits,uint8_t *out){
+    if(sec->phase!=ENC_VERIFIED)return false;
+    h->type=WIDE_TYPE;h->lt_addr=VOICE_ADDR;h->seqn=a->sequence&1;h->arqn=a->ack;
+    if(bt_encode_packet(lap,uap,(clk>>1)&63,h,NULL,0,NULL,0,bits)!=126)return false;
+    for(unsigned half=0;half<2;half++){
+        uint8_t octets[30];
+        sco_octets(a,30,octets);
+        for(unsigned i=0;i<240;i++)out[240*half+i]=(octets[i/8]>>(i%8))&1;
+        a->sent++;
+    }
+    a->ack=false;a->copy=SECOND_GOOD;
+    bt_crc16(out,WIDE_BYTES*8,uap,out+WIDE_BYTES*8);
+    if(!br_crypt_payload(sec->key,sec->addr,clk,out,WIDE_BITS))return false;
+    acl_whiten(out,WIDE_BITS,clk);
+    return true;
+}
+// The same, encrypted and whitened for the clock of its slot. Returns the bits written.
+static inline unsigned sco_payload(struct sco_stats *a,const struct acl_security *sec,uint8_t uap,uint32_t clk,uint8_t *out){
+    const unsigned samples=a->hv2 || (a->ev && a->short_ev)?20:30;
+    uint8_t octets[30];
+    sco_octets(a,samples,octets);
     if(a->ev)memcpy(a->last,octets,30);
     a->copy=a->second && a->ev && a->received?second_mode(a->sent-a->first_rx,a->air):SECOND_GOOD;
     if(a->copy!=SECOND_GOOD)memset(octets,0x55,sizeof octets);
@@ -286,6 +325,39 @@ static inline bool sco_partial(struct sco_stats *a,const struct acl_security *se
     sco_kept(a,how,octets,bad);
     sco_voice(a,octets,bad);
     ssp_clear(octets,sizeof octets);
+    return true;
+}
+// Both frames of a packet, or of one that never came: then bits is NULL. doubt has a count for every byte.
+static inline bool wide_level(struct sco_stats *a,const struct acl_security *sec,uint32_t clk,uint8_t uap,uint8_t *bits,const uint8_t *doubt){
+    if(sec->phase!=ENC_VERIFIED || !a->talk || a->sent<2)return false;
+    bool good=false;
+    if(bits){
+        acl_whiten(bits,WIDE_BITS,clk);
+        if(!br_crypt_payload(sec->key,sec->addr,clk,bits,WIDE_BITS))return false;
+        good=bt_crc16_check(bits,WIDE_BYTES*8,bits+WIDE_BYTES*8,uap);
+        a->crc_errors+=!good;a->ack|=good;
+        if(!a->received){
+            if(!good)return true;
+            a->first_rx=a->sent-1;
+        }
+    }else if(!a->received)return true;
+    for(unsigned half=0;half<2;half++){
+        uint8_t octets[30]={0};
+        const uint32_t bad=good?0:bits?repair_mask(doubt+30*half):REPAIR_ALL;
+        for(unsigned i=0;bits && i<240;i++)octets[i/8]|=bits[240*half+i]<<(i%8);
+        if(a->air && bits){
+            const unsigned wrong=air_errors(octets);
+            if(wrong>60)a->air_filler++;
+            else{a->air_frames++;a->air_clean+=!wrong;a->air_bits+=wrong;}
+        }
+        sco_kept(a,0,octets,bad);
+        a->sent-=1-half;            // the frame's own place, as if it had come alone
+        sco_voice(a,octets,bad);
+        a->sent+=1-half;
+        a->received+=bits!=NULL;
+        ssp_clear(octets,sizeof octets);
+    }
+    if(bits)ssp_clear(bits,WIDE_BITS);
     return true;
 }
 static inline bool sco_level(struct sco_stats *a,const struct acl_security *sec,

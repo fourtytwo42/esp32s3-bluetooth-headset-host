@@ -101,6 +101,7 @@ bool br_plan(const struct br_central *c,struct br_round *r) {
         [8]=0x80};
 #ifdef BRLAB_SSP_TRIAL
     if(c->raw_voice)pdu[3]|=8;
+    if(c->wide_voice)pdu[6]|=0x20;
 #endif
     if(c->state==BR_FEATURES && !c->request_acked) {
         h.type=BT_TYPE_DM1;

@@ -52,7 +52,7 @@ static inline unsigned step(struct generator *g,unsigned sum){
 }
 bool br_crypt_payload(const uint8_t k[16],const uint8_t addr[6],uint32_t clk,
                       uint8_t *bits,size_t count){
-    if(!k || !addr || !bits || !count || count>256 || clk>0xfffffff)return false;
+    if(!k || !addr || !bits || !count || count>512 || clk>0xfffffff)return false;
     if(!blend[127])blend_table();
     uint32_t cl=clk>>1;
     uint64_t input[4]={ (cl>>24)&1,1|((cl&15)<<3),(cl>>25)&1,7|(((cl>>4)&15)<<3) };
