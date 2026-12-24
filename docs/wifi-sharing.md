@@ -158,6 +158,29 @@ than without: 98.8 to 100% arrived undamaged. Wi-Fi gained little. Of 24 kbit/s 
 with `late 2 hold`, 0 with `late 2` and 6 with neither. That is five calls, one and one. An access point at
 1 Mbit/s hardly fits a frame into 3.3 ms either. Not tried on a real headset yet.
 
+## Two frames in one packet
+
+`esco,double` asks for 2-EV3 packets: 60 bytes at 2 Mbit/s every 12 slots, in place of 30 bytes at
+1 Mbit/s every 6. The access code and header stay GFSK. The payload is pi/4-DQPSK, made and read in
+software like the rest (`bt_edr.h`, `edr_rx.h`). The radio is then free for about 5.5 ms at a time,
+and control messages fit between two packets, where they cost no sound. The headset has to list the
+packet type. If it does not, or turns the request down, the call uses ordinary frames.
+
+Measured with a computer's adapter as the headset, calls of 21 s, alternating, no repeats, Wi-Fi's own
+frames not held back:
+
+| | Ordinary | Double |
+| --- | --- | --- |
+| Download at full speed, 5 calls each | 1, 12, 77, 61, 17 kbit/s | 694, 661, 303, 636, 290 kbit/s |
+| Conversation at 24 kbit/s, 5 calls each | 4 kept up, 1 fell to 6 kbit/s | 5 kept up |
+| Sound that arrived undamaged | 99.4 to 99.9% | 99.0 to 100% |
+| Microphone frames read whole | 95 to 99% | 92 to 99% |
+
+With ordinary frames the access point often falls back to 1 Mbit/s and stays there, see above.
+Whether a conversation keeps up then depends on the minute it is tried in. Announcing the gaps to the
+access point (`double hold`) brought nothing more. Double packets are not repeated yet, and have not
+been tried on a real headset.
+
 ## Limits
 
 - Plan for a voice stream, not bulk transfers. Pause large downloads during a
