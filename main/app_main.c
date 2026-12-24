@@ -2019,7 +2019,7 @@ static bool command(char **w,int n){
         int rc=prepare(wifi,n==2?atoi(w[1]):3);
         ready=!rc;
         used=!!rc;
-        P("RAW prepare rc=%d\n",rc);
+        P("RAW prepare rc=%d free=%u block=%u\n",rc,(unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),(unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT));
         return true;
     }
     if(n!=1)return false;

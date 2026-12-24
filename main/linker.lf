@@ -1,0 +1,4 @@
+[mapping:main_fast]
+archive: libmain.a
+entries:
+    br_cipher (noflash)

@@ -1,0 +1,5 @@
+[mapping:bt_br_fast]
+archive: libbt_br.a
+entries:
+    bt_tx (noflash)
+    bt_bb (noflash)

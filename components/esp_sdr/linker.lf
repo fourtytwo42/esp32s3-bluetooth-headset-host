@@ -1,0 +1,20 @@
+# Turning the radio around must not wait for the flash, which Wi-Fi on the other core uses as well.
+[mapping:esp_sdr_fast]
+archive: libesp_sdr.a
+entries:
+    * (noflash)
+
+[mapping:esp_sdr_fast_test]
+archive: librftest.a
+entries:
+    phy_test (noflash)
+
+[mapping:esp_sdr_fast_phy]
+archive: libphy.a
+entries:
+    phy_pbus (noflash)
+    phy_i2c (noflash)
+    phy_rfpll (noflash)
+    phy_hw_freq (noflash)
+    phy_tx_gain (noflash)
+    phy_rx_gain (noflash)
