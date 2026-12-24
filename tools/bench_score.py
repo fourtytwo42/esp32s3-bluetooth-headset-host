@@ -4,7 +4,7 @@
 
 Prints one Markdown table row per run. Exit status 1 if any run missed what its profile expects.
 """
-import json, sys
+import json, re, sys
 
 FRAME = 0.00375
 
@@ -38,8 +38,10 @@ def score(run, log=''):
         problems.append('did not pair')
     took = f'{voice - connected:.1f} s' if voice and connected is not None else '-'
     audio = f'{clean:.1f}%' if sent > 0 else '-'
+    back = re.search(r'RAW TALK .*rx=(\d+) of (\d+)', log)      # what the board heard of the headset
+    back = f'{100 * int(back[1]) / int(back[2]):.1f}%' if back and int(back[2]) else '-'
     gap = f'{run["longest_gap"] * FRAME * 1000:.0f} ms' if sent > 0 else '-'
-    return not problems, f'| {run["profile"]} | {run["about"]} | {"pass" if not problems else ", ".join(problems)} | {kind} | {took} | {audio} | {gap} |'
+    return not problems, f'| {run["profile"]} | {run["about"]} | {"pass" if not problems else ", ".join(problems)} | {kind} | {took} | {audio} | {gap} | {back} |'
 
 
 def main():
@@ -49,7 +51,7 @@ def main():
             runs.append([json.load(open(name)), ''])
         else:
             runs[-1][1] = open(name, encoding='latin1').read()
-    print('| Device | Habit | Result | Voice link | Time to audio | Undamaged | Longest gap |\n| --- | --- | --- | --- | ---: | ---: | ---: |')
+    print('| Device | Habit | Result | Voice link | Time to audio | Sent undamaged | Longest gap | Heard back |\n| --- | --- | --- | --- | ---: | ---: | ---: | ---: |')
     results = [score(*r) for r in runs]
     print('\n'.join(line for _, line in results))
     print(f'\n{sum(ok for ok, _ in results)} of {len(results)} as expected')

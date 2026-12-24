@@ -1595,6 +1595,10 @@ static void connect_trial(void) {
             br_finish(&c,true,NULL);
             continue;
         }
+        if(good && (page || state==BR_FHS) && answer_n<24){
+            answers[answer_n].tick=c.elapsed;answers[answer_n].channel=plan.tx[half];
+            answers[answer_n++].level=state==BR_FHS;            // 1: answered our FHS
+        }
         struct br_rx response={c.elapsed+2+half,plan.rx[half],packet,width};
         if(good && !id_only){
             struct bt_header h;
@@ -1617,9 +1621,12 @@ static void connect_trial(void) {
     }
     linked=c.response_ok || page_map;
     for(unsigned i=0;i<answer_n;i++)
-        P("RAW ANSWER ms=%u phase=%u channel=%u level=%u k=%u\n",(unsigned)(answers[i].tick*5/16),
-          (unsigned)((c.offset+c.start+answers[i].tick)%4096*5/16),answers[i].channel,answers[i].level,
+        P("RAW ANSWER ms=%u phase=%u channel=%u %s=%u k=%u\n",(unsigned)(answers[i].tick*5/16),
+          (unsigned)((c.offset+c.start+answers[i].tick)%4096*5/16),answers[i].channel,page_map?"level":"fhs",answers[i].level,
           (unsigned)(((c.offset+c.start+answers[i].tick)>>12)&31));
+    P("RAW CLOCK peer=%u offset=%u waited_ms=%u aimed=%d\n",(unsigned)(audio.clk27_2<<2),(unsigned)c.offset,
+      fresh?(unsigned)((start-observed)/240000):0,aimed);
+    answer_n=0;
     if(!rc && c.state==BR_NEEDS_SECURITY && c.response_ok)cadence(&c,start,my_id);
     P("RAW setup_us=%u missed=%d min_lead_us=%d nulls=%u types=%x requests=%u acked=%d\n",
       setup,missed,min_lead,nulls,types,requests,c.request_acked);
