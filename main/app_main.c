@@ -209,14 +209,15 @@ static void hold_report(const char *name){
 // Does the access point keep frames when asked, and does that save them from Bluetooth?
 static void hold_trial(const char *host){
     enum { LEAD=230, PERIOD=3750, MS=6000 };
-    static const char *const names[]={"alone","asked","voice","voice+150","voice+300","voice+500","voice"};
-    static const unsigned leads[]={0,0,0,150,300,500,0};
+    static const char *const names[]={"alone","asked","voice","voice+500","voice","voice+500","voice","voice+300","voice","voice+700"};
+    static const unsigned leads[]={0,0,0,500,0,500,0,300,0,700};
     uint8_t a[6],own[68];
     struct stream_counts s;
     if(esp_read_mac(a,ESP_MAC_BT)!=ESP_OK || !wifi_hold_start(wifi_link_home()))return;
     bt_id_packet((a[3]<<16)|(a[4]<<8)|a[5],own);    // our own address. Nobody answers it.
-    for(unsigned mode=0;mode<7;mode++){
+    for(unsigned mode=0;mode<10;mode++){
         struct hold_counts none;
+        sdr_sleep_ms(20);            // let a notice of the last run out first
         wifi_hold_say(false);
         sdr_sleep_ms(200);
         wifi_hold_read(&none);
