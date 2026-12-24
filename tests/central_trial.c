@@ -55,7 +55,8 @@ int central_trial(uint32_t clk,unsigned index,unsigned drops,br_loop loop) {
     rx.length=bt_id_packet(peer.lap,b);
     PASS(b,rx.length);
     CHECK(br_finish(&c,true,&rx) && c.state==BR_FHS);
-    for(unsigned i=1;i<=drops+1;i++){
+    const bool silent=drops>=4;         // it got the FHS, but none of its answers arrived
+    for(unsigned i=1;i<=drops+!silent;i++){
         CHECK(br_plan(&c,&r) && r.count==1 && r.length==366);
         CHECK(r.tx[0]==bt_hop_page_response(a,fx,0,i));
         CHECK(r.rx[0]==bt_hop_page_response(a,fx,2,i));
@@ -67,7 +68,7 @@ int central_trial(uint32_t clk,unsigned index,unsigned drops,br_loop loop) {
     }
     rx.tick=r.tick+2;
     rx.channel=r.rx[0];
-    CHECK(br_finish(&c,true,&rx) && c.state==BR_POLL);
+    CHECK((silent || br_finish(&c,true,&rx)) && c.state==BR_POLL);
     uint32_t master=((f.uap&15u)<<24)|f.lap;
     uint32_t poll_clk=((f.clk27_2+1)<<2)&0xfffffff;
     for(unsigned i=0;i<4;i++){

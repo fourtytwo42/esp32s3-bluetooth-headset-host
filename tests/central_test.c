@@ -154,6 +154,8 @@ static void failures(void) {
         assert(br_finish(&c,true,&rx) && c.state==BR_FHS);
         if(pass==0) {
             for(int j=0;j<4;j++) assert(!br_finish(&c,true,NULL));
+            assert(c.state==BR_POLL);           // it may have our FHS all the same
+            for(int j=0;j<16;j++) assert(c.state==BR_POLL && !br_finish(&c,true,NULL));
         } else {
             assert(br_plan(&c,&r));
             rx.channel=r.rx[0]; rx.tick=r.tick+2;
@@ -270,7 +272,7 @@ int main(void) {
     paused();
     predictions();
     unsigned passed=0;
-    for(unsigned phase=0;phase<32;phase++) for(unsigned drop=0;drop<=3;drop++)
+    for(unsigned phase=0;phase<32;phase++) for(unsigned drop=0;drop<=4;drop++)
         for(unsigned seed=0;seed<32;seed++) {
             int rc=central_trial(0xfffff80+4*seed,phase,drop,NULL);
             if(rc) {

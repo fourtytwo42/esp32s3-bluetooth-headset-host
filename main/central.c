@@ -186,10 +186,12 @@ bool br_finish(struct br_central *c,bool sent,const struct br_rx *rx) {
         c->attempts=0;
         c->state=BR_FHS;
     } else if(before==BR_FHS) {
-        if(accepted) {
+        // Without an answer the peer may still have our FHS, and only its short ID was lost. It then
+        // counts itself connected and ignores pages, some for 20 s. Poll it before paging again.
+        if(accepted || c->attempts>=PAGE_RESPONSE_ROUNDS) {
             c->state=BR_POLL;
             c->attempts=0;
-        } else if(c->attempts>=PAGE_RESPONSE_ROUNDS) resume_page(c);
+        }
         else c->frozen=(c->frozen+1)&31;
     } else if(before==BR_POLL) {
         if(accepted) {

@@ -371,6 +371,7 @@ static bool echo_begin(void){
 }
 // The bench peer gets known bits, unless the trial sends CVSD audio.
 static bool pattern;             // `pattern`: send the known bits of air_pattern.h in a headset call too
+static bool lost_id;             // `lostid`: act as if every answer to our FHS were lost
 static bool brief;               // `brief`: end the call after 6 s of audio
 static unsigned minutes;         // `minutes`: or after this many
 static int fixed_step=-1;        // `step`: transmit at this step whatever the peer asks
@@ -1593,6 +1594,7 @@ static void connect_trial(void) {
         if(rc)break;
         bool good=armed<=at+625*240 && read_reply(RX_PAGE,&b,expect,width,packet,sizeof(packet),NULL);
         rx_count[RX_PAGE].n++;rx_count[RX_PAGE].filtered+=good;
+        if(lost_id && state==BR_FHS)good=false;
         if(page_map && page){
             if(good && answer_n<128){
                 answers[answer_n].tick=c.elapsed;answers[answer_n].channel=plan.tx[half];
@@ -1674,6 +1676,7 @@ static bool command(char **w,int n){
     if(n==2 && !strcmp(w[0],"step") && ready && !used && atoi(w[1])>=0 && atoi(w[1])<=SCO_RF_STEP_MAX){
         fixed_step=sco_step=atoi(w[1]);P("RAW step=%d\n",sco_step);return true;
     }
+    if(n==1 && !strcmp(w[0],"lostid") && ready && !used){lost_id=true;P("RAW lostid\n");return true;}
     if(n==1 && !strcmp(w[0],"brief") && ready && !used){brief=true;P("RAW brief\n");return true;}
     // bench <address> [key in HCI order]: a test peer until the next restart. The saved headset is left alone.
     if((n==2 || n==3) && !strcmp(w[0],"bench") && ready && !used && strlen(w[1])==12 &&

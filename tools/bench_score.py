@@ -38,10 +38,16 @@ def score(run, log=''):
         problems.append('did not pair')
     took = f'{voice - connected:.1f} s' if voice and connected is not None else '-'
     audio = f'{clean:.1f}%' if sent > 0 else '-'
-    back = re.search(r'RAW TALK .*rx=(\d+) of (\d+)', log)      # what the board heard of the headset
-    back = f'{100 * int(back[1]) / int(back[2]):.1f}%' if back and int(back[2]) else '-'
+    # What the board made of the headset's frames. After a late start it still reads most of one.
+    total = re.search(r'RAW TALK .*rx=(\d+) of (\d+)', log)
+    kept = [tuple(map(int, m)) for m in re.findall(r'RAW KEPT \w+ frames=\d+ samples=(\d+) of \d+ wrong_bits=(\d+)', log)]
+    whole = usable = '-'
+    if total and int(total[2]):
+        whole = f'{100 * int(total[1]) / int(total[2]):.1f}%'
+        samples = sum(k[0] for k in kept)
+        usable = f'{100 * samples / 30 / int(total[2]):.1f}%' if samples else '-'
     gap = f'{run["longest_gap"] * FRAME * 1000:.0f} ms' if sent > 0 else '-'
-    return not problems, f'| {run["profile"]} | {run["about"]} | {"pass" if not problems else ", ".join(problems)} | {kind} | {took} | {audio} | {gap} | {back} |'
+    return not problems, f'| {run["profile"]} | {run["about"]} | {"pass" if not problems else ", ".join(problems)} | {kind} | {took} | {audio} | {gap} | {whole} | {usable} |'
 
 
 def main():
@@ -51,7 +57,7 @@ def main():
             runs.append([json.load(open(name)), ''])
         else:
             runs[-1][1] = open(name, encoding='latin1').read()
-    print('| Device | Habit | Result | Voice link | Time to audio | Sent undamaged | Longest gap | Heard back |\n| --- | --- | --- | --- | ---: | ---: | ---: | ---: |')
+    print('| Device | Habit | Result | Voice link | Time to audio | Sent undamaged | Longest gap | Heard whole | Heard usable |\n| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |')
     results = [score(*r) for r in runs]
     print('\n'.join(line for _, line in results))
     print(f'\n{sum(ok for ok, _ in results)} of {len(results)} as expected')
