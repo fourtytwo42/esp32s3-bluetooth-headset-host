@@ -3,6 +3,7 @@
 // authenticated bond. Wi-Fi starts only on wifiprepare.
 #include <string.h>
 #include "esp_heap_caps.h"
+#include "esp_wifi.h"
 #include "repeat_risk.h"
 #include <stdint.h>
 #include <stdbool.h>
@@ -111,6 +112,9 @@ static void hold_print(const struct hold_counts *h){
 static void wifi_print(void){
     if(wifi_ms[1]){rates_print(&rates_saved);P("RAW NOTICES");hold_print(&hold_saved);}
     static const char *const names[]={"search","link"};
+    P("RAW MEMORY free=%u least=%u\n",(unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),
+      (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT));
+    if(wifi_ms[1]>5000 && wifi_saved[1].pings && !wifi_saved[1].replies)esp_wifi_statis_dump(WIFI_STATIS_ALL);
     for(int i=0;i<2;i++)if(wifi_ms[i]){P("RAW WIFI %s",names[i]);wifi_report(&wifi_saved[i],wifi_ms[i]);wifi_ms[i]=0;}
     if(chat_saved.turns || chat_saved.missing){
         P("RAW CHAT replies=%u missing=%u wait",chat_saved.turns,chat_saved.missing);
@@ -1987,6 +1991,11 @@ static bool command(char **w,int n){
     if(n==1 && !strcmp(w[0],"short") && ready && !used && esco_trial){esco_window=2;P("RAW short\n");return true;}
     if(n==1 && !strcmp(w[0],"second") && ready && !used && esco_trial){second_trial=true;P("RAW second\n");return true;}
     if(n==1 && !strcmp(w[0],"edges") && ready && !used){edges_trial=true;P("RAW edges\n");return true;}
+    if(n==2 && !strcmp(w[0],"ballast") && ready && !used && atoi(w[1])>0){      // keep this much memory from Wi-Fi, to see how it copes
+        const bool held=malloc((size_t)atoi(w[1]));
+        P("RAW ballast held=%d free=%u\n",held,(unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT));
+        return held;
+    }
     if(n>=1 && n<=3 && !strcmp(w[0],"double") && ready && !used && esco_trial && !bt_tx_edr_init()){
         edr_init(&wide_filter);
         wide_trial=true;
