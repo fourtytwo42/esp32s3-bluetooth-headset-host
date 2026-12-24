@@ -13,7 +13,7 @@ leave the main goal unfinished.
 > `scotalk`, `freshtalk` or `repairtalk` for the two-way check. The
 > "First engineering task" below is complete. Open work is static
 > on weak links, late transmit slots, intelligible speech, connection reliability, EV3 and
-> A2DP. Nineteen calls have completed with Wi-Fi connected, four
+> A2DP. Twenty calls have completed with Wi-Fi connected, four
 > without static. Static follows the quality of the radio link. See
 > [Wi-Fi and Bluetooth](wifi-sharing.md). Statements below that Wi-Fi is
 > disabled describe the earlier trials.
@@ -89,7 +89,7 @@ The following are separate runs, all with Wi-Fi disabled. See
 | --- | --- |
 | Single-POLL HV3 startup | First voice attempt at 16 half-slot ticks. 589 consecutive outbound frames after one interruption. No incoming HV3. |
 | All-channel adaptive hopping | The peer acknowledged the switch. 465 valid headers in 734 post-switch exchanges. During 640 voice attempts, 408 NULL and one DH1. |
-| Six-slot EV3 | Control remained responsive. No replies to 24 audio polls or 96 EV3 transmissions in the AFH trial. Since then a scheduler for repeats works with the bench peer (`esco`), not yet tried on the headset. |
+| Six-slot EV3 | Control remained responsive. No replies to 24 audio polls or 96 EV3 transmissions in the AFH trial. Since then `esco` carried two-way audio on the headset in a full call. Repeats work with the bench peer only, because this headset insists on a two-slot window. |
 | Roughly one foot, saved bond, HV3 | Intermittent connection. In one full run, 347 NULL and one DH1 across 640 outbound windows. Only prompts were heard. |
 | Speaker gain and delayed call | Peer reported 14/15. The host queued 15 and later 14. Of 640 windows, 371 returned NULL, three DM1 and one DH1. Zero voice frames. No matching access code in 47 passive windows spread over three phases. |
 | Four-slot HV2 | Advertised by the T10. Both offset-zero attempts returned LMP rejection 0x20 before any voice transmission. This does not identify which parameter failed. |

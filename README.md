@@ -7,7 +7,7 @@ USB carries console commands and counters. No PC Bluetooth stack, phone,
 cloud service, or companion application is required.
 
 **Status.** Two-way voice packets flow between the board and one test
-headset, with Wi-Fi off and, in nineteen calls so far, with Wi-Fi connected. The
+headset, with Wi-Fi off and, in twenty calls so far, with Wi-Fi connected. The
 listener heard all five test tones **without static in one early call and with
 static in others**. Static follows the quality of the radio link, and the lab
 now drops bad channels before and during a call. Steady tones had a dip in
@@ -23,7 +23,7 @@ Headset calls now start at that step. The first such call still had static. The 
 | Pairing and reconnect | Secure Simple Pairing, mutual authentication and encrypted reconnect worked. The headset sometimes lost its bond after powering off. |
 | SDP and RFCOMM | Discovered the HFP channel dynamically and exchanged AT commands |
 | SCO voice (HV3) | 4,417 of 5,601 incoming packets (79%) over 21 s, starting about 6 s after setup. Tones audible with crackle. |
-| eSCO (EV3) | Works both ways with the bench peer, repeating lost outgoing frames, also beside Wi-Fi. A headset accepted setup in early short trials. Not yet tried in a full headset call. |
+| eSCO (EV3) | Works both ways with the bench peer, repeating lost outgoing frames, also beside Wi-Fi. One headset call had echo both ways. That headset allows only a two-slot window, which leaves no time for repeats. |
 | Wi-Fi sharing | Station stayed connected through a 28 s headset link. Voice reception was about 92% at first and fell when the signal weakened. Without a headset, bulk transfers fell to about 0.4 to 0.5 Mbit/s. |
 | Codec and payload tests | CVSD and encrypted voice frames pass synthetic loopback |
 

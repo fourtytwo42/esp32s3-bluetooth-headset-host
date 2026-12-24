@@ -710,7 +710,7 @@ before the headset opens its audio, so they do not show that it fails.
 
 `esco` before `air`, `echo` or `freshtalk` uses 30-byte EV3 frames every 3.75 ms, with a
 four-slot retransmission window. The board repeats a frame that was not acknowledged, once,
-in the third even slot. `once` leaves the repeats out. **No headset has tried this yet.**
+in the third even slot. `once` leaves the repeats out.
 
 Frames of a known pattern that reached the bench peer undamaged, in calls of about 5,600 frames:
 
@@ -740,6 +740,46 @@ Three things had to be right:
   72 to 82% of the repeats went out in time, against 16 to 18% before. Up to 11 frames per call were skipped.
 
 The board does not yet listen for the peer's own repeats, so incoming voice gains nothing.
+
+### Twentieth call: first two-way eSCO audio on the T10
+
+`esco,echo,freshtalk` with Wi-Fi traffic. The headset opened its audio 2.4 s after the link and
+4,816 of 5,601 incoming frames had a valid header. The wearer heard the echo with some
+popping, and thought there was less of it than with HV3. That is one opinion about one call.
+
+Two attempts were needed to get there:
+
+- The headset answers a request for a four-slot window with a counter-offer of two. The board used to
+  hang up. It now asks for four once more, and then takes the offer. The T10 refused both times.
+  **With two slots there is no time for repeats**, so this call had none.
+- Before its audio opened, the headset answered nothing at all when control polls came two slots after
+  the audio slot, which is inside its window. The link timed out after 6 s. Four slots after it,
+  131 of 218 were answered. This probably also explains the silent EV3 trials below, which were too short.
+
+EV3 replies acknowledge each frame, so for the first time they show what the headset missed. It refused
+203 of the 4,817 frames that we have an answer for, **4.2%, about eleven per second**. In the
+first 9 s of audio the refusals sat on part of the band:
+
+| Channels | Answers | Refused |
+| --- | --- | --- |
+| 0 to 39 | 1,412 | 3.0% |
+| 40 to 63 | 231 | 26% |
+| 64 to 71 | 133 | 11% |
+| 72 to 78 | 267 | 0% |
+
+Its own replies came back about equally well from all of these. Choosing channels by
+replies, as the board did with HV3, cannot see this. The map did leave the bad part, but only
+after several seconds.
+
+Control polls were the other loss. With its audio open the headset answered about 4 of 44 at the later
+slot. Each took two voice frames, and 28 of them fell inside sounds. Since that call the board:
+
+- counts a refused frame against its channel at once, like a burst of interference
+- no longer polls when a few replies are missing, and spaces out its attempts
+- sends a control message in place of one voice frame, and moves to other slots if the headset
+  does not answer there. The bench peer answered 82 of 86.
+
+**No headset has tried these three changes.**
 
 Before its audio opens, the headset answers about ten polls in a row and then
 misses about six, every 60 ms. This happens on all channels, with Wi-Fi on or
