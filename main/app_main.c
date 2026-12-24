@@ -571,7 +571,9 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     // Where the time went before a transmission that left late, in us after the previous one.
     struct {uint16_t frame,armed,captured,next,ready,begin;} late_at[24];
     bool hear_gap=false;
-    unsigned esco_n=0,esco_acked=0,esco_nacked=0,esco_again=0,esco_missed=0,again_peak=0;
+    unsigned esco_n=0,esco_acked=0,esco_nacked=0,esco_again=0,esco_missed=0,again_peak=0,again_next=0;
+    uint64_t again_at=0,again_from=0;       // a staged repeat that waits for its slot
+    uint32_t again_freq=0;
     unsigned late_n=0,pace_n=0,pace_ready=0,pace_next=0,pace_peak=0;     // the same for all voice frames
     uint64_t mark_at=0,mark_armed=0,mark_captured=0,mark_next=0;
     unsigned usual=0,weak_n[10]={0},weak_found[10]={0},weak_clean[10]={0},weak_bits[10]={0};
@@ -886,6 +888,29 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         }else len=bt_encode_packet(c->local.lap,c->local.uap,(clk>>1)&63,&h,NULL,3,
                                     n?data:NULL,n,bits);
         struct bt_tx_report t={0};
+        bool holding=false;
+        if(again_at){
+            // The next frame is ready but for its samples, so the repeat costs it little.
+            const uint64_t slot=again_at,now=sdr_cycles64();
+            const unsigned next=(unsigned)((now-(slot-ESCO_AGAIN*75000))/240);
+            if(next>again_next)again_next=next;
+            again_at=0;
+            struct bt_tx_report t2={0};
+            int rc2=-ETIME;
+            uint64_t begin=slot-tx_lead(180)*240;
+            const uint64_t clear=again_from+(esp_sdr_share_active()?ESP_SDR_SHARE_GUARD_US:0)*240;
+            if(clear>begin)begin=clear;
+            if(now<slot && begin+110*240<slot){
+                while(sdr_cycles64()<begin){}
+                if(sdr_cycles64()+110*240<slot)rc2=bt_tx_send((uint32_t)slot,again_freq,&t2);
+            }
+            if(!rc2){
+                esco_again++;
+                if(t2.watchdog_fired || t2.session_over_limit){rc=-57;break;}
+            }else if(rc2==-ETIME && (!t2.t_begin_start || tx_skipped(rc2,&t2)))esco_missed++;
+            else{rc=-58;break;}
+            holding=esp_sdr_share_active();     // no time to hand the radio over in between
+        }
         if(!len || bt_tx_stage(bits,len,2402+channel,&t) ||
            t.power_step!=expected_step() || t.air_cycles>400*240){rc=-50;break;}
         uint32_t freq=2402+(adapted?channel:bt_hop_connection(addr,reply_hop_clock(clk,false)));
@@ -896,8 +921,8 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             if(ready>pace_peak && ready<3750)pace_peak=ready;
         }
         // Already past the start time here means the previous exchange ran long.
-        bool entry_late=sdr_cycles64()+(tx_lead(180)+(esp_sdr_share_active()?ESP_SDR_SHARE_GUARD_US:0))*240>at;
-        if(esp_sdr_share_active()){
+        bool entry_late=sdr_cycles64()+(tx_lead(180)+(esp_sdr_share_active() && !holding?ESP_SDR_SHARE_GUARD_US:0))*240>at;
+        if(esp_sdr_share_active() && !holding){
             while(sdr_cycles64()+(tx_lead(180)+ESP_SDR_SHARE_GUARD_US)*240<at){}
             esp_sdr_share_take();
         }
@@ -1044,20 +1069,9 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                 if(!len2 || bt_tx_stage(bits,len2,f2,&t2)){rc=-56;break;}
                 const unsigned ready2=(unsigned)((sdr_cycles64()-at)/240);
                 if(ready2>again_peak)again_peak=ready2;
-                const unsigned guard=esp_sdr_share_active()?ESP_SDR_SHARE_GUARD_US:0;
-                int rc2=-ETIME;
-                if(sdr_cycles64()+(tx_lead(180)-70+guard)*240<at2){
-                    while(sdr_cycles64()+(tx_lead(180)+guard)*240<at2){}
-                    esp_sdr_share_take();
-                    while(sdr_cycles64()+tx_lead(180)*240<at2){}
-                    rc2=bt_tx_send((uint32_t)at2,f2,&t2);
-                    esp_sdr_share_give();
-                }
-                if(!rc2){
-                    esco_again++;
-                    if(t2.watchdog_fired || t2.session_over_limit){rc=-57;break;}
-                }else if(rc2==-ETIME)esco_missed++;
-                else{rc=-58;break;}
+                // Take the radio now: its guard time passes while the next frame is prepared.
+                esp_sdr_share_take();
+                again_at=at2;again_freq=f2;again_from=sdr_cycles64();
             }
         }
         if(diagnostic && !resent)br_measure(&windows[ack_slot?0:ev_poll?1:2],b.words,b.count,hit,sample,checked);
@@ -1262,8 +1276,8 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         }
         P("RAW HEAR step=%u polls=%u answers=%u frames=%u replies=%u\n",hear_steps[i],sum[0],sum[1],sum[2],sum[3]);
     }
-    if(esco_n)P("RAW ESCO frames=%u acked=%u refused=%u no_answer=%u again=%u too_late=%u ready_peak=%u\n",esco_n,esco_acked,
-        esco_nacked,esco_n-esco_acked-esco_nacked,esco_again,esco_missed,again_peak);
+    if(esco_n)P("RAW ESCO frames=%u acked=%u refused=%u no_answer=%u again=%u too_late=%u ready_peak=%u next_peak=%u\n",esco_n,esco_acked,
+        esco_nacked,esco_n-esco_acked-esco_nacked,esco_again,esco_missed,again_peak,again_next);
     if(pace_n)P("RAW PACE n=%u processed_us=%u ready_us=%u ready_peak=%u\n",pace_n,pace_next/pace_n,pace_ready/pace_n,pace_peak);
     P("RAW late_tx=%u entry=%u begun=%u in_sound=%u polls_in_sound=%u slowest_begin_us=%u tx_step=%u\n",
       late_tx,late_entry,late_begin,late_sound,polls_in_sound,slowest_begin,lm.power);
