@@ -2116,7 +2116,7 @@ static void connect_trial(void) {
         const uint32_t base=((((ours>>2)+clock_diff)<<2)-home)&0x1ffff;
         // Its clock when it answered: it moves to the next channel every 4096.
         const uint32_t then=(((c.start+page_answer)>>2)+clock_diff)<<2&0x1ffff;
-        P("RAW PEER answered k=%u phase_ms=%u paged_k=%u home=%u\n",(unsigned)(then>>12&31),(unsigned)((then&4095)*5/16),page_k,(unsigned)home);
+        P("RAW PEER answered k=%u phase_ms=%u paged_k=%u home=%u offset=%u\n",(unsigned)(then>>12&31),(unsigned)((then&4095)*5/16),page_k,(unsigned)home,(unsigned)clock_diff);
         P("RAW PEER clock=%u off=%d saved=%d\n",(unsigned)base,clock_recalled?(int)((base-clock_base+0x10000)&0x1ffff)-0x10000:0,clock_save(base));
     }
     P("RAW setup_us=%u missed=%d min_lead_us=%d nulls=%u types=%x requests=%u acked=%d\n",

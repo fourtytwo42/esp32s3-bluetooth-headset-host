@@ -274,6 +274,12 @@ class Headset:
         code, d, p = p[1], p[3:], self.p
         if code == 0x0F and d[0]:
             self.note('command refused', hex(struct.unpack_from('<H', d, 2)[0]), 'reason', d[0])
+        elif code == 0x0E and struct.unpack_from('<H', d, 1)[0] == 0x1407 and len(d) >= 12:
+            # Its own clock first, then the gateway's as it sees it, in units of 312.5 us.
+            self.clocks.append((round(time.time(), 4), struct.unpack_from('<I', d, 6)[0]))
+            if len(self.clocks) == 2:
+                (at, own), (_, theirs) = self.clocks
+                self.note('clock', 'own', own, 'at', at, 'offset', ((own >> 2) - (theirs >> 2)) & 0x7FFF)
         elif code == 0x31:
             self.hci.send(1, 0x2B, d[:6] + bytes([3, 0, 4]))       # no buttons, general bonding
         elif code == 0x33:
@@ -308,6 +314,9 @@ class Headset:
             self.note('voice', d[0], 'type', d[9], 'interval', d[10], 'window', d[11], 'rx', struct.unpack_from('<H', d, 12)[0])
             if not d[0]:
                 self.voice_at = time.time()
+                self.clocks = []
+                for which in 0, 1:
+                    self.hci.send(5, 7, struct.pack('<HB', self.link, which))
                 if p['drop_after']:
                     self.later(p['drop_after'], self.hang_up)
                 if p['vanish_after']:
