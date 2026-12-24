@@ -213,8 +213,17 @@ acknowledged repeats and 96.9 to 98.4% of the sound, against 99.5 to 99.8% and 9
 board now keeps the agreed slot. In the next call the headset
 opened its audio after 4.9 seconds, in the agreed slot: 98.7% of the microphone frames arrived, 310 of 480
 repeats were acknowledged, 151 microphone packets were saved by one, and all three replies of the conversation
-came in time. The listener called it perfect. 108 transmissions missed their moment in that call, which is not
-explained yet.
+came in time. The listener called it perfect. 108 transmissions missed their moment in that call.
+
+On the bench every missed transmission was a repeat, never a first packet: 952 of 4,783 in a call of ten minutes
+with a conversation over Wi-Fi. That call still delivered 99.7% of the sound undamaged and 99.9% of the
+microphone frames, and all 62 replies were complete.
+
+A repeat has to be ready about 2.4 ms after the first packet began. Two changes save the time: samples
+already averaged are used again when no header was found, and when the peer refuses a packet, its reply is
+read while the repeat is on the air. At transmit step 4, 1 to 3% of the repeats then went out late or not at all,
+instead of 27 to 70%, and 97.4, 98.6 and 97.9% of the sound arrived undamaged (91.4 to 92.8% before).
+A damaged microphone packet is only known after decoding it, so some repeats for those are still skipped.
 
 ## Limits
 
