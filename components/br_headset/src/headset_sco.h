@@ -303,10 +303,11 @@ static inline void esco_polled(struct esco_polls *p,unsigned place,bool answered
     if(place>=ESCO_PLACES)return;
     p->tries[place]++;p->answers[place]+=answered;
 }
-// Voice frames between two attempts to deliver a control message.
-static inline unsigned esco_poll_rest(bool quiet){ return quiet?3:8; }
 // The agreed slot is kept for the whole call, however long the peer takes to open its audio. Trying other slots
 // lands in its retransmission window: a headset that opens late then answers there, and repeats miss it.
+
+// Voice frames between two attempts to deliver a control message.
+static inline unsigned esco_poll_rest(bool quiet){ return quiet?3:8; }
 // Half a wideband frame length. The second half completes it.
 static inline void sco_wideband(struct sco_stats *a,unsigned at,const uint8_t octets[MSBC_PIECE],bool good){
     if(!(at&1)){memcpy(a->first,octets,MSBC_PIECE);a->first_good=good;return;}

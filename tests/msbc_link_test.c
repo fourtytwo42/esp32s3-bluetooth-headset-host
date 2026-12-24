@@ -33,7 +33,6 @@ int main(void){
         assert(r.at==(shift?shift:60));
         assert(!r.moved && r.holes<=1);
     }
-    if(worst<=25)printf("worst %.1f\n",worst);
     assert(worst>25);
     // One packet in ten is lost: gaps are filled with something like the sound itself, and it recovers at once.
     struct msbc_input r={0};
@@ -47,7 +46,6 @@ int main(void){
         msbc_receive(&r,bytes,good,good,out+120*f);
     }
     const double holed=quality(193,9000,FRAMES*120);
-    printf("holes %u of %u lost, moved %u, %.1f dB\n",r.holes,lost,r.moved,holed);fflush(stdout);
     assert(r.holes==2*lost+1 && !r.moved && holed>8);
     // Half a packet lost costs no more than the frames it touches.
     memset(&r,0,sizeof r);send(0);

@@ -37,7 +37,7 @@ core 0 beside a running application, wideband takes 0.18 ms to pack and 0.25 ms 
 If the headset refuses double packets, the call is set up again with CVSD. Tried over the air with the bench headset: frames
 that start with the packet, frames that start 23 bytes into it, and a headset that refuses. Host tests cover all 60 places
 a frame can start. One real headset, true wireless earbuds, took wideband in three calls of about four minutes each, with
-clear speech both ways. That is one model, so please report others. [msbc_test.c](../tests/msbc_test.c) also compares the
+clear speech both ways in the two that were used to talk. That is one model, so please report others. [msbc_test.c](../tests/msbc_test.c) also compares the
 codec with the one that comes with ESP-IDF, when built with it.
 
 ## Steps
