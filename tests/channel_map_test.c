@@ -125,6 +125,20 @@ int main(void){
         if(channel_next(&m,next))channel_use(&m,next);
         assert(count(&m)>=CHANNEL_LEAST && CHANNEL_LEAST>=20 && !(m.used[9]&128));
     }
+    // Half as many packets: decide after half as many, and add them up while nothing changes. A band where a
+    // third is lost takes more than one window to show, and must not take the calm ones with it.
+    channel_start(&m);m.every=CHANNEL_WINDOW/2;
+    unsigned decisions=0,changed=0;
+    for(unsigned t=0;t<800 && !changed;t++){
+        const unsigned c=t*37%79,bad=c>=30 && c<50;
+        channel_seen(&m,c,!(bad && t%3==0));
+        if(!channel_ready(&m,true))continue;
+        decisions++;
+        assert(m.seen<=2*CHANNEL_WINDOW);
+        changed=channel_next(&m,next);
+    }
+    assert(changed && decisions>=1 && decisions<=4 && !channel_used(next,40) && channel_used(next,10) && channel_used(next,70));
+    assert(!m.seen && !m.judged);
     // The new map takes over on time once acknowledged. Until then, try both.
     struct channel_plan p={0};
     channel_start(&m);

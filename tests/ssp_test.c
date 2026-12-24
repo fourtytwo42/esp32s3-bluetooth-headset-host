@@ -133,7 +133,7 @@ static void sco_trial(void){
             acl_whiten(wide,WIDE_BITS,26);
             if(pass==1){wide[250]^=1;doubt[31]=4;}
             in.ack=false;
-            assert(wide_level(&in,&sec,26,42,pass<2?wide:NULL,doubt) && in.ack==!pass);
+            assert(wide_level(&in,&sec,26,42,pass<2?wide:NULL,doubt,true) && in.ack==!pass);
             in.sent+=2;
         }
         assert(in.received==4 && in.first_rx==1 && in.crc_errors==1 && in.air_clean==3 && in.air_bits==1);

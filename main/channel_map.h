@@ -20,12 +20,13 @@ struct channel_map {
     uint16_t n[79],ok[79],busy[79];
     unsigned level;         // typical level of an idle channel, times 16
     unsigned seen;
+    unsigned every,judged;  // results between decisions if fewer than CHANNEL_WINDOW, and how many the last one saw
     unsigned percent;       // replies in the last complete window
 };
 static inline bool channel_used(const uint8_t *map,unsigned c){return map[c/8]>>(c%8)&1;}
 static inline void channel_clear(struct channel_map *m){
     memset(m->n,0,sizeof m->n);memset(m->ok,0,sizeof m->ok);
-    memset(m->busy,0,sizeof m->busy);m->seen=0;
+    memset(m->busy,0,sizeof m->busy);m->seen=m->judged=0;
 }
 static inline void channel_start(struct channel_map *m){
     memset(m,0,sizeof *m);
@@ -82,13 +83,18 @@ static inline unsigned channel_quiet(struct channel_map *m,uint8_t *next){
     }
     return dropped;
 }
+// Packets of double size are half as many, so decide after fewer, and keep counting while nothing changes.
+static inline bool channel_ready(const struct channel_map *m,bool voice){
+    if(!m->every)return m->seen>=(voice?CHANNEL_WINDOW:CHANNEL_SETUP);
+    return m->seen-m->judged>=(voice?m->every:4*m->every);
+}
 // True if 'next' differs enough from the current map to be worth a switch.
 // Call it after CHANNEL_WINDOW results, or CHANNEL_SETUP before voice arrives.
 // Channels are compared with the better ones in the same window, so a loss
 // that hits every channel alike changes nothing.
 static inline bool channel_next(struct channel_map *m,uint8_t *next){
     memcpy(next,m->used,10);
-    if(m->seen<CHANNEL_WINDOW)return false;
+    if(m->seen<(m->every?m->every:CHANNEL_WINDOW))return false;
     unsigned rate[79],size[79],order[79],known=0,total=0,used=0,changed=0;
     for(unsigned c=0;c<79;c++){
         unsigned n=0,ok=0;
@@ -121,7 +127,8 @@ static inline bool channel_next(struct channel_map *m,uint8_t *next){
         m->rest[c]=CHANNEL_REST;
         used--;changed++;
     }
-    channel_clear(m);
+    if(m->every && changed<3 && m->seen<2*CHANNEL_WINDOW)m->judged=m->seen;
+    else channel_clear(m);
     if(changed<3){
         // Too small to announce. Undo the bookkeeping as well.
         for(unsigned c=0;c<79;c++)if(channel_used(next,c)!=channel_used(m->used,c))

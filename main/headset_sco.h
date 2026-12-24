@@ -327,8 +327,9 @@ static inline bool sco_partial(struct sco_stats *a,const struct acl_security *se
     ssp_clear(octets,sizeof octets);
     return true;
 }
-// Both frames of a packet, or of one that never came: then bits is NULL. doubt has a count for every byte.
-static inline bool wide_level(struct sco_stats *a,const struct acl_security *sec,uint32_t clk,uint8_t uap,uint8_t *bits,const uint8_t *doubt){
+// Both frames of a packet, or of one that never came: then bits is NULL.
+// sure: its header was read. Otherwise the peer may have sent nothing, and only the CRC can vouch for much. doubt has a count for every byte.
+static inline bool wide_level(struct sco_stats *a,const struct acl_security *sec,uint32_t clk,uint8_t uap,uint8_t *bits,const uint8_t *doubt,bool sure){
     if(sec->phase!=ENC_VERIFIED || !a->talk || a->sent<2)return false;
     bool good=false;
     if(bits){
@@ -343,9 +344,10 @@ static inline bool wide_level(struct sco_stats *a,const struct acl_security *sec
     }else if(!a->received)return true;
     for(unsigned half=0;half<2;half++){
         uint8_t octets[30]={0};
-        const uint32_t bad=good?0:bits?repair_mask(doubt+30*half):REPAIR_ALL;
+        uint32_t bad=good?0:bits?repair_mask(doubt+30*half):REPAIR_ALL;
+        if(!sure && __builtin_popcount(bad)>=8)bad=REPAIR_ALL;
         for(unsigned i=0;bits && i<240;i++)octets[i/8]|=bits[240*half+i]<<(i%8);
-        if(a->air && bits){
+        if(a->air && bits && (sure || good)){
             const unsigned wrong=air_errors(octets);
             if(wrong>60)a->air_filler++;
             else{a->air_frames++;a->air_clean+=!wrong;a->air_bits+=wrong;}
@@ -354,7 +356,7 @@ static inline bool wide_level(struct sco_stats *a,const struct acl_security *sec
         a->sent-=1-half;            // the frame's own place, as if it had come alone
         sco_voice(a,octets,bad);
         a->sent+=1-half;
-        a->received+=bits!=NULL;
+        a->received+=bits && (sure || good);
         ssp_clear(octets,sizeof octets);
     }
     if(bits)ssp_clear(bits,WIDE_BITS);
