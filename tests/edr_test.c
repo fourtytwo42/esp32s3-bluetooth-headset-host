@@ -10,7 +10,6 @@ static _Alignas(16) uint32_t dac[16384],adc[16384];
 static struct bt_gfsk_tx gfsk;
 static int32_t pieces[BT_EDR_PIECES][8][40];
 static struct br_iq d;
-static struct edr_samples space;
 static uint32_t rnd=5;
 static unsigned next(void){rnd=rnd*1664525u+1013904223u;return rnd>>16;}
 static double normal(void){double v=0;for(int i=0;i<12;i++)v+=next()/65536.;return v-6;}
@@ -60,7 +59,7 @@ int main(void){
             struct edr_read e;
             unsigned sample;
             if(!br_average(adc,7200,1800,&d) || !br_filtered_rx(&d,40,id,126,reply,sizeof reply,&sample,&read)){missed++;continue;}
-            assert(edr_rx(&f,&d,&space,read.match,got,496,doubt,&e));
+            assert(edr_rx(&f,&d,read.match,got,496,doubt,&e));
             unsigned bad=0;
             for(unsigned i=0;i<496;i++)if(got[i]!=bits[i]){bad++;caught+=doubt[i/8]!=0;}
             for(unsigned i=0;i<62;i++)doubted+=doubt[i]>=3;

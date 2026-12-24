@@ -3,7 +3,10 @@
 #ifndef BT_BR_BT_GFSK_TX_LUT_H
 #define BT_BR_BT_GFSK_TX_LUT_H
 #include <stdint.h>
-static const uint32_t bt_gfsk_iq_lut[1024] = {
+/* Defined by bt_gfsk.c alone, and so in flash. Only the tables made from it are used while transmitting. */
+extern const uint32_t bt_gfsk_iq_lut[1024];
+#ifdef BT_GFSK_LUT_HERE
+const uint32_t bt_gfsk_iq_lut[1024] = {
 	0x001e0u, 0x00de0u, 0x019e0u, 0x025e0u, 0x031e0u, 0x03de0u, 0x049e0u, 0x055e0u,
 	0x061dfu, 0x069dfu, 0x075dfu, 0x081dfu, 0x08ddfu, 0x099deu, 0x0a5deu, 0x0b1deu,
 	0x0bddeu, 0x0c9ddu, 0x0d5ddu, 0x0e1ddu, 0x0eddcu, 0x0f9dcu, 0x105dcu, 0x111dbu,
@@ -133,4 +136,5 @@ static const uint32_t bt_gfsk_iq_lut[1024] = {
 	0xf45deu, 0xf51deu, 0xf5ddeu, 0xf69deu, 0xf75dfu, 0xf81dfu, 0xf8ddfu, 0xf99dfu,
 	0xfa1dfu, 0xfade0u, 0xfb9e0u, 0xfc5e0u, 0xfd1e0u, 0xfdde0u, 0xfe9e0u, 0xff5e0u,
 };
+#endif
 #endif

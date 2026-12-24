@@ -13,38 +13,49 @@
 #define BR_GROUPS 2112U
 enum {BR_LAG=3};        // groups between the two samples of a decision, 0.75 us
 struct br_iq {
-    _Alignas(16) int32_t i[BR_GROUPS+4],q[BR_GROUPS+4];     // zero groups follow
     unsigned groups;
+    _Alignas(16) int16_t q[BR_GROUPS+24],i[BR_GROUPS+24];   // room for the longest filter, edr_rx.h
 };
 
+// The capture may start at d->i or later: the sums then replace samples that were already read.
 static inline bool br_average(const uint32_t *iq,size_t words,unsigned groups,struct br_iq *d){
     groups=(groups+3)&~3U;
     if(!iq || !d || groups>BR_GROUPS || words<4*(size_t)groups)return false;
     d->groups=groups;
     unsigned g=0;
 #ifdef __XTENSA__
-    extern void bt_rx_decimate_pie(const uint32_t *,int,int32_t *,int32_t *);
-    if(!((uintptr_t)iq&15)){bt_rx_decimate_pie(iq,groups/4,d->i,d->q);g=groups;}
+    extern void bt_rx_sum4_pie(const uint32_t *,unsigned,int16_t *,int16_t *);
+    if(!((uintptr_t)iq&15)){bt_rx_sum4_pie(iq,groups/4,d->i,d->q);g=groups;}
 #endif
     for(;g<groups;g++){
-        d->i[g]=d->q[g]=0;
-        for(unsigned k=0;k<4;k++){d->i[g]+=bt_rx_word_i(iq[4*g+k]);d->q[g]+=bt_rx_word_q(iq[4*g+k]);}
+        uint32_t raw[4];
+        memcpy(raw,(const char *)iq+16*g,sizeof raw);
+        int i=0,q=0;
+        for(unsigned k=0;k<4;k++){i+=bt_rx_word_i(raw[k]);q+=bt_rx_word_q(raw[k]);}
+        memcpy((char *)d->i+2*g,&(int16_t){(int16_t)i},2);
+        d->q[g]=(int16_t)q;
     }
     return true;
 }
-static inline int br_tap(const int32_t *x,unsigned g){
+static inline int br_tap(const int16_t *x,unsigned g){
     int v=4*x[g]+3*x[g+1]+x[g+2];
     if(g)v+=3*x[g-1];
     if(g>1)v+=x[g-2];
     return v>>3;
 }
-static inline void br_filter(const int32_t *x,int32_t *y,unsigned n){
-    y[0]=br_tap(x,0);y[1]=br_tap(x,1);
-    int a=x[0],b=x[1],c=x[2],d=x[3];
-    for(unsigned g=2;g<n;g++){
-        const int e=x[g+2];
-        y[g]=(a+e+3*(b+d)+4*c)>>3;
-        a=b;b=c;c=d;d=e;
+// How far the filtered signal turned between each group and the one BR_LAG later.
+static inline void br_turns(const struct br_iq *s,int32_t *cross,unsigned n){
+    _Static_assert(BR_LAG==3,"three values wait");
+    const int16_t *x=s->i,*y=s->q;
+    int i0=br_tap(x,0),i1=br_tap(x,1),i2=br_tap(x,2),q0=br_tap(y,0),q1=br_tap(y,1),q2=br_tap(y,2);
+    int a=x[1],b=x[2],c=x[3],d=x[4],e=y[1],f=y[2],h=y[3],k=y[4];
+    x+=5;y+=5;
+    for(unsigned g=0;g<n;g++){
+        const int in=*x++,qn=*y++;
+        const int i3=(a+in+3*(b+d)+4*c)>>3,q3=(e+qn+3*(f+k)+4*h)>>3;
+        cross[g]=i0*q3-q0*i3;
+        a=b;b=c;c=d;d=in;e=f;f=h;h=k;k=qn;
+        i0=i1;i1=i2;i2=i3;q0=q1;q1=q2;q2=q3;
     }
 }
 // HV3 has no error check, so count the bits after the access code that were close to the
@@ -59,7 +70,7 @@ static inline bool br_unsure(int v,int low,int high){
     return size<low || size>high;
 }
 static inline int br_decide(const struct br_iq *d,unsigned g){      // g>=2
-    const int32_t *i=d->i+g-2,*q=d->q+g-2;
+    const int16_t *i=d->i+g-2,*q=d->q+g-2;
     const int a=(i[0]+i[4]+3*(i[1]+i[3])+4*i[2])>>3,b=(q[0]+q[4]+3*(q[1]+q[3])+4*q[2])>>3;
     i+=BR_LAG;q+=BR_LAG;
     const int x=(i[0]+i[4]+3*(i[1]+i[3])+4*i[2])>>3,y=(q[0]+q[4]+3*(q[1]+q[3])+4*q[2])>>3;
@@ -69,12 +80,11 @@ static inline int br_decide(const struct br_iq *d,unsigned g){      // g>=2
 static inline bool br_filtered_rx(const struct br_iq *d,unsigned slack,
             const uint8_t *expected,unsigned n,uint8_t *out,size_t capacity,unsigned *sample,struct br_read *read){
     enum {SPAN=(68+144+1)*4+4};
-    static int32_t fi[SPAN],fq[SPAN],cross[SPAN];
+    static int32_t cross[SPAN];
     if(!d || !expected || !out || n<68 || n>400 || slack>144 || capacity<n ||
        d->groups<4*(slack+n)+4)return false;
     const unsigned span=(68+slack)*4;
-    br_filter(d->i,fi,span+BR_LAG);br_filter(d->q,fq,span+BR_LAG);
-    for(unsigned g=0;g<span;g++)cross[g]=fi[g]*fq[g+BR_LAG]-fq[g]*fi[g+BR_LAG];
+    br_turns(d,cross,span);
     uint64_t sync=0;
     unsigned ones=0;
     for(unsigned k=0;k<64;k++){sync|=(uint64_t)(expected[4+k]&1)<<k;ones+=expected[4+k]&1;}

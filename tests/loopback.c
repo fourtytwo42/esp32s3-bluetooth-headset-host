@@ -166,6 +166,17 @@ static void filtered_test(void){
     render_test(bits,n,dac);
     memset(adc,0,sizeof adc);
     assert(!br_average(adc,8960,2116,&d) && !br_average(adc,8000,2080,&d));
+    {   // Averages that replace the samples they come from, wherever those start behind them.
+        static union { struct br_iq iq; struct { _Alignas(16) uint8_t before[offsetof(struct br_iq,i)]; uint32_t words[6480]; } raw; } m;
+        for(unsigned i=0;i<8960;i++)adc[i]=(i*2654435761u)>>12;
+        for(unsigned first=0;first<80;first+=16){
+            assert(br_average(adc,6400,1600,&d));
+            memcpy(m.raw.words+first,adc,6400*4);
+            assert(br_average(m.raw.words+first,6400,1600,&m.iq));
+            assert(!memcmp(m.iq.i,d.i,3200) && !memcmp(m.iq.q,d.q,3200));
+        }
+        memset(adc,0,sizeof adc);
+    }
     {
         unsigned plain=0,filtered=0,wrong_bits=0;
         for(unsigned start=0;start<=144;start++)for(int noisy=0;noisy<2;noisy++){

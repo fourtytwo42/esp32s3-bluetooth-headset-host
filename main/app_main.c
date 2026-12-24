@@ -72,7 +72,7 @@ static unsigned page_x;
 static uint32_t clock_base;
 static unsigned pace_on,pace_period;     // `pace`: ticks of paging in each period, once the first windows have passed
 static bool page_map;           // record the answers to 15 s of paging, and never connect
-static struct {uint32_t tick;uint8_t channel,level;} answers[128];
+static struct answer {uint32_t tick;uint8_t channel,level;} few_answers[24],*answers=few_answers;
 static unsigned answer_n;
 static bool sweep_only;         // page without using the clock a search found
 static bool paged;
@@ -119,8 +119,8 @@ static void hold_print(const struct hold_counts *h){
 static void wifi_print(void){
     if(wifi_ms[1]){rates_print(&rates_saved);P("RAW NOTICES");hold_print(&hold_saved);}
     static const char *const names[]={"search","link"};
-    P("RAW MEMORY free=%u least=%u\n",(unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),
-      (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT));
+    P("RAW MEMORY free=%u least=%u stack=%u\n",(unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),
+      (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),(unsigned)uxTaskGetStackHighWaterMark(NULL));
     if(wifi_ms[1]>5000 && wifi_saved[1].pings && !wifi_saved[1].replies)esp_wifi_statis_dump(WIFI_STATIS_ALL);
     for(int i=0;i<2;i++)if(wifi_ms[i]){P("RAW WIFI %s",names[i]);wifi_report(&wifi_saved[i],wifi_ms[i]);wifi_ms[i]=0;}
     if(chat_search.turns || chat_search.missing){
@@ -291,7 +291,18 @@ static void hold_trial(const char *host,unsigned runs){
 // One 68-bit inquiry per slot pair. Use the other half of the TX slot
 // to retune. Each 40 ms sweep visits all 32 scan frequencies. The step
 // between sweeps moves the time of a visit relative to periodic scanners.
-static struct br_iq rx_iq;
+// The averages of a capture, and room for a raw copy that turns into averages in place. A call with double packets
+// makes no such copy, and keeps its transmit table there, behind the averages.
+enum { FAST_WORDS=6480 };
+static union {
+    struct br_iq iq;
+    struct { _Alignas(16) uint8_t before[offsetof(struct br_iq,i)]; uint32_t words[FAST_WORDS]; } raw;
+} rx_memory;
+#define rx_iq (rx_memory.iq)
+#define fast_words (rx_memory.raw.words)
+#define WIDE_TABLE (fast_words+(sizeof(struct br_iq)-offsetof(struct br_iq,i))/4)
+_Static_assert(offsetof(struct br_iq,i)%16==0 && sizeof(struct br_iq)%16==0,"for the vector code");
+_Static_assert(sizeof(struct br_iq)-offsetof(struct br_iq,i)+BT_TX_EDR_WORDS*4<=FAST_WORDS*4,"room for double packets");
 // Run the plain decoder on the same captures and count what each one reads.
 static bool compare_rx;
 static struct {unsigned n,plain,filtered,both,us,peak;} rx_count[3];     // search, page, connected
@@ -458,7 +469,7 @@ static uint8_t esco_window=ESCO_WINDOW;    // slots to ask for
 static bool esco_trial;         // `esco`: use EV3 frames, which carry a CRC and are acknowledged
 enum { HEAR_STEPS=3 };
 static const uint8_t hear_steps[HEAR_STEPS]={SCO_RF_STEP_MAX,SCO_RF_STEP_MAX-2,SCO_RF_STEP_MAX-4};
-static struct {uint16_t polls,answers,frames,replies;} hear[HEAR_STEPS][79];
+static struct {uint16_t polls,answers,frames,replies;} (*hear)[79];
 static bool gain_fixed;          // `fixgain`: keep the setup gain for the whole call
 static const uint8_t gain_codes[LPF_CODES]={40,44,48,52,56,60,64};
 static struct {unsigned n,valid,clean,wrong,busy,head,idle,weak,kept,missed;} lpf_stats[LPF_CODES];
@@ -600,7 +611,7 @@ static int esco_send(struct esco_again *a){
 // That is too soon to read the reply first. So send every frame twice while there is sound, and read the reply,
 // copied out of the radio's memory, while the second one is on the air.
 // Times in us from the start of the capture, 16 samples each. If Wi-Fi delays that, it is shorter by as much.
-enum { FAST_FROM=45, FAST_WORDS=6480, FAST_COUNT=FAST_FROM*16+FAST_WORDS, FAST_USUAL=57, FAST_SIDE=8, FAST_DELAY=40, FAST_SLIP=14 };
+enum { FAST_FROM=45, FAST_COUNT=FAST_FROM*16+FAST_WORDS, FAST_USUAL=57, FAST_SIDE=8, FAST_DELAY=40, FAST_SLIP=14 };
 // `late N`: every Nth voice frame leaves its reserved slots empty and goes out in the retransmission window,
 // 1.25 ms later. No sound is lost, and Wi-Fi gets over 3 ms in one piece instead of 2.
 static unsigned late_every,late_close=1000;     // the access point is told to stop this many us before the gap ends
@@ -616,20 +627,16 @@ static void wide_read_late(void *arg);
 static void wide_prepare(void *arg){ struct wide_next *n=arg; n->ready=wide_repeat(n->stats,n->sec,n->uap,n->clk,n->bits); }
 static bool wide_trial;         // `double`: two frames of sound in one packet at 2 Mbit/s, if the headset can
 static unsigned wide_close=1000;
-// Memory that only ordinary repeats use otherwise: the transmit table, then the samples of the packet being read.
-#define WIDE_SAMPLES ((struct edr_samples *)(fast_words+BT_TX_EDR_WORDS))
-_Static_assert(BT_TX_EDR_WORDS*4+sizeof(struct edr_samples)<=FAST_WORDS*4,"room for double packets");
 static struct edr_filter wide_filter;
 static struct { unsigned n,found,good,rescued,again,again_acked,again_heard,mic_lost,slow,decided,decided_peak,stage_us,weak,prep_us,read_us,offset[5]; int turn; } wide_log;
 static bool edges_trial;        // `edges`: abrupt beeps, then faded ones
 static bool second_trial;       // `second`: beeps that depend on the second copy
 static bool repeat_all;         // `always`: every frame twice, even while Wi-Fi shares the radio
-static uint32_t fast_words[FAST_WORDS] __attribute__((aligned(16)));
 static struct {
     const uint8_t *ac;
     uint8_t *reply;
     size_t capacity;
-    unsigned from,first,count,sample;
+    unsigned from,first,count,sample,head,tail;
     bool done,average,hit;
     struct br_read read;
     unsigned prep_n,prep_us,prep_peak,want,off,ends[5],delays[5],waits[5];
@@ -652,6 +659,7 @@ static void fast_prepare(void *arg){
 }
 static void fast_read(void *arg){
     (void)arg;
+    fast.head=br_magnitude(fast_words-fast.from,72);fast.tail=br_magnitude(fast_words-fast.from,260);  // before the averages replace it
     fast.average=br_average(fast_words+fast.first*16-fast.from,fast.count-fast.first*16,4*(2*FAST_SIDE+382)+4,&rx_iq);
     fast.hit=fast.average && br_filtered_rx(&rx_iq,2*FAST_SIDE,fast.ac,382,fast.reply,fast.capacity,&fast.sample,&fast.read);
     fast.done=true;
@@ -660,7 +668,7 @@ static void wide_read_late(void *arg){
     struct wide_look *l=arg;
     if(!l->due)return;
     l->due=false;
-    l->to->any=edr_rx(&wide_filter,&rx_iq,WIDE_SAMPLES,l->match,l->to->bits,WIDE_BITS,l->to->doubt,NULL);
+    l->to->any=edr_rx(&wide_filter,&rx_iq,l->match,l->to->bits,WIDE_BITS,l->to->doubt,NULL);
     l->to->good=l->to->any && wide_open(l->key,l->uap,l->to->bits);
 }
 // Incoming sound goes to the core that runs Wi-Fi. This one only has time for the radio.
@@ -1454,7 +1462,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                     else if(wide && sure && vh.type==voice_type){
                         struct edr_read e={0};
                         const uint64_t from2=sdr_cycles64();
-                        wide_read=edr_rx(&wide_filter,&rx_iq,WIDE_SAMPLES,read.match,wide_in,WIDE_BITS,wide_doubt,&e);
+                        wide_read=edr_rx(&wide_filter,&rx_iq,read.match,wide_in,WIDE_BITS,wide_doubt,&e);
                         wide_log.read_us+=(unsigned)((sdr_cycles64()-from2)/240);
                         wide_log.found+=wide_read;wide_log.weak+=e.weak;wide_log.turn+=e.turn;
                         wide_log.offset[e.offset<-4?0:e.offset<-1?1:e.offset<=1?2:e.offset<=4?3:4]++;
@@ -1552,7 +1560,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                 wide_log.rescued+=wide_first.good;
                 if(wide_first.waiting && !wide_first.good){
                     wide_mask(sec,(clk+2)&0xfffffff,wide_key);
-                    if(look.due)any=edr_rx(&wide_filter,&rx_iq,WIDE_SAMPLES,look.match,wide_in,WIDE_BITS,wide_doubt,NULL);
+                    if(look.due)any=edr_rx(&wide_filter,&rx_iq,look.match,wide_in,WIDE_BITS,wide_doubt,NULL);
                     if(any && wide_open(wide_key,c->local.uap,wide_in)){
                         wide_first.waiting=false;
                         wide_deliver(&stats_sco,wide_in,wide_doubt,true,known);
@@ -1569,7 +1577,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                 if(any)good=wide_open(wide_key,c->local.uap,wide_in);
                 else if(look.due && !hurry){
                     look.due=false;
-                    any=edr_rx(&wide_filter,&rx_iq,WIDE_SAMPLES,look.match,wide_in,WIDE_BITS,wide_doubt,NULL);
+                    any=edr_rx(&wide_filter,&rx_iq,look.match,wide_in,WIDE_BITS,wide_doubt,NULL);
                     good=any && wide_open(wide_key,c->local.uap,wide_in);
                 }
                 wide_log.good+=good && known;wide_log.rescued+=good && !known;
@@ -1603,16 +1611,17 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         if(ev_slot && unsettled)channel_esco_seen(&plan,checked && hdr.lt_addr==VOICE_ADDR);
         if(resent && adapted && !unsettled)channel_seen(&channels,freq-2402,false);
         if(diagnostic && !resent){
+            const bool averaged=fast.done && fast.average;
             struct sco_event event={
             .tick=tick,.sample=sample,.channel=freq-2402,.slot=(clk>>1)%6,
             .kind=(ack_slot || ev_poll)?SCO_EV_POLL:SCO_EV_VOICE,
             .flags=(hit?SCO_RX_SYNC:0)|(checked?SCO_RX_VALID:0)|
                    (checked && hdr.arqn?SCO_RX_ARQN:0)|(checked && hdr.seqn?SCO_RX_SEQN:0),
             .type=checked?hdr.type:0,.lt=checked?hdr.lt_addr:0,
-            .head=sco_clip(br_magnitude(b.words,72)),.tail=sco_clip(br_magnitude(b.words,260)),
+            .head=sco_clip(averaged?fast.head:br_magnitude(b.words,72)),.tail=sco_clip(averaged?fast.tail:br_magnitude(b.words,260)),
             .noise=short_rx?0:sco_clip(br_magnitude(b.words,480))};
             event.weak=sco_clip(read.weak);
-            if(event.kind==SCO_EV_VOICE && !talk_trial)trace_window(&event,b.words,b.count);
+            if(event.kind==SCO_EV_VOICE && !talk_trial && !averaged)trace_window(&event,b.words,b.count);
             else if(event.kind==SCO_EV_VOICE && trace.count<trace.room && !short_rx)trace_strong(&event,b.words,b.count,usual);
             if(checked && hdr.type==voice_type)usual=usual?(15*usual+16*event.head)/16:16*event.head;
             sco_trace_add(&trace,&event);
@@ -1794,7 +1803,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     // Nothing said in the call outlives it.
     ssp_clear(&wide_first,sizeof wide_first);ssp_clear(wide_in,sizeof wide_in);
     ssp_clear(wide_out,sizeof wide_out);ssp_clear(wide_twice,sizeof wide_twice);
-    ssp_clear(wide_key,sizeof wide_key);if(wide)ssp_clear(WIDE_SAMPLES,sizeof(struct edr_samples));
+    ssp_clear(wide_key,sizeof wide_key);
     ssp_clear(stats_sco.wide_last,sizeof stats_sco.wide_last);ssp_clear(stats_sco.last,sizeof stats_sco.last);
     ssp_clear(&rx_iq,sizeof rx_iq);
     wifi_mark(1);
@@ -2150,7 +2159,7 @@ static bool command(char **w,int n){
     if(n==3 && !strcmp(w[0],"pace") && ready && !used && atoi(w[1])>=36 && atoi(w[2])>atoi(w[1]) && atoi(w[2])<=1024){
         pace_on=atoi(w[1])&~3;pace_period=atoi(w[2])&~3;P("RAW pace %u of %u\n",pace_on,pace_period);return true;
     }
-    if(n==1 && !strcmp(w[0],"answers") && ready && !used){page_map=true;P("RAW answers\n");return true;}
+    if(n==1 && !strcmp(w[0],"answers") && ready && !used && (answers=malloc(128*sizeof *answers))){page_map=true;P("RAW answers\n");return true;}
     if(n==1 && !strcmp(w[0],"sweep") && ready && !used){sweep_only=true;P("RAW sweep\n");return true;}
     if(n==1 && !strcmp(w[0],"compare") && ready && !used){compare_rx=true;P("RAW compare\n");return true;}
     if(n==1 && !strcmp(w[0],"wide") && ready && !used){
@@ -2169,8 +2178,7 @@ static bool command(char **w,int n){
         return held;
     }
     if(n>=1 && n<=3 && !strcmp(w[0],"double") && ready && !used && esco_trial &&
-       !bt_tx_edr_init(fast_words,FAST_WORDS)){            // a call with double packets never repeats ordinary ones
-
+       !bt_tx_edr_init(WIDE_TABLE,BT_TX_EDR_WORDS)){
         edr_init(&wide_filter);
         wide_trial=true;
         if(n>1 && !strcmp(w[1],"hold") && esp_sdr_share_active() && wifi_hold_start(wifi_link_home()))turn_hold=true;
@@ -2222,7 +2230,7 @@ static bool command(char **w,int n){
         P("RAW bench known=%d\n",bond_known());
         return true;
     }
-    if(n==1 && !strcmp(w[0],"hear") && ready && !used){hear_trial=true;P("RAW hear\n");return true;}
+    if(n==1 && !strcmp(w[0],"hear") && ready && !used && (hear=calloc(HEAR_STEPS,sizeof *hear))){hear_trial=true;P("RAW hear\n");return true;}
     if(n==1 && !strcmp(w[0],"fixgain") && ready && !used){gain_fixed=true;P("RAW fixgain\n");return true;}
     if(n==1 && !strcmp(w[0],"gains") && ready && !used){gain_trial=true;lpf_trial=false;P("RAW gains\n");return true;}
     if(n==1 && !strcmp(w[0],"replay") && !used && echo.ready){echo.replay=true;P("RAW replay\n");return true;}

@@ -369,22 +369,58 @@ bt_edr_sum_pie:
 	retw.n
 	.size	bt_edr_sum_pie, . - bt_edr_sum_pie
 
-/* void edr_pack_pie(const int32_t *in, int16_t *out, unsigned blocks);
- * The low halves of 8 words per block. Both on 16-byte boundaries. */
-	.section .iram1.edr_pack_pie, "ax"
+/* void bt_rx_sum4_pie(const uint32_t *words, unsigned blocks, int16_t *i, int16_t *q);
+ * Sums of 4 samples, as bt_rx_decimate_pie, in 16 bits. A block is 16 words and gives 4 sums of each. All on 16-byte
+ * boundaries. The words may start at i or later: each block is read before its sums are stored. */
+	.section .iram1.bt_rx_sum4_pie, "ax"
 	.align 4
-	.global edr_pack_pie
-	.type edr_pack_pie, @function
-edr_pack_pie:
+	.global bt_rx_sum4_pie
+	.type bt_rx_sum4_pie, @function
+bt_rx_sum4_pie:
 	entry	a1, 32
-	loopnez	a4, .Lpackend
-	ee.vld.128.ip	q0, a2, 16
-	ee.vld.128.ip	q1, a2, 16
-	ee.vunzip.16	q0, q1
-	ee.vst.128.ip	q0, a3, 16
-.Lpackend:
+	loopnez	a3, .Lsum4end
+	ee.vld.128.ip	q4, a2, 16
+	ee.vld.128.ip	q5, a2, 16
+	ee.vld.128.ip	q6, a2, 16
+	ee.vld.128.ip	q7, a2, 16
+	ssai	12
+	ee.vsl.32	q0, q4
+	ee.vsl.32	q1, q5
+	ee.vsl.32	q2, q6
+	ee.vsl.32	q3, q7
+	ssai	22
+	ee.vsr.32	q0, q0
+	ee.vsr.32	q1, q1
+	ee.vsr.32	q2, q2
+	ee.vsr.32	q3, q3
+	ee.vsl.32	q4, q4
+	ee.vsl.32	q5, q5
+	ee.vsl.32	q6, q6
+	ee.vsl.32	q7, q7
+	ee.vsr.32	q4, q4
+	ee.vsr.32	q5, q5
+	ee.vsr.32	q6, q6
+	ee.vsr.32	q7, q7
+	ee.vunzip.32	q0, q1
+	ee.vunzip.32	q2, q3
+	ee.vunzip.32	q0, q2
+	ee.vunzip.32	q1, q3
+	ee.vadds.s32	q0, q0, q1
+	ee.vadds.s32	q2, q2, q3
+	ee.vadds.s32	q0, q0, q2
+	ee.vunzip.32	q4, q5
+	ee.vunzip.32	q6, q7
+	ee.vunzip.32	q4, q6
+	ee.vunzip.32	q5, q7
+	ee.vadds.s32	q4, q4, q5
+	ee.vadds.s32	q6, q6, q7
+	ee.vadds.s32	q4, q4, q6
+	ee.vunzip.16	q0, q4			/* the low halves: 4 of I, then 4 of Q */
+	ee.vst.l.64.ip	q0, a4, 8
+	ee.vst.h.64.ip	q0, a5, 8
+.Lsum4end:
 	retw.n
-	.size	edr_pack_pie, . - edr_pack_pie
+	.size	bt_rx_sum4_pie, . - bt_rx_sum4_pie
 
 /* void edr_fir_pie(const int16_t *i, const int16_t *q, const int16_t *taps, int32_t out[2]);
  * out = sum over 24 of x*taps, shifted right by 8. taps on a 16-byte boundary, i and q anywhere. */

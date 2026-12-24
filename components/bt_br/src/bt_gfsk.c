@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 #include "bt_br/bt_gfsk.h"
 
+#define BT_GFSK_LUT_HERE
 #include "bt_br/bt_gfsk_tx_lut.h"
 
 #include <errno.h>

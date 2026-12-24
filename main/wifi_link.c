@@ -167,8 +167,10 @@ static void ping_ok(esp_ping_handle_t h,void *arg){
 static void ping_lost(esp_ping_handle_t h,void *arg){sent++;}
 // One connection per direction. The peer reads the first byte to choose.
 static void stream(void *arg){
-    static uint8_t space[2][1460];
+    enum {PIECE=1460};
     int up_dir=(int)(intptr_t)arg;
+    uint8_t *space=calloc(1,PIECE);
+    if(!space){vTaskDelete(NULL);return;}
     for(;;){
         if(load_mode!=1+up_dir){vTaskDelay(pdMS_TO_TICKS(20));continue;}
         int s=socket(AF_INET,SOCK_STREAM,0);
@@ -178,7 +180,7 @@ static void stream(void *arg){
         setsockopt(s,SOL_SOCKET,SO_SNDTIMEO,&wait,sizeof wait);
         if(!connect(s,(struct sockaddr *)&peer,sizeof peer) && send(s,up_dir?"U":"D",1,0)==1){
             while(load_mode==1+up_dir){
-                int n=up_dir?send(s,space[1],sizeof space[1],0):recv(s,space[0],sizeof space[0],0);
+                int n=up_dir?send(s,space,PIECE,0):recv(s,space,PIECE,0);
                 if(n>0)moved[up_dir]+=n;
                 else if(n==0 || (errno!=EAGAIN && errno!=EWOULDBLOCK))break;
             }
