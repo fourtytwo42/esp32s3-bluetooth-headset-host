@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-#include "../main/repeat_risk.h"
+#include "repeat_risk.h"
 #include "wifi_turn.h"
 #include <assert.h>
 #include <stdio.h>

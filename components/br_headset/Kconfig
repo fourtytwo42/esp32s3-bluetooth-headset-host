@@ -1,0 +1,8 @@
+menu "Bluetooth headset"
+    config BR_HEADSET_LAB
+        bool "Console trials instead of the controls in br_headset.h"
+        default n
+        help
+            Builds the bench commands, test sounds and counters of the lab. They make one call per restart.
+            An application needs none of this.
+endmenu

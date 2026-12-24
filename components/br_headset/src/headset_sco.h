@@ -8,6 +8,7 @@
 #include "echo.h"
 #include "voice_repair.h"
 #include "second_copy.h"
+#include "live_audio.h"
 enum { VOICE_ADDR=2 };
 // Core Vol 2 Part C 4.1.4. Basic hopping until the agreed instant.
 // AHS(79) preserves the central's hop. Only the response frequency changes.
@@ -93,6 +94,7 @@ struct sco_stats {
     bool edges;                 // the same two groups, the first without fades
     enum second_mode copy;      // how the latest frame went out
     unsigned air_frames,air_clean,air_bits,air_filler;   // compared, perfect, wrong bits, no pattern at all
+    struct live_audio *live;    // a real call: its sound comes from and goes to the application
     struct echo *echo;          // plays the microphone back instead of the test sounds
     const int16_t *clip;
     size_t clip_length;
@@ -129,6 +131,7 @@ static inline int fade_sample(const struct sco_stats *a,unsigned frame,int x,uns
 }
 static inline bool sco_quiet(const struct sco_stats *a){
     if(!a->received || a->air)return true;
+    if(a->live)return !live_held(&a->live->play);
     unsigned frame=a->sent-a->first_rx;
     if(a->second || a->edges)return second_quiet(frame);
     if(a->echo)return echo_quiet(echo_time(a->echo,frame));
@@ -139,13 +142,15 @@ static inline void sco_octets(struct sco_stats *a,unsigned samples,uint8_t octet
     int16_t pcm[30]={0};
     // Two short, quiet 1 kHz bursts at -36 dBFS. No microphone loopback.
     static const int16_t tone[8]={0,362,512,362,0,-362,-512,-362};
-    if(a->talk && a->echo){
+    if(a->live){
+        if(a->received)live_play(a->live,pcm,samples);
+    }else if(a->talk && a->echo){
         if(a->received && samples==30)echo_generate(a->echo,a->sent-a->first_rx,pcm);
     }else if(a->talk && a->mix){
         for(unsigned i=0;a->received && i<samples;i++)
             pcm[i]=mix_sample((a->sent-a->first_rx)*samples+i,a->clip,a->clip_length);
     }
-    unsigned period=a->talk && !a->mix && !a->echo && a->received?sco_tone(a,a->sent-a->first_rx):0;
+    unsigned period=a->talk && !a->live && !a->mix && !a->echo && a->received?sco_tone(a,a->sent-a->first_rx):0;
     if(a->talk){
         // -24 dBFS triangle. Keep the headset off your ears.
         for(unsigned i=0;period && i<samples;i++){
@@ -291,10 +296,12 @@ static inline void sco_decode(struct sco_stats *a,const struct sco_sound *in){
     if(at-a->next>4)a->next=at;
     while(a->next<at){
         repair_frame(&a->repair,&a->rx,none,REPAIR_ALL,pcm);
+        if(a->live)live_record(a->live,pcm,30);
         if(a->echo)echo_store(a->echo,a->next,pcm);
         a->next++;
     }
     repair_frame(&a->repair,&a->rx,in->octets,in->bad,pcm);
+    if(a->live)live_record(a->live,pcm,30);
     if(a->echo)echo_store(a->echo,at,pcm);
     a->next=at+1;
     if(in->bad!=REPAIR_ALL && slot<TALK_FRAMES/TALK_BLOCK){

@@ -1,0 +1,4 @@
+[mapping:br_headset_fast]
+archive: libbr_headset.a
+entries:
+    br_cipher (noflash)

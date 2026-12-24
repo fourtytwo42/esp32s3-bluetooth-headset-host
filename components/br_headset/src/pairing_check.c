@@ -10,6 +10,7 @@
 #include "sdr_os.h"
 #include "ssp.h"
 #include "bond_store.h"
+#include "esp_wifi.h"
 #include <string.h>
 
 // Single connection per boot. Only the worker can read the private key
@@ -54,7 +55,11 @@ void pairing_end(void){
     ssp_clear(shared,sizeof shared);
     ssp_clear(&session,sizeof session);
     bond_clear_ram();
+#ifdef CONFIG_BR_HEADSET_LAB
     sdr_console_printf("RAW SSP end phase=%u dh_us=%u\n",phase,dh_us);
+#else
+    (void)phase;
+#endif
 }
 struct ssp *pairing_session(void){return &session;}
 
@@ -65,6 +70,21 @@ static int rng(uint8_t *dst,unsigned n) {
 static void erase_test(void *data,size_t n) {
     volatile uint8_t *p=data;
     while(n--)*p++=0;
+}
+// For a call with a saved headset. That needs its key, and fresh random numbers from a running radio or the
+// hardware source, but none of the pairing below: no key pair, and no task of 8 KB.
+int pairing_resume(void){
+    static bool checked;
+    wifi_mode_t mode;
+    const bool radio=esp_wifi_get_mode(&mode)==ESP_OK && mode!=WIFI_MODE_NULL;
+    if(!checked && !ssp_kat())return -2;
+    checked=true;
+    if(!radio)bootloader_random_enable();
+    const bool ok=bond_prepare();
+    if(!radio)bootloader_random_disable();
+    __atomic_store_n(&state,DH_FAILED,__ATOMIC_RELEASE);
+    if(!ok)pairing_end();
+    return ok?0:-1;
 }
 int pairing_check(void) {
     if(!ssp_kat())return -2;

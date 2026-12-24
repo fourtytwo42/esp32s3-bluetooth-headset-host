@@ -52,3 +52,6 @@ CONFIG_LWIP_TCPIP_TASK_AFFINITY_CPU0=y
 # CONFIG_ESP_WIFI_ENTERPRISE_SUPPORT is not set
 # Short segments fit the gaps between voice slots even at 6 Mbit/s.
 CONFIG_LWIP_TCP_MSS=536
+
+# The console trials. sdkconfig.example turns them off.
+CONFIG_BR_HEADSET_LAB=y

@@ -2,7 +2,7 @@
 // The bench pattern must match tools/air_peer.py and never look like a neighbour.
 #include <assert.h>
 #include <string.h>
-#include "../main/air_pattern.h"
+#include "air_pattern.h"
 int main(void){
     static const uint8_t want[8]={0x51,0xc0,0xdd,0x8f,0xed,0xa3,0x42,0x2f};
     uint8_t a[AIR_BYTES],b[AIR_BYTES];

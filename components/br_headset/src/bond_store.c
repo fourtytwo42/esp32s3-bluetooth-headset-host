@@ -9,6 +9,8 @@
 #include "bond_store.h"
 #include "br_cipher.h"
 #include "private_wrap.h"
+#include "br_headset_bench.h"
+#include <stdlib.h>
 
 static struct bond_blob blob;
 static uint8_t local[6];
@@ -33,6 +35,7 @@ bool bond_prepare(void){
         return false;
     esp_fill_random(proof.challenge,sizeof proof.challenge);
     esp_fill_random(proof.enc_random,sizeof proof.enc_random);
+    if(bench)return true;           // a test peer stays until the restart
     esp_err_t r=read_blob(&blob);
     if(r==ESP_ERR_NVS_NOT_FOUND){
         nvs_stats_t stats;
@@ -53,6 +56,18 @@ void bond_bench(uint64_t address,const uint8_t key[16]){
     ssp_clear(&blob,sizeof blob);
     for(int i=0;i<6;i++)saved.address[i]=address>>(40-8*i);
     if(key)memcpy(saved.key,key,16);
+}
+bool br_headset_bench(const char *address,const char *key){
+    static const char hex[]="0123456789ABCDEFabcdef";
+    if(strlen(address)!=12 || strspn(address,hex)!=12 || (key && (strlen(key)!=32 || strspn(key,hex)!=32)))return false;
+    uint8_t value[16];
+    for(unsigned i=0;key && i<16;i++){
+        const char digits[3]={key[2*i],key[2*i+1],0};
+        value[15-i]=strtoul(digits,NULL,16);
+    }
+    bond_bench(strtoull(address,NULL,16),key?value:NULL);
+    ssp_clear(value,sizeof value);
+    return true;
 }
 uint64_t bond_address(void){
     uint64_t value=0;
@@ -98,6 +113,9 @@ bool bond_commit(const struct ssp *s){
 }
 void bond_clear_ram(void){
     ssp_clear(&proof,sizeof proof);
+#ifndef CONFIG_BR_HEADSET_LAB
+    if(bench)return;                // for the next call
+#endif
     ssp_clear(&saved,sizeof saved);
     ssp_clear(&blob,sizeof blob);
     known=false;

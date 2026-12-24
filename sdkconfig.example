@@ -1,0 +1,2 @@
+# idf.py -B build-example -D SDKCONFIG=build-example/sdkconfig -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.example" build
+# CONFIG_BR_HEADSET_LAB is not set

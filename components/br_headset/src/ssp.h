@@ -30,4 +30,5 @@ struct ssp *pairing_session(void);
 void pairing_start_dh(void);
 bool pairing_result(struct lmp_packet *out);
 void pairing_end(void);
+int pairing_resume(void);          // before a call with a saved headset. End it with pairing_end()
 #endif

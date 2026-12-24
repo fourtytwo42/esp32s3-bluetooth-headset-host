@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// A two-way voice call with a saved Bluetooth Classic headset, beside a running Wi-Fi station.
+//
+//   connect Wi-Fi: 20 MHz channel, WIFI_PS_NONE                       (or no Wi-Fi at all)
+//   br_headset_start()       once, on either core
+//   br_headset_connect()     looks for the headset for up to 40 s, then opens the call
+//   br_headset_play()        sound for the headset, a little at a time
+//   br_headset_record()      sound from its microphone
+//   br_headset_disconnect()
+//
+// Sound is mono, 16 bits, 8000 samples a second. All calls return at once.
+//
+// While a headset is searched for or connected, a task holds core 1 without a pause. Everything else that has to
+// run then belongs on core 0. Do not scan, change the Wi-Fi channel or stop Wi-Fi between start and a restart.
+// The headset has to be saved beforehand, with the lab's `pair` command.
+#pragma once
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+enum br_headset_state {
+    BR_HEADSET_OFF,             // not started
+    BR_HEADSET_IDLE,
+    BR_HEADSET_CONNECTING,      // searching for the headset, or setting up the call
+    BR_HEADSET_TALKING,         // sound goes both ways
+};
+// Why the last call or attempt is over.
+enum br_headset_end {
+    BR_HEADSET_END_NONE,        // there was none yet
+    BR_HEADSET_END_US,          // br_headset_disconnect()
+    BR_HEADSET_END_PEER,        // the headset hung up, as when its button is pressed
+    BR_HEADSET_END_LOST,        // no sign of it for 6 s
+    BR_HEADSET_END_SILENT,      // it never answered: off, out of range, or busy with another device
+    BR_HEADSET_END_REFUSED,     // it answered, but no call came about
+    BR_HEADSET_END_UNKNOWN,     // no headset is saved
+    BR_HEADSET_END_WIFI,        // Wi-Fi is on another channel than at the first call. Restart to go on.
+    BR_HEADSET_END_RADIO,       // the radio, or memory
+};
+struct br_headset_status {
+    enum br_headset_state state;
+    enum br_headset_end end;
+    // Voice frames of 30 samples, in this call or the last one.
+    unsigned sent,confirmed;    // ours, and how many the headset confirmed. It cannot confirm over the oldest link type.
+    unsigned due,heard;         // the headset's, and how many arrived
+    unsigned play_missed;       // samples the headset had to do without, because br_headset_play() was late
+    unsigned record_lost;       // samples thrown away, because br_headset_record() was late
+};
+
+// Reserves about 28 KB of internal memory for the tasks. False if there is not enough.
+bool br_headset_start(void);
+// False if it is not started, or not idle.
+bool br_headset_connect(void);
+void br_headset_disconnect(void);
+// Takes as many samples as fit, up to 128 ms ahead, and returns how many. None before the call is open.
+size_t br_headset_play(const int16_t *samples,size_t count);
+// Returns how many samples it wrote. Up to 128 ms wait for you.
+size_t br_headset_record(int16_t *samples,size_t count);
+// Forget sound that is not played yet, as when the user interrupts.
+void br_headset_play_clear(void);
+void br_headset_status(struct br_headset_status *out);
+
+#ifdef __cplusplus
+}
+#endif
