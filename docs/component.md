@@ -49,11 +49,13 @@ idf.py -B build-example -D SDKCONFIG=build-example/sdkconfig \
 
 ## What to expect
 
-Measured with a pretend headset beside Wi-Fi with traffic.
+Measured beside Wi-Fi with traffic, with a pretend headset unless noted.
 
 - Finding the headset takes a fraction of a second when its clock is known and has not changed, and up to 40 s
   otherwise. The component saves the clock after each call.
 - Over 30 calls, up to 8 in a row without a restart. Free memory did not shrink from call to call.
+- Two calls in a row with a T10 passed the wearer's voice back live. 99.7% of the microphone frames arrived, and the wearer
+  said it sounded good. Sound started after 10.9 and 7.5 s, 4.4 s of which the headset took to open its audio.
 - Double packets, ordinary ones and the original SCO link all carried sound both ways.
 - A wrong key ended the attempt in 0.3 s. A headset that vanished was given up after 6 s.
 - After a restart of the access point on another channel, the component refuses to call until the board restarts.
