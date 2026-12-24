@@ -138,6 +138,13 @@ of four calls. Repeating the riskiest fifth did so in none of three, but gained 
 one point. `main/repeat_risk.h` picks those frames from recent losses, by channel and
 overall. It caught about a third of the damaged frames. These are few and short calls.
 
+Does a headset use the second copy? It never says so. `second` damages the first copies on
+purpose. A T10 played those beeps, so it does, though the listener heard more pops in them
+than in beeps with one good first copy. In a blind comparison of one call with every frame
+repeated and one with none, the same listener heard no difference. Calls with fewer
+damaged frames sounded better, with 2 of about 640 in the best one. One headset, one
+listener and single calls.
+
 ## Limits
 
 - Plan for a voice stream, not bulk transfers. Pause large downloads during a
