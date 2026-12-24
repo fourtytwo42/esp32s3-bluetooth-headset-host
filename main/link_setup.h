@@ -32,6 +32,7 @@ struct lm_setup {
     bool final_ack,raw_voice;      // raw_voice: offer transparent SCO data
     bool sco_pending,sco_active,extended_voice,removing,removed;
     uint8_t voice_offer,voice_window,voice_counters;
+    uint8_t voice_refused,voice_reason;
     uint8_t voice_request[16];      // our latest eSCO request
     struct acl_security security;
 #endif
@@ -78,6 +79,19 @@ static inline size_t lm_request(const struct lm_setup *l,uint8_t *data) {
 #endif
     return 12;
 }
+#ifdef BRLAB_SSP_TRIAL
+// A headset may turn a voice link down because it is busy, or because it wants the other kind.
+// Ask for eSCO twice, then for SCO twice. An unsupported setting won't change, so skip ahead.
+enum {VOICE_REFUSALS=4};
+static inline void voice_refuse(struct lm_setup *l,uint8_t reason){
+    l->sco_pending=false;
+    l->voice_reason=reason;
+    l->voice_counters=0;
+    l->voice_refused++;
+    if(l->extended_voice && l->voice_refused<2 && (reason==0x11 || reason==0x1a || reason==0x20))l->voice_refused=2;
+    if(l->voice_refused>=VOICE_REFUSALS)l->step=LM_STOP;
+}
+#endif
 static inline void lm_rx(struct lm_setup *l,const struct bt_header *h,
                          const uint8_t *p,size_t n) {
     if(l->step>=LM_STOP || h->lt_addr!=1)return;
@@ -177,6 +191,11 @@ static inline void lm_rx(struct lm_setup *l,const struct bt_header *h,
               (l->extended_voice && n==4 && p[0]==254 && p[1]==1 && p[2]==127 && p[3]==12))){
         l->sco_pending=false;
         l->sco_active=true;
+    }else if(l->sco_pending && l->delivered &&
+             (l->extended_voice?n==5 && p[0]==254 && p[1]==2 && p[2]==127 && p[3]==12:
+                                n==3 && p[0]==8 && p[1]==43)){
+        voice_refuse(l,p[n-1]);
+        if(l->step==LM_STOP){l->issue=p[0]>>1;l->reason=p[n-1];return;}
     }else if(l->sco_active && l->removing && l->delivered && l->security.phase==ENC_VERIFIED &&
              ((l->extended_voice && n==4 && p[0]==254 && p[1]==1 && p[2]==127 && p[3]==13) ||
               (!l->extended_voice && n==2 && p[0]==6 && p[1]==44))){
@@ -188,14 +207,16 @@ static inline void lm_rx(struct lm_setup *l,const struct bt_header *h,
         const uint8_t *ours=l->voice_request;
         l->voice_offer=p[15];l->voice_window=p[7];
         if(++l->voice_counters>3 || p[6]!=ours[6] || p[7]>=ours[7] || memcmp(p+10,ours+10,5)){
-            l->step=LM_STOP;
-            return;
+            voice_refuse(l,0x20);
+            if(l->step==LM_STOP)return;
+            lm_queue(l,&(struct lmp_packet){5,{254,2,127,12,0x20}});
+        }else{
+            struct lmp_packet out={.n=16};
+            memcpy(out.p,ours,16);
+            if(l->voice_counters>1)out.p[7]=p[7];
+            out.p[15]=1;
+            lm_queue(l,&out);
         }
-        struct lmp_packet out={.n=16};
-        memcpy(out.p,ours,16);
-        if(l->voice_counters>1)out.p[7]=p[7];
-        out.p[15]=1;
-        lm_queue(l,&out);
     }else if(l->step==LM_ACCEPTED && l->delivered && h->type==BT_TYPE_DM1 &&
              l->security.phase!=ENC_IDLE && (p[0]==6 || p[0]==76)){
         struct lmp_packet out;

@@ -307,7 +307,11 @@ class Headset:
             pass
         placed = match(bytes(self.stream)) if self.stream else []
         good = {i for i, n, _ in placed if i is not None and not n}
-        return {'profile': self.profile, 'expect': self.p['expect'], 'about': self.p['about'], 'events': self.events, 'at': self.lines,
+        longest = run = 0
+        for i in range(min(good, default=0), max(good, default=-1) + 1):
+            run = 0 if i in good else run + 1
+            longest = max(longest, run)
+        return {'longest_gap': longest, 'profile': self.profile, 'expect': self.p['expect'], 'about': self.p['about'], 'events': self.events, 'at': self.lines,
                 'key': self.key.hex() if self.key else '', 'voice_bytes': len(self.stream),
                 'first': min(good, default=0), 'last': max(good, default=-1), 'clean': len(good)}
 

@@ -335,7 +335,22 @@ static void link_replay(void){
         lm_queue(&v,&ask);
         reply.p[6]=12;vh.seqn=0;
         lm_rx(&v,&vh,reply.p,16);
-        assert(v.step==LM_STOP);
+        assert(v.step==LM_ACCEPTED && !v.sco_pending && v.voice_refused==2);      // so try SCO next
+        assert(lm_request(&v,data)==5 && !memcmp(data,(uint8_t[]){254,2,127,12,0x20},5));
+        // A refusal is not the end of the connection until the fourth one.
+        lm_start(&v,false,1);
+        v.step=LM_ACCEPTED;v.security.phase=ENC_VERIFIED;v.extended_voice=true;
+        vh.seqn=1;
+        for(unsigned i=1;i<=4;i++){
+            struct lmp_packet next=i<3?ask:sco_setup(48);
+            v.extended_voice=i<3;v.sco_pending=true;
+            lm_queue(&v,&next);
+            vh.seqn^=1;
+            if(i<3)lm_rx(&v,&vh,(uint8_t[]){254,2,127,12,0x0d},5);
+            else lm_rx(&v,&vh,(uint8_t[]){8,43,0x0d},3);
+            assert(v.voice_refused==i && !v.sco_pending && !v.sco_active && v.voice_reason==0x0d);
+            assert(v.step==(i<4?LM_ACCEPTED:LM_STOP) && (i==4 || v.ack));
+        }
     }
     const enum auth_phase proved=auth_session()->phase;
     trial.phase=SSP_KEY_READY;auth_session()->phase=AUTH_FINISHED;

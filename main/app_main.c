@@ -585,6 +585,8 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     stats_sco.clip_length=(size_t)(clip_end-clip_start)/2;
 #endif
     unsigned voice_type=hv2_trial?6:7;
+    unsigned voice_refused=0,voice_again=0;     // see voice_refuse
+    const bool can_sco=(c->remote_features[1]&voice_mask)==voice_mask;
     lm.extended_voice=stats_sco.ev=can_voice && ev;
     sd.assistant=can_voice && !calltest;
     sd.local_call=can_voice && calltest;
@@ -720,6 +722,11 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         const bool unsettled=esco_slot && channel_between(&plan,tick) &&
             channel!=bt_hop_adapted(addr,clk,channel_esco(&plan,&channels,tick,true));
         const uint64_t at=start+(uint64_t)tick*75000;
+        if(lm.voice_refused!=voice_refused){
+            voice_refused=lm.voice_refused;
+            voice_again=tick+(voice_refused==2?0:1600);         // half a second for a busy headset
+            if(voice_refused>=2 && ev && can_sco)ev=esco_trial=lm.extended_voice=stats_sco.ev=false;
+        }
         if(!done && !lm.sco_active && lm.step==LM_ACCEPTED && lm.delivered && !lm.length){
             struct lmp_packet out={0};
             if(s->phase==SSP_IDLE && connected>=8 && lm_post_setup(&lm)){
@@ -743,7 +750,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                     }else if(sec->phase==ENC_VERIFIED && air){
                         // No services on the bench peer. Encryption is on: open the voice link.
                         lm.user_llid=0;
-                        if(++finish_polls<6 || lm.sco_pending){
+                        if(++finish_polls<6 || lm.sco_pending || tick<voice_again){
                         }else if(afh_peer && !switch_tick){
                             uint8_t first_map[10];
                             memcpy(first_map,channels.used,10);
@@ -812,7 +819,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                             // Wait on the old sequence. Still receive and ACK control.
                         }
                         else if(sd.rf.ag.stage==AG_READY && !sd.rf.used && !sd.pending &&
-                                ++finish_polls>=(persist?74:36) && !lm.sco_pending){
+                                ++finish_polls>=(persist?74:36) && !lm.sco_pending && tick>=voice_again){
                             if(ag->negotiate && !ag->selected){
                                 if(finish_polls>=(long_trial?CODEC_POLLS:80))done=true;
                             }else if(can_voice && sd.verified_resume && sd.rf.step==RF_DATA && sd.rf_conf && sd.rf_req){
@@ -1437,6 +1444,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     P("RAW SCO negotiate=%d cvsd=%d selecting=%d selected=%d\n",sd.rf.ag.negotiate,sd.rf.ag.cvsd,sd.rf.ag.selecting,sd.rf.ag.selected);
     P("RAW SCO echo=%d passive=%u/%u/%u voice=%u/%u/%u\n",sd.echo,listen_hits[0],listen_hits[1],listen_hits[2],listen_voice[0],listen_voice[1],listen_voice[2]);
     P("RAW SCO polls=%u/%u header_errors=%u acl_ack=%u data=%u removed=%u wait=%u\n",ev_poll_rx,ev_polls,ev_bad,acl_acks,post_data,lm.removed,remove_wait);
+    P("RAW VOICE refused=%u reason=%02x extended=%d\n",lm.voice_refused,lm.voice_reason,lm.extended_voice);
     P("RAW SCO hf=%x bvra=%d extended=%u offer=%u window=%u/%u counters=%u crc_errors=%u acl=%u/%u\n",sd.rf.ag.hf_features,announced,lm.extended_voice,lm.voice_offer,lm.voice_window,lm.voice_request[7],lm.voice_counters,stats_sco.crc_errors,acl_returns,acl_checks);
     P("RAW SCO start=%u pre=%u ack=%u types",voice_start,pre_voice,voice_ack);
     for(unsigned j=0;j<16;j++)if(voice_types[j])P(" %u=%u",j,voice_types[j]);
@@ -1721,7 +1729,11 @@ static bool command(char **w,int n){
         voice=calltest=scotest=max_trial || long_trial || !strcmp(w[0],"repairtone");
         if(!select_sco_power())return false;
         used=true;
-        probe(cod,w[2]);
+        for(unsigned i=0;i<SEARCHES && !paged;i++){
+            gain=30;
+            if(i && esp_sdr_rx_set_gain(gain))break;
+            probe(cod,w[2]);
+        }
         pairing_end();
         return true;
     }
