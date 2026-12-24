@@ -23,6 +23,29 @@ static EventGroupHandle_t events;
 static volatile bool wanted,up;
 static volatile unsigned drops;
 static uint32_t gateway;
+// Beacons are due whenever the access point's clock is a multiple of the interval.
+enum { BEACON_US=102400 };
+static volatile int beacon_phase=-1;
+static uint8_t home[6];
+static volatile unsigned beacons,quiet;
+static volatile uint32_t heard_ms;
+
+static void on_clock(void *arg){
+    const int64_t tsf=esp_wifi_get_tsf_time(WIFI_IF_STA),now=esp_timer_get_time();
+    beacon_phase=up && tsf>0?(int)(((tsf-now)%BEACON_US+BEACON_US)%BEACON_US):-1;
+}
+int wifi_link_beacon(int64_t us){
+    const int phase=beacon_phase;
+    return phase<0?-1:(int)((us+phase)%BEACON_US);
+}
+// Most access points put a vendor element, such as WMM, into each beacon.
+static void on_beacon(void *arg,wifi_vendor_ie_type_t type,const uint8_t from[6],const vendor_ie_data_t *ie,int rssi){
+    if(type!=WIFI_VND_IE_TYPE_BEACON || memcmp(from,home,6))return;
+    const uint32_t now=(uint32_t)(esp_timer_get_time()/1000),since=now-heard_ms;
+    if(since<50)return;                 // another element of the same beacon
+    if(heard_ms && since>quiet)quiet=since;
+    heard_ms=now;beacons++;
+}
 
 static void on_event(void *arg,esp_event_base_t base,int32_t id,void *data){
     if(base==WIFI_EVENT && id==WIFI_EVENT_STA_DISCONNECTED){
@@ -32,6 +55,8 @@ static void on_event(void *arg,esp_event_base_t base,int32_t id,void *data){
         else xEventGroupSetBits(events,FAILED);
     }else if(base==IP_EVENT && id==IP_EVENT_STA_GOT_IP){
         gateway=((ip_event_got_ip_t *)data)->ip_info.gw.addr;
+        wifi_ap_record_t ap;
+        if(esp_wifi_sta_get_ap_info(&ap)==ESP_OK)memcpy(home,ap.bssid,6);
         up=true;
         xEventGroupSetBits(events,UP);
     }
@@ -95,6 +120,12 @@ int wifi_link_start(unsigned options){
     }
     nvs_close(h);
     wanted=!rc;
+    static esp_timer_handle_t clock_timer;
+    if(wanted && !clock_timer){
+        const esp_timer_create_args_t t={.callback=on_clock,.name="tsf"};
+        if(esp_wifi_set_vendor_ie_cb(on_beacon,NULL)!=ESP_OK || esp_timer_create(&t,&clock_timer)!=ESP_OK ||
+           esp_timer_start_periodic(clock_timer,500000)!=ESP_OK)return -EIO;
+    }
     return rc;
 }
 uint32_t wifi_link_mhz(void){
@@ -197,8 +228,10 @@ void wifi_load_start(const char *host){
 }
 void wifi_load_read(struct wifi_counts *o){
     static unsigned old[3];
+    const uint32_t since=heard_ms?(uint32_t)(esp_timer_get_time()/1000)-heard_ms:0;
     *o=(struct wifi_counts){.drops=drops-old[0],.pings=sent,.replies=got,.ping_sum=sum,.ping_max=longest,
-        .down=moved[0]-old[1],.up=moved[1]-old[2],.echo_max=echo_max};
+        .down=moved[0]-old[1],.up=moved[1]-old[2],.echo_max=echo_max,
+        .beacons=beacons,.quiet=quiet>since?quiet:since};
     old[0]+=o->drops;old[1]+=o->down;old[2]+=o->up;
-    sent=got=sum=longest=echo_max=0;
+    sent=got=sum=longest=echo_max=beacons=quiet=0;
 }
