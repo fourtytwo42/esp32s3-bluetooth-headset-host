@@ -88,6 +88,29 @@ voice, based on replies and not on the Wi-Fi channel. Our bench data did not
 show that avoiding the Wi-Fi channel alone would be enough. It needs a peer
 that supports adaptive hopping.
 
+## Longer turns and holding
+
+A call leaves Wi-Fi gaps of about 2 ms. The access point does not know when they are, so frames get lost. It
+answers losses by slowing down. At 1 Mbit/s a frame no longer fits a gap, and the link can stay there for
+seconds. `RAW RATES` in the log shows it: `1M` and `repeats` go up together.
+
+`turns N hold` does three things about it:
+
+1. Every N voice frames it leaves one out, which opens a gap of over 5 ms.
+2. Outside those gaps it tells the access point that the station sleeps, with the power management flag of
+   IEEE 802.11, so that frames are kept there. [wifi_hold.c](../main/wifi_hold.c) sends the two frames.
+3. The board's own frames wait for the gap too. Anything sent in between would tell the access point that the
+   station is awake.
+
+While frames still arrive at 802.11b rates, the gaps come every 8 frames.
+
+The driver refuses that flag in `esp_wifi_80211_tx()`. The lab replaces the driver's check, by linking with
+`--allow-multiple-definition`, with one that passes only these two frames to its own access point. It depends
+on the ESP-IDF version.
+
+Tried and dropped: announcing every 2 ms gap (the notices themselves take up to 4 ms and results were no
+better), and refusing the 802.11b rates when joining (the access point turned the station away).
+
 ## Limits
 
 - Plan for a voice stream, not bulk transfers. Pause large downloads during a

@@ -109,7 +109,8 @@ Each of these ended the connection before, and no longer does. None of them need
 - **The board refuses peers whose controller supports Secure Connections**, even when their host does not
   use it. That is probably many current headsets. The check is skipped only for the `bench` peer.
 - Now and then nothing answers a page for several seconds after a good search.
-- With Wi-Fi busy the board misses about a tenth of the frames from the headset.
+- With Wi-Fi busy the board hears about a tenth of the frames from the headset with an error or not at all.
+  Most of those are still usable sound. The scorer lists both as *Heard whole* and *Heard usable*.
 
 ## Limits
 

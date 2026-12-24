@@ -102,7 +102,9 @@ The current parser accepts a single name token up to 26 bytes.
 | `wifiset SSID PASSWORD` | Save the first Wi-Fi network in plain NVS. Refuses to replace one. No spaces. The console shows what you type. |
 | `wifiprepare [OPTIONS]` | Like `prepare`, but joins Wi-Fi first and shares the radio. Options add 1 to refuse 802.11b rates and 2 to turn off frame aggregation. The default is 3. |
 | `share [HOST]` | Measure Wi-Fi with and without voice-timed radio use. No headset needed. Run `tools/wifi_peer.py` on HOST for the data tests. |
-| `wifiload HOST MODE` | Start Wi-Fi traffic before a headset command. 0 pings, 1 adds download, 2 upload, 3 a 64 kbit/s echo. |
+| `wifiload HOST MODE` | Start Wi-Fi traffic before a headset command. 0 pings, 1 adds download, 2 upload, 3 a 64 kbit/s echo, 4 a conversation: speech up and replies down. |
+| `turns N [aim] [hold]` | Type before a call. Leaves out one voice frame in N (8 to 2000) to give Wi-Fi a longer turn. `aim` waits for a beacon. `hold` asks the access point to keep its frames until then. See [Wi-Fi sharing](docs/wifi-sharing.md#longer-turns-and-holding). |
+| `hold HOST` | Try holding without a headset, against `tools/wifi_peer.py` on HOST. |
 | `inquire` | Count discovery replies without connecting |
 | `headset CLASS NAME` | Exercise setup before saving a first bond, without committing one |
 | `pair CLASS NAME` | Authenticate and store the first matching peer |
@@ -128,6 +130,9 @@ The current parser accepts a single name token up to 26 bytes.
 | `fixgain` | Keep the receive gain of the setup for the whole call. Normally it follows the level of the voice frames. |
 | `bench ADDRESS [KEY]` | Use a [pretend headset](docs/pretend-headsets.md) until the next restart. Leaves the saved headset alone. |
 | `pattern`, `brief` | Type before `freshtalk` to send known bits, and to end the call after 6 s of audio. |
+| `minutes N` | Type before a call to make it last 1 to 10 minutes. |
+| `step N` | Fix the transmit step, to imitate distance. Low steps lose frames and the lowest do not connect. |
+| `lostid` | Test only. Forces the case where the peer misses the end of a page answer. |
 | `airfind <address> <step>` | Like `air`, after searching for the peer as for a headset. |
 | `compare`, `answers`, `sweep`, `wide` | Type before a trial. Count what the plain decoder reads too, record page answers without connecting, page without the clock a search found, or connect with the widest receive filter. |
 | `repairtalk CLASS NAME` | Same-peer repair followed by the two-way trial. |
