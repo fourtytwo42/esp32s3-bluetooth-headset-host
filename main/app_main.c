@@ -1099,7 +1099,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         if(esco_trial && ev_slot && !lm.removing){
             const bool acked=checked && hdr.lt_addr==VOICE_ADDR && hdr.arqn;
             esco_n++;esco_acked+=acked;esco_nacked+=checked && hdr.lt_addr==VOICE_ADDR && !hdr.arqn;
-            if(!acked && !esco_once){
+            if(!acked && !esco_once && stats_sco.received){     // nothing to repeat before the peer opens its audio
                 const uint32_t clk2=(clk+ESCO_AGAIN)&0xfffffff;
                 const uint64_t at2=at+ESCO_AGAIN*75000;
                 const uint8_t *map2=esco_slot?channel_esco(&plan,&channels,tick+ESCO_AGAIN,true):map;
