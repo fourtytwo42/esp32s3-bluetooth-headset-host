@@ -39,6 +39,7 @@ BASE = dict(
     vanish_after=0.0,               # or stop answering without a word
     forget=False,                   # has lost the link key
     wrong_key=False,
+    air=0x63,                       # voice setting: 0x63 takes bits as they are, 0x60 has the adapter decode CVSD
     expect='call',                  # call, pair, or fail: what a good gateway should manage
 )
 PROFILES = {
@@ -58,6 +59,7 @@ PROFILES = {
     'wideband': dict(about='offers mSBC as well as CVSD', codecs='1,2'),
     'long-answers': dict(about='splits service discovery into short answers', split_sdp=12),
     'hidden': dict(about='already paired, so it takes calls but cannot be found', hidden=True),
+    'tones': dict(about='like hidden, but decodes ordinary sound and lists the beeps', hidden=True, air=0x60, window=POWER),
     'sleepy': dict(about='listens for a call only every 2.56 seconds', scan=(0x1000, 0x12)),
     'quitter': dict(about='hangs up two seconds into the call', drop_after=2.0, expect='drop'),
     'vanisher': dict(about='disappears two seconds into the call', vanish_after=2.0, expect='drop'),
@@ -90,6 +92,27 @@ def place(stream, period=16384, chunk=12000):
     return out
 
 
+def beeps(stream):
+    """Start, length in ms, pitch and level of each beep in 16-bit sound. Pieces under 50 ms apart are one beep."""
+    pcm = struct.unpack(f'<{len(stream) // 2}h', stream[:len(stream) // 2 * 2])
+    out = []
+    for at in range(0, len(pcm) - 79, 80):
+        block = pcm[at:at + 80]
+        level = sum(map(abs, block)) / 80
+        if level < 200:
+            continue
+        crossings = sum((a < 0) != (b < 0) for a, b in zip(block, block[1:]))
+        if out and at - out[-1][1] < 400:
+            out[-1][1] = at + 80
+        else:
+            out.append([at, at + 80, 0, 0, 0])
+        out[-1][2] += crossings
+        out[-1][3] += level
+        out[-1][4] += 1
+    return [dict(start_ms=a // 8, ms=(b - a) // 8, hz=round(c * 50 / n), level=round(v / n), filled=round(80 * n / (b - a), 2))
+            for a, b, c, v, n in out]
+
+
 class Headset:
     def __init__(self, profile, seconds, key):
         self.p = dict(BASE, **PROFILES[profile])
@@ -113,7 +136,7 @@ class Headset:
         eir = bytes([0, len(NAME) + 1, 9]) + NAME + b'\x05\x03\x1e\x11\x08\x11'
         for command in ((3, 0x03), (3, 0x01, b'\xff' * 7 + b'\x3f'), (3, 0x13, NAME.ljust(248, b'\0')),
                         (3, 0x24, b'\x04\x04\x24'), (3, 0x52, eir.ljust(241, b'\0')), (3, 0x56, b'\x01'),
-                        (3, 0x7A, b'\x00'), (3, 0x1C, listen), (3, 0x1E, listen), (3, 0x26, b'\x63\x00')):
+                        (3, 0x7A, b'\x00'), (3, 0x1C, listen), (3, 0x1E, listen), (3, 0x26, struct.pack('<H', self.p['air']))):
             h.setup(*command)
         any_address = '00:00:00:00:00:00'
         self.sdp_listen = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_SEQPACKET, socket.BTPROTO_L2CAP)
@@ -121,7 +144,7 @@ class Headset:
         self.rf_listen = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM)
         self.rf_listen.bind((any_address, self.p['channel']))
         self.sco_listen = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_SEQPACKET, socket.BTPROTO_SCO)
-        self.sco_listen.setsockopt(BLUETOOTH, VOICE, b'\x63\x00')
+        self.sco_listen.setsockopt(BLUETOOTH, VOICE, struct.pack('<H', self.p['air']))
         self.sco_listen.bind(any_address.encode())
         self.sco_listen.setsockopt(BLUETOOTH, DEFER, struct.pack('<I', 1))
         for s in self.sdp_listen, self.rf_listen, self.sco_listen:
@@ -208,7 +231,7 @@ class Headset:
             self.hci.send(1, 0x2A, address + b'\x0d')
             return
         latency, effort = self.p['window']
-        terms = struct.pack('<IIHHBH', 8000, 8000, latency, 0x63, effort, NO_EDR | EV3 | HV3)
+        terms = struct.pack('<IIHHBH', 8000, 8000, latency, self.p['air'], effort, NO_EDR | EV3 | HV3)
         self.later(self.p['answer_after'], lambda: self.hci.send(1, 0x29, address + terms))
 
     def on_voice(self):
@@ -223,7 +246,7 @@ class Headset:
             return
         self.stream += data
         try:
-            self.voice.send(b'\x5a' * len(data))
+            self.voice.send((b'\0' if self.p['air'] == 0x60 else b'\x5a') * len(data))
         except OSError:
             self.wire['send failed'] += 1
 
@@ -317,12 +340,13 @@ class Headset:
             self.hci.setup(3, 0x1A, b'\0')
         except SystemExit:
             pass
-        good = {i for i, n in place(bytes(self.stream)) if not n} if self.stream else set()
+        decoded = self.p['air'] == 0x60
+        good = {i for i, n in place(bytes(self.stream)) if not n} if self.stream and not decoded else set()
         longest = run = 0
         for i in range(min(good, default=0), max(good, default=-1) + 1):
             run = 0 if i in good else run + 1
             longest = max(longest, run)
-        return {'longest_gap': longest, 'profile': self.profile, 'expect': self.p['expect'], 'about': self.p['about'], 'events': self.events, 'at': self.lines,
+        return {'beeps': beeps(bytes(self.stream)) if decoded else [], 'longest_gap': longest, 'profile': self.profile, 'expect': self.p['expect'], 'about': self.p['about'], 'events': self.events, 'at': self.lines,
                 'key': self.key.hex() if self.key else '', 'voice_bytes': len(self.stream),
                 'first': min(good, default=0), 'last': max(good, default=-1), 'clean': len(good)}
 
