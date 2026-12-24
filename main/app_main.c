@@ -618,6 +618,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     int32_t reply_at=0;             // where voice replies start after our slot, in cycles
     int reply_ratio=0;              // and the peer's frequency offset, as mean/swing in 1/256
     unsigned repaired=0,repair_us=0,repair_peak=0,predicted[2][9]={{0}};
+    unsigned unfit=0;               // headers that passed their check but cannot be right
     unsigned filtered=0,filter_us=0,filter_peak=0,delayed=0,too_late=0,astray=0;
     int start_min=0,start_max=0;
     int call_gain=gain;
@@ -1124,6 +1125,9 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         }
         if(hit){
             bt_decode_header(reply+72,((clk+2)>>1)&63,c->local.uap,&hdr,&checked,NULL);
+            if(checked && lm.sco_active && !sco_type_fits(lm.extended_voice,ev_slot,voice_type,hdr.type)){
+                checked=false;unfit++;
+            }
             if(!checked && ev_slot)ev_bad++;
         }
         else empty++;
@@ -1451,7 +1455,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     P("RAW SCO control=%u cid=%u llid=%u/%u/%u/%u request_mask=%x\n",first_control,first_cid,data_llid[0],data_llid[1],data_llid[2],data_llid[3],sd.rf.ag.requests);
     P("RAW SCO negotiate=%d cvsd=%d selecting=%d selected=%d\n",sd.rf.ag.negotiate,sd.rf.ag.cvsd,sd.rf.ag.selecting,sd.rf.ag.selected);
     P("RAW SCO echo=%d passive=%u/%u/%u voice=%u/%u/%u\n",sd.echo,listen_hits[0],listen_hits[1],listen_hits[2],listen_voice[0],listen_voice[1],listen_voice[2]);
-    P("RAW SCO polls=%u/%u header_errors=%u acl_ack=%u data=%u removed=%u wait=%u\n",ev_poll_rx,ev_polls,ev_bad,acl_acks,post_data,lm.removed,remove_wait);
+    P("RAW SCO polls=%u/%u header_errors=%u unfit=%u acl_ack=%u data=%u removed=%u wait=%u\n",ev_poll_rx,ev_polls,ev_bad,unfit,acl_acks,post_data,lm.removed,remove_wait);
     P("RAW DECLINED %u last=%u\n",lm.declined,lm.declined_last);
     P("RAW VOICE refused=%u reason=%02x extended=%d\n",lm.voice_refused,lm.voice_reason,lm.extended_voice);
     P("RAW SCO hf=%x bvra=%d extended=%u offer=%u window=%u/%u counters=%u crc_errors=%u acl=%u/%u\n",sd.rf.ag.hf_features,announced,lm.extended_voice,lm.voice_offer,lm.voice_window,lm.voice_request[7],lm.voice_counters,stats_sco.crc_errors,acl_returns,acl_checks);

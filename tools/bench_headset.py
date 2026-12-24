@@ -9,7 +9,7 @@ device. Everything it sees goes to a JSON file. Use a test link key only: it end
   bench_headset.py <profile> <seconds> <output.json> [link key in hex, or none]
   bench_headset.py list
 """
-import collections, json, select, socket, struct, sys, time
+import collections, json, select, signal, socket, struct, sys, time
 from air_peer import BYTES, Adapter, match
 
 BLUETOOTH, DEFER, VOICE = 274, 7, 11
@@ -284,7 +284,9 @@ class Headset:
     def run(self):
         self.start()
         end = time.time() + self.seconds
-        while time.time() < end:
+        stop = []                       # a caller that knows the test is over sends SIGTERM
+        signal.signal(signal.SIGTERM, lambda *_: stop.append(1))
+        while time.time() < end and not stop:
             due = [a for a in self.todo if a[0] <= time.time()]
             self.todo = [a for a in self.todo if a[0] > time.time()]
             for _, action in due:

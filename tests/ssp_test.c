@@ -498,7 +498,17 @@ rejected:
     assert(s.phase==SSP_FAILED && !out.n && !memcmp(s.key,(uint8_t[16]){0},16));
 }
 extern void test_br_auth(void);
+// A damaged header that passes its 8-bit check must not end a call.
+static void damaged_types(void){
+    for(unsigned type=0;type<16;type++){
+        assert(sco_type_fits(true,true,7,type)==(type==7 || type==BT_TYPE_NULL));
+        assert(sco_type_fits(true,false,7,type)==(type!=7));
+        assert(sco_type_fits(false,false,7,type));      // SCO carries control in its voice slots
+    }
+    puts("SSP SIG: impossible packet types on a voice link are taken as damage");
+}
 int main(void){
+    damaged_types();
     test_br_auth();
     encrypted_packets();
     sdp_trial();

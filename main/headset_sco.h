@@ -134,6 +134,11 @@ static inline size_t sco_generate(struct sco_stats *a,const struct acl_security 
     a->sent++;
     return 126+width;
 }
+// One damaged header in 256 passes its check. On an eSCO link its type often gives it away: the voice slots
+// carry voice or NULL, the others never voice. Such a header is damaged, and no reason to end the call.
+static inline bool sco_type_fits(bool extended,bool voice_slot,unsigned voice_type,unsigned type){
+    return !extended || (voice_slot?type==voice_type || type==BT_TYPE_NULL:type!=voice_type);
+}
 // The last EV3 frame once more, in the retransmission window. The same sequence bit and sound,
 // but whitened and encrypted for the clock of its new slot.
 enum { ESCO_WINDOW=4, ESCO_AGAIN=8 };       // slots after the reserved pair, ticks after the first try

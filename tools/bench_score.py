@@ -17,6 +17,8 @@ def score(run, log=''):
     sent = run['last'] - run['first'] + 1
     clean = 100 * run['clean'] / sent if sent > 0 else 0
     problems = []
+    asked = re.search(r'RAW minutes=(\d+)', log)
+    wanted = 60 * int(asked[1]) if asked else 0
     if any(word in log for word in ('panic', 'Backtrace', 'Guru Meditation')):
         problems.append('the board crashed')
     elif log and not log.rstrip().endswith('>'):
@@ -28,6 +30,8 @@ def score(run, log=''):
             problems.append('no voice link')
         elif sent * FRAME < 4:
             problems.append(f'only {sent * FRAME:.1f} s of audio')
+        elif wanted and sent * FRAME < 0.95 * wanted:
+            problems.append(f'ended after {sent * FRAME:.0f} of {wanted} s')
         elif clean < 95:
             problems.append('too much audio lost')
     elif run['expect'] == 'drop' and voice is None:
