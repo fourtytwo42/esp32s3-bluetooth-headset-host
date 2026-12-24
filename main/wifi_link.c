@@ -114,8 +114,11 @@ int wifi_link_start(unsigned options){
         nvs_close(h);
         return -EIO;
     }
-    for(int i=0;i<10 && rc;i++){
+    // An access point may turn a station down that was here a moment ago. Go through the list three times.
+    for(int t=0;t<30 && rc;t++){
+        const int i=t%10;
         wifi_config_t c;
+        if(t && !i)vTaskDelay(pdMS_TO_TICKS(1000));
         if(!load(h,i,&c))continue;
         xEventGroupClearBits(events,UP|FAILED);
         if(esp_wifi_set_config(WIFI_IF_STA,&c)==ESP_OK && esp_wifi_connect()==ESP_OK &&

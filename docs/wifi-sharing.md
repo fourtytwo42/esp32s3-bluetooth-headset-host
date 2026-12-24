@@ -178,7 +178,21 @@ frames not held back:
 
 With ordinary frames the access point often falls back to 1 Mbit/s and stays there, see above.
 Whether a conversation keeps up then depends on the minute it is tried in. Announcing the gaps to the
-access point (`double hold`) brought nothing more. Double packets are not repeated yet.
+access point (`double hold`) brought nothing more. 
+The second exchange starts 2.5 ms after the first, if either side missed something. It carries the same
+packet, and the peer sends its own again. In that time the board reads the reply, checks it and builds
+the packet: about 2.3 ms with the vector instructions of the S3. A reply whose header was lost is read while the repeat
+is on the air. A window of 6 slots would leave more time, but the bench peer agreed to one and then never
+listened to its last two slots.
+
+At a transmit step chosen to lose packets (4), with conversation traffic, three calls each, alternating:
+
+| | Without repeats | With repeats |
+| --- | --- | --- |
+| Sound that arrived undamaged | 89.8, 91.6, 92.4% | 93.9, 94.3, 95.1% |
+| Microphone frames read | 98.4 to 99.6% | 99.5 to 99.6% |
+
+At full strength, three calls gave 99.9 to 100% and 99.7 to 99.8%. The replies of the conversation still came in time.
 
 When Wi-Fi delays the receiver past the start of a reply, the sound can still be read: it begins 131 us
 later and has its own CRC. In one call that saved 189 of 193 such packets. With this, and with channels
@@ -189,6 +203,8 @@ about 92% of its microphone frames read, before those two changes. The listener 
 popping than ordinary frames. Wi-Fi carried nothing during that call. Free memory is the suspect: the
 echo test left 1 to 3 KB at the worst moment. The table for double packets has since moved to memory that
 only ordinary repeats use, which leaves 7 KB or more.
+A second call with both changes read 97% of the microphone frames, 3.4% were refused, and all three replies
+of the conversation came in time. The listener called it better again. Repeats have not been tried on it yet.
 
 ## Limits
 
