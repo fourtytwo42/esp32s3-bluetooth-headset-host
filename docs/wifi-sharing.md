@@ -111,6 +111,33 @@ on the ESP-IDF version.
 Tried and dropped: announcing every 2 ms gap (the notices themselves take up to 4 ms and results were no
 better), and refusing the 802.11b rates when joining (the access point turned the station away).
 
+## Repeats in a short window
+
+Some headsets accept a repeat only 1.25 ms after the frame, 240 us after their own reply
+ends. That is too soon to read the reply first. The board prepares the repeat while the
+first frame is on the air, copies the reply out of the radio's memory, sends the repeat
+and reads the reply during it. A headset that already has the frame ignores the second.
+
+This only works with the radio code in internal memory (the `linker.lf` files, about
+24 KB). From flash it was often late, because Wi-Fi uses the flash cache too.
+
+Each repeat costs radio time. Calls of 1601 frames to a computer's adapter on a link
+weakened with `step 4`, with Wi-Fi traffic both ways. Averages. Conditions changed between
+sets, so compare within a set only:
+
+| Set | Repeats | Undamaged at the headset | Wi-Fi data received (24 kbit/s sent) |
+|---|---|---|---|
+| 4 calls each | none | 89.1% | 14 kbit/s |
+| | every frame | 95.7% | 7 kbit/s |
+| 3 calls each | none | 95.2% | 9 kbit/s |
+| | riskiest fifth | 97.2% | 9 kbit/s |
+| | every frame | 99.0% | 6 kbit/s |
+
+With `turns 32 hold`, repeating every frame kept the access point at its slow speed in three
+of four calls. Repeating the riskiest fifth did so in none of three, but gained only about
+one point. `main/repeat_risk.h` picks those frames from recent losses, by channel and
+overall. It caught about a third of the damaged frames. These are few and short calls.
+
 ## Limits
 
 - Plan for a voice stream, not bulk transfers. Pause large downloads during a
