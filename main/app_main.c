@@ -662,8 +662,11 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         if(switch_tick && tick>=switch_tick)adapted=true;
         const uint8_t *other=channel_due(&plan,&channels,tick,k);
         if(other)map_split++;
-        const uint8_t *map=other?other:channels.used;
+        const bool esco_slot=esco_trial && adapted && lm.sco_active && !ack_slot && !other;
+        const uint8_t *map=other?other:esco_slot?channel_esco(&plan,&channels,tick,false):channels.used;
         const uint32_t channel=adapted?bt_hop_adapted(addr,clk,map):bt_hop_connection(addr,clk);
+        const bool unsettled=esco_slot && channel_between(&plan,tick) &&
+            channel!=bt_hop_adapted(addr,clk,channel_esco(&plan,&channels,tick,true));
         const uint64_t at=start+(uint64_t)tick*75000;
         if(!done && !lm.sco_active && lm.step==LM_ACCEPTED && lm.delivered && !lm.length){
             struct lmp_packet out={0};
@@ -1075,7 +1078,8 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             if(!acked && !esco_once){
                 const uint32_t clk2=(clk+ESCO_AGAIN)&0xfffffff;
                 const uint64_t at2=at+ESCO_AGAIN*75000;
-                const uint32_t f2=2402+(adapted?bt_hop_adapted(addr,clk2,map):bt_hop_connection(addr,clk2));
+                const uint8_t *map2=esco_slot?channel_esco(&plan,&channels,tick+ESCO_AGAIN,true):map;
+                const uint32_t f2=2402+(adapted?bt_hop_adapted(addr,clk2,map2):bt_hop_connection(addr,clk2));
                 struct bt_tx_report t2={0};
                 resent=true;            // staging overwrites the capture
                 const size_t len2=again_ready && again_clk==clk2?
@@ -1090,7 +1094,8 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             }
         }
         if(diagnostic && !resent)br_measure(&windows[ack_slot?0:ev_poll?1:2],b.words,b.count,hit,sample,checked);
-        if(resent && adapted)channel_seen(&channels,freq-2402,false);
+        if(ev_slot && unsettled)channel_esco_seen(&plan,checked && hdr.lt_addr==VOICE_ADDR);
+        if(resent && adapted && !unsettled)channel_seen(&channels,freq-2402,false);
         if(diagnostic && !resent){
             struct sco_event event={
             .tick=tick,.sample=sample,.channel=freq-2402,.slot=(clk>>1)%6,
@@ -1133,7 +1138,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                 }
             }
             // Before voice, silence is often the headset's choice, but it hits all channels alike.
-            if(adapted && !ack_slot && h.type==voice_type){
+            if(adapted && !ack_slot && h.type==voice_type && !unsettled){
                 channel_seen(&channels,freq-2402,checked && hdr.lt_addr==target);
                 channel_heard(&channels,freq-2402,event.noise);
             }
@@ -1346,7 +1351,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         stats_sco.air_frames,stats_sco.air_clean,stats_sco.air_bits,stats_sco.air_filler,air_fixed);
     bool stored=persist && proof->phase==AUTH_FINISHED && lm.issue!=7 && bond_commit(s);
     P("RAW SCAN heard=%u busy=%u first_map=%u\n",scan_n,scan_busy,scan_used);
-    P("RAW MAP changes=%u split=%u waiting=%d heard",map_n,map_split,plan.waiting);
+    P("RAW MAP changes=%u split=%u waiting=%d early=%d heard",map_n,map_split,plan.waiting,plan.early);
     for(unsigned i=0;i<heard_n;i++)P(" %u%%",heard[i]);
     P("\n");
     for(unsigned i=0;i<map_n;i++){

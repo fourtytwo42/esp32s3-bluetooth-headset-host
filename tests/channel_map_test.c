@@ -121,5 +121,20 @@ int main(void){
     assert(!channel_due(&p,&m,1024,0) && !p.waiting && !channel_used(m.used,24));
     channel_plan(&p,next,3000);p.acked=true;
     assert(!channel_due(&p,&m,2999,1) && p.waiting);
+    // An eSCO frame and its repeat use both maps until the switch. A peer that moves early is followed.
+    assert(!channel_between(&p,3000) && channel_between(&p,2999));
+    assert(channel_esco(&p,&m,2900,false)==m.used && channel_esco(&p,&m,2900,true)==p.map);
+    assert(channel_esco(&p,&m,3000,false)==p.map && channel_esco(&p,&m,3000,true)==p.map);
+    channel_esco_seen(&p,false);channel_esco_seen(&p,false);channel_esco_seen(&p,true);
+    channel_esco_seen(&p,false);channel_esco_seen(&p,false);
+    assert(!p.early);
+    channel_esco_seen(&p,false);
+    assert(p.early && channel_esco(&p,&m,2900,false)==p.map && channel_esco(&p,&m,2900,true)==m.used);
+    p.acked=false;
+    assert(channel_esco(&p,&m,2900,false)==m.used && channel_esco(&p,&m,2900,true)==m.used);
+    channel_plan(&p,next,4000);p.acked=true;
+    assert(p.early && channel_esco(&p,&m,3500,false)==p.map);
+    p.waiting=false;
+    assert(channel_esco(&p,&m,3500,false)==m.used && channel_esco(&p,&m,3500,true)==m.used);
     puts("Adapted hopping matches the published samples. Channel selection passed");
 }

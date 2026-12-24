@@ -128,7 +128,11 @@ static inline bool channel_next(struct channel_map *m,uint8_t *next){
     return true;
 }
 // A map announced to the headset and the clock tick at which both switch.
-struct channel_plan { uint8_t map[10]; unsigned at; bool waiting,acked; };
+struct channel_plan {
+    uint8_t map[10]; unsigned at; bool waiting,acked;
+    bool early;             // this peer moves its eSCO frames as soon as it hears of a map
+    uint8_t strikes;
+};
 static inline void channel_plan(struct channel_plan *p,const uint8_t *map,unsigned at){
     memcpy(p->map,map,10);
     p->at=at;p->waiting=true;p->acked=false;
@@ -142,4 +146,20 @@ static inline const uint8_t *channel_due(struct channel_plan *p,struct channel_m
     channel_use(m,p->map);
     p->waiting=false;
     return NULL;
+}
+// Between the acknowledgement and the switch, some controllers already use the new map for
+// eSCO while their other packets still wait. Follow whichever this peer turns out to do.
+static inline bool channel_between(const struct channel_plan *p,unsigned tick){
+    return p->waiting && p->acked && tick<p->at;
+}
+// The map for an eSCO frame at this tick, or for its repeat, which gets the other one.
+static inline const uint8_t *channel_esco(const struct channel_plan *p,const struct channel_map *m,
+                                          unsigned tick,bool repeat){
+    if(p->waiting && p->acked && tick>=p->at)return p->map;
+    return channel_between(p,tick) && p->early!=repeat?p->map:m->used;
+}
+// Report first tries whose channel depends on the map. Three misses in a row change our mind.
+static inline void channel_esco_seen(struct channel_plan *p,bool answered){
+    if(answered)p->strikes=0;
+    else if(++p->strikes>=3){p->early=!p->early;p->strikes=0;}
 }
