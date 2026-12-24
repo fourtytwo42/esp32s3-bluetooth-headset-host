@@ -588,7 +588,7 @@ static unsigned late_every,late_close=1000;     // the access point is told to s
 struct next_frame { struct sco_stats *stats; const struct acl_security *sec; uint32_t clk; uint8_t uap; };
 static void next_prepare(void *arg){ struct next_frame *n=arg; sco_prepare(n->stats,n->sec,n->uap,n->clk); }
 static struct repeat_risk risk;
-static bool wide_trial;         // `wide`: two frames of sound in one packet at 2 Mbit/s, if the headset can
+static bool wide_trial;         // `double`: two frames of sound in one packet at 2 Mbit/s, if the headset can
 static unsigned wide_close=1000;
 static struct edr_filter wide_filter;
 static struct { unsigned n,found,good,weak,prep_us,read_us,offset[5]; int turn; } wide_log;
@@ -1658,7 +1658,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         }
         P("RAW HEAR step=%u polls=%u answers=%u frames=%u replies=%u\n",hear_steps[i],sum[0],sum[1],sum[2],sum[3]);
     }
-    if(wide_trial)P("RAW WIDE on=%d sent=%u found=%u good=%u weak=%u turn=%d offsets=%u,%u,%u,%u,%u prepare_us=%u read_us=%u\n",wide,wide_log.n,wide_log.found,
+    if(wide_trial)P("RAW DOUBLE on=%d sent=%u found=%u good=%u weak=%u turn=%d offsets=%u,%u,%u,%u,%u prepare_us=%u read_us=%u\n",wide,wide_log.n,wide_log.found,
         wide_log.good,wide_log.weak,wide_log.found?wide_log.turn/(int)wide_log.found:0,wide_log.offset[0],wide_log.offset[1],wide_log.offset[2],wide_log.offset[3],
         wide_log.offset[4],wide_log.n?wide_log.prep_us/wide_log.n:0,wide_log.found?wide_log.read_us/wide_log.found:0);
     if(late_every)P("RAW LATER planned=%u forced=%u acked=%u heard=%u followed=%u least_us=%u\n",late_planned,late_forced,late_acked,
@@ -1986,12 +1986,12 @@ static bool command(char **w,int n){
     if(n==1 && !strcmp(w[0],"short") && ready && !used && esco_trial){esco_window=2;P("RAW short\n");return true;}
     if(n==1 && !strcmp(w[0],"second") && ready && !used && esco_trial){second_trial=true;P("RAW second\n");return true;}
     if(n==1 && !strcmp(w[0],"edges") && ready && !used){edges_trial=true;P("RAW edges\n");return true;}
-    if(n>=1 && n<=3 && !strcmp(w[0],"wide") && ready && !used && esco_trial && !bt_tx_edr_init()){
+    if(n>=1 && n<=3 && !strcmp(w[0],"double") && ready && !used && esco_trial && !bt_tx_edr_init()){
         edr_init(&wide_filter);
         wide_trial=esco_once=true;                      // repeats are for ordinary frames so far
         if(n>1 && !strcmp(w[1],"hold") && esp_sdr_share_active() && wifi_hold_start(wifi_link_home()))turn_hold=true;
         if(n>2 && atoi(w[2])>=300 && atoi(w[2])<=4000)wide_close=atoi(w[2]);
-        P("RAW wide hold=%d close=%u\n",turn_hold,wide_close);
+        P("RAW double hold=%d close=%u\n",turn_hold,wide_close);
         return true;
     }
     if(n>=2 && n<=4 && !strcmp(w[0],"late") && ready && !used && esco_trial && atoi(w[1])>=2){
