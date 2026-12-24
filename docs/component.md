@@ -40,6 +40,11 @@ a frame can start. One real headset, true wireless earbuds, took wideband in thr
 clear speech both ways in the two that were used to talk. That is one model, so please report others. [msbc_test.c](../tests/msbc_test.c) also compares the
 codec with the one that comes with ESP-IDF, when built with it.
 
+During a call the Wi-Fi station's MTU is 290, so that TCP connections opened then use small packets. An access point answers
+losses by slowing down, at worst to 1 Mbit/s, where packets of 536 bytes do not fit between two turns of the headset. On the
+bench that stalled a 4000 byte answer for 9.5, 11 and 17 s. With small packets the worst was 2.4 s in four calls. Datagrams
+over 262 bytes are split. The old value returns when the call ends.
+
 ## Steps
 
 1. Copy `components/br_headset`, `bt_br`, `esp_sdr` and `sdr_os`. `lab_wifi` is only for the lab.

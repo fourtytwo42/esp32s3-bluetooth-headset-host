@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The controls of br_headset.h. The work is in headset_call.c, on a task of its own.
 #include "headset_call.h"
+#include "esp_netif.h"
 #include "esp_wifi.h"
 #include "sdr_os.h"
 #include <string.h>
@@ -8,6 +9,15 @@
 static struct live_audio live;
 static TaskHandle_t radio;
 static atomic_bool busy;
+
+// An access point answers losses by slowing down, at worst to 1 Mbit/s. A packet of 600 bytes then takes 5 ms on the air,
+// does not fit between two turns of the headset, and is repeated for seconds. Packets of 290 bytes take half that.
+// TCP connections opened during the call ask the other end for such packets.
+enum { CALL_MTU=290 };
+static uint16_t packets_small(esp_netif_t *net){
+    uint16_t usual=0;
+    return net && esp_netif_get_mtu(net,&usual)==ESP_OK && usual>CALL_MTU && esp_netif_set_mtu(net,CALL_MTU)==ESP_OK?usual:0;
+}
 
 static void radio_task(void *arg){
     (void)arg;
@@ -17,11 +27,14 @@ static void radio_task(void *arg){
         // Wi-Fi's own power saving would let it miss its turns.
         wifi_ps_type_t saving=WIFI_PS_NONE;
         const bool wifi=esp_wifi_get_ps(&saving)==ESP_OK && saving!=WIFI_PS_NONE && esp_wifi_set_ps(WIFI_PS_NONE)==ESP_OK;
+        esp_netif_t *net=esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+        const uint16_t usual=packets_small(net);
         live_drop(&live.play);
         live.end=headset_call(&live);
         atomic_store(&live.talking,false);
         live_drop(&live.play);
         live.last=0;
+        if(usual)esp_netif_set_mtu(net,usual);
         if(wifi)esp_wifi_set_ps(saving);
         atomic_store(&busy,false);
     }

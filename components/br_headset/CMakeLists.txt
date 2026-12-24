@@ -4,7 +4,7 @@ idf_component_register(SRCS "src/headset_call.c" "src/br_headset.c" "src/wifi_ai
                             "${TC}/src/hmac.c" "${TC}/src/sha256.c" "${TC}/src/aes_encrypt.c" "${TC}/src/ccm_mode.c" "${TC}/src/ecc.c" "${TC}/src/ecc_dh.c" "${TC}/src/utils.c"
                        INCLUDE_DIRS "include" "lab"
                        PRIV_INCLUDE_DIRS "src"
-                       PRIV_REQUIRES bootloader_support nvs_flash esp_sdr sdr_os esp_timer bt_br esp_wifi
+                       PRIV_REQUIRES bootloader_support nvs_flash esp_sdr sdr_os esp_timer bt_br esp_wifi esp_netif
                        LDFRAGMENTS linker.lf)
 # A voice frame leaves 3.75 ms for everything.
 set_source_files_properties(src/headset_call.c src/br_cipher.c src/cvsd.c src/msbc.c PROPERTIES COMPILE_OPTIONS "-O2")
