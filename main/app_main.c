@@ -3,6 +3,7 @@
 // authenticated bond. Wi-Fi starts only on wifiprepare.
 #include <string.h>
 #include "esp_heap_caps.h"
+#include "repeat_risk.h"
 #include <stdint.h>
 #include <stdbool.h>
 #include "esp_log.h"
@@ -574,6 +575,8 @@ static int esco_send(struct esco_again *a){
 // copied out of the radio's memory, while the second one is on the air.
 // Times in us from the start of the capture, 16 samples each. If Wi-Fi delays that, it is shorter by as much.
 enum { FAST_FROM=45, FAST_WORDS=6480, FAST_COUNT=FAST_FROM*16+FAST_WORDS, FAST_USUAL=57, FAST_SIDE=8, FAST_DELAY=40, FAST_SLIP=14 };
+static struct repeat_risk risk;
+static bool repeat_all;         // `always`: every frame twice, even while Wi-Fi shares the radio
 static uint32_t fast_words[FAST_WORDS] __attribute__((aligned(16)));
 static struct {
     const uint8_t *ac;
@@ -750,6 +753,8 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     // Where the time went before a transmission that left late, in us after the previous one.
     struct {uint16_t frame,armed,captured,next,ready,begin;} late_at[24];
     bool hear_gap=false;
+    risk_init(&risk);
+    unsigned risk_lost=0,risk_hit=0;
     unsigned esco_n=0,esco_acked=0,esco_nacked=0,again_peak=0,again_first=0;
     static struct esco_again again;
     memset(&again,0,sizeof again);
@@ -1130,8 +1135,10 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         }
         again_ready=false;
         const unsigned again_ticks=esco_trial && !esco_once?esco_again(lm.voice_request[7]):0;
-        const bool want_fast=again_ticks==ESCO_AGAIN_FAST && lm.sco_active && lm.extended_voice && !lm.removing &&
+        const unsigned sent_on=freq-2402;
+        const bool can_fast=again_ticks==ESCO_AGAIN_FAST && lm.sco_active && lm.extended_voice && !lm.removing &&
                              h.type==7 && !ack_slot && !close && stats_sco.received && (pattern || !sco_quiet(&stats_sco));
+        const bool want_fast=can_fast && (repeat_all || !esp_sdr_share_active() || risk_choose(&risk,sent_on));
         if(again_ticks==ESCO_AGAIN && lm.sco_active && !lm.removing && h.type==7 && !ack_slot &&
            sdr_cycles64()+(tx_lead(180)+ESP_SDR_SHARE_GUARD_US+350)*240<at){
             again_clk=(clk+again_ticks)&0xfffffff;
@@ -1325,6 +1332,9 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         bool resent=false;
         if(esco_trial && ev_slot && !lm.removing){
             const bool acked=checked && hdr.lt_addr==VOICE_ADDR && hdr.arqn;
+            const bool known=checked && hdr.lt_addr==VOICE_ADDR;
+            risk_learn(&risk,sent_on,known,known && !acked);
+            if(known && !acked){risk_lost++;risk_hit+=want_fast;}
             esco_n++;esco_acked+=acked;esco_nacked+=checked && hdr.lt_addr==VOICE_ADDR && !hdr.arqn;
             if(!acked && !esco_once && stats_sco.received && lm.voice_request[7]>=ESCO_WINDOW){     // nothing to repeat before the peer opens its audio
                 const uint32_t clk2=(clk+ESCO_AGAIN)&0xfffffff;
@@ -1557,7 +1567,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         fast.want,fast.off,fast.prep_us/fast.prep_n,fast.prep_peak,fast.ends[0],fast.ends[1],fast.ends[2],fast.ends[3],fast.ends[4],
         fast.waits[0],fast.waits[1],fast.waits[2],fast.waits[3],fast.waits[4],
         fast.delays[0],fast.delays[1],fast.delays[2],fast.delays[3],fast.delays[4]);
-    if(fast.sent || fast.unready)P("RAW FAST sent=%u late=%u slow=%u unready=%u copied=%u staged=%u begun=%u\n",fast.sent,fast.late,
+    if(fast.sent || fast.unready)P("RAW FAST covered=%u/%u sent=%u late=%u slow=%u unready=%u copied=%u staged=%u begun=%u\n",risk_hit,risk_lost,fast.sent,fast.late,
         fast.slow,fast.unready,fast.copied,fast.staged,fast.begun);
     if(esco_n)P("RAW ESCO frames=%u acked=%u refused=%u no_answer=%u again=%u too_late=%u ready_peak=%u before_next=%u window=%u shift=%u polls=%u/%u %u/%u %u/%u\n",esco_n,esco_acked,
         esco_nacked,esco_n-esco_acked-esco_nacked,again.sent,again.late,again_peak,again_first,lm.voice_request[7],shift,places.answers[0],places.tries[0],
@@ -1868,6 +1878,7 @@ static bool command(char **w,int n){
     if(n==1 && !strcmp(w[0],"filters") && ready && !used){lpf_trial=true;gain_trial=false;P("RAW filters\n");return true;}
     if(n==1 && !strcmp(w[0],"esco") && ready && !used){esco_trial=true;P("RAW esco\n");return true;}
     if(n==1 && !strcmp(w[0],"short") && ready && !used && esco_trial){esco_window=2;P("RAW short\n");return true;}
+    if(n==1 && !strcmp(w[0],"always") && ready && !used && esco_trial){repeat_all=true;P("RAW always\n");return true;}
     if(n==1 && !strcmp(w[0],"once") && ready && !used && esco_trial){esco_once=true;P("RAW once\n");return true;}
     if(n==1 && !strcmp(w[0],"pattern") && ready && !used){pattern=true;P("RAW pattern\n");return true;}
     if(n==2 && !strcmp(w[0],"minutes") && ready && !used && atoi(w[1])>=1 && atoi(w[1])<=10){

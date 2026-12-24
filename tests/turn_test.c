@@ -1,8 +1,30 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#include "../main/repeat_risk.h"
 #include "wifi_turn.h"
 #include <assert.h>
 #include <stdio.h>
+// Repeats go where the losses are, keep to their share, and stop when nothing is lost.
+static void risk_test(void){
+    struct repeat_risk r;risk_init(&r);
+    unsigned seed=7,sent=0,lost=0,hit=0;
+    for(unsigned i=0;i<20000;i++){
+        seed=seed*1103515245u+12345u;
+        const unsigned channel=(seed>>16)%79;
+        seed=seed*1103515245u+12345u;
+        const bool bad=(seed>>16)%100<(channel<8?50u:1u),yes=risk_choose(&r,channel);
+        if(i>4000){sent+=yes;lost+=bad;hit+=yes && bad;}
+        risk_learn(&r,channel,i%4!=0,bad);
+    }
+    assert(sent>16000/8 && sent<16000/4 && hit*10>lost*6);
+    risk_init(&r);sent=0;
+    for(unsigned i=0;i<4000;i++){sent+=risk_choose(&r,i%79);risk_learn(&r,i%79,true,false);}
+    assert(!sent && !risk_choose(&r,79));
+    risk_init(&r);sent=0;                       // everything lost: still no more than the share
+    for(unsigned i=0;i<4000;i++){sent+=risk_choose(&r,i%79);risk_learn(&r,i%79,true,true);}
+    assert(sent<4000/4);
+}
 int main(void){
+    risk_test();
     struct wifi_turn off={0};
     for(unsigned i=0;i<1000;i++)assert(!turn_due(&off,i,0));
     struct wifi_turn even={.every=64};
