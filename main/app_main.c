@@ -207,8 +207,7 @@ static void rx_report(void){
           rx_count[i].plain,rx_count[i].both,rx_count[i].us/rx_count[i].n,rx_count[i].peak);
     memset(rx_count,0,sizeof rx_count);
 }
-static uint8_t eir_dump[20];
-static unsigned eir_late,eir_missed,eir_unheard,eir_header,eir_types[16],eir_bytes,eir_block;   // why names went unread
+static unsigned eir_late,eir_missed,eir_unheard,eir_header,eir_types[16];   // why names went unread
 static bool eir(uint64_t when,uint8_t seed,const char *wanted) {
     uint8_t bits[400];
     char name[28];
@@ -222,14 +221,6 @@ static bool eir(uint64_t when,uint8_t seed,const char *wanted) {
     bool ok=false;
     bt_decode_header(bits+72,seed,BT_DCI,&h,&ok,NULL);
     if(ok)eir_types[h.type&15]++;
-    if(ok && h.type>=10){
-        uint8_t start[32];
-        eir_bytes=long_eir_start(bits,400,seed,h.type,start,sizeof start);
-        uint8_t info[180];
-        memcpy(eir_dump,start,20);
-        eir_block=0;
-        for(int i=0;i<18;i++)if(bt_fec23_decode(bits+126+15*i,15,info+10*i,NULL))eir_block|=1u<<i;
-    }
     else eir_header++;
     return short_eir_name(bits,sizeof(bits),seed,name,sizeof(name)) && !strcasecmp(name,wanted);
 }
@@ -245,9 +236,8 @@ static void probe(uint32_t wanted_class,const char *wanted) {
     unsigned extended=0,audioHits=0;
     for(unsigned j=0;j<8192 && !(wanted_class?named:verified!=0);j++){
         if((wanted_class || refresh) && j && !(j%1024)){
-            static const int gains[]={30,20,30,10,20,30,40,20};
-            static const int range_gains[]={30,40,30,40,20,40,30,40};
-            gain=(scotest?range_gains:gains)[j/1024];
+            static const int gains[]={30,40,30,40,20,40,30,40};
+            gain=gains[j/1024];
             if(esp_sdr_rx_set_gain(gain)){rc=-24;break;}
         }
         if(esp_sdr_share_active() && j && !(j%48)){
@@ -328,8 +318,7 @@ static void probe(uint32_t wanted_class,const char *wanted) {
     rx_report();
     if(wanted_class){
         P("RAW audio=%u extended=%u name_match=%d\n",audioHits,extended,named);
-        P("RAW EIRDUMP ");for(int i=0;i<20;i++)P("%02x",eir_dump[i]);P(" wanted=%s\n",wanted);
-        P("RAW EIR late=%u missed=%u unheard=%u header=%u bytes=%u bad=%05x types",eir_late,eir_missed,eir_unheard,eir_header,eir_bytes,eir_block);
+        P("RAW EIR late=%u missed=%u unheard=%u header=%u types",eir_late,eir_missed,eir_unheard,eir_header);
         for(unsigned i=0;i<16;i++)if(eir_types[i])P(" %u:%u",i,eir_types[i]);
         P("\n");
     }
