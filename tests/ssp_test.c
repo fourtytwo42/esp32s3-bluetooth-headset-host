@@ -74,6 +74,22 @@ static void sco_trial(void){
         assert(sco_level(&a,&sec,clk,42,bits+126) && a.ack==!(i&1));
     }
     assert(a.received==64 && a.crc_errors==64);
+    // A repeated frame carries the same sound and sequence bit under another clock.
+    a=(struct sco_stats){.ev=true};
+    for(unsigned i=0;i<64;i++){
+        const uint32_t clk=(0xfffff80+i*12)&0xfffffff,again=(clk+ESCO_AGAIN)&0xfffffff;
+        uint8_t first[400],second[400];
+        struct bt_header h2;
+        bool good=false;
+        a.sequence=i;
+        assert(sco_generate(&a,&sec,0x123456,42,clk,&h,first)==382);
+        assert(esco_repeat(&a,&sec,0x123456,42,again,i&2,second)==382 && memcmp(first+72,second+72,310));
+        bt_decode_header(second+72,(again>>1)&63,42,&h2,&good,NULL);
+        assert(good && h2.lt_addr==VOICE_ADDR && h2.type==7 && h2.seqn==(i&1) && h2.arqn==!!(i&2));
+        acl_whiten(first+126,256,clk);acl_whiten(second+126,256,again);
+        assert(br_crypt_payload(sec.key,sec.addr,clk,first+126,256) && br_crypt_payload(sec.key,sec.addr,again,second+126,256));
+        assert(!memcmp(first+126,second+126,256) && bt_crc16_check(second+126,240,second+366,42));
+    }
     a=(struct sco_stats){.ev=true,.short_ev=true};
     for(unsigned i=0;i<640;i++){
         uint32_t clk=i*8;

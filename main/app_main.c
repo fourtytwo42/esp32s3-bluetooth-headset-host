@@ -337,6 +337,7 @@ static bool gain_trial;
 // How often does the headset hear us? It answers a POLL only then, but sends its voice frames
 // regardless. Two voice frames, then a POLL, at three transmit steps up to the cap.
 static bool hear_trial;
+static bool esco_once;          // `once`: acknowledged, but never sent again, for comparison
 static bool esco_trial;         // `esco`: use EV3 frames, which carry a CRC and are acknowledged
 enum { HEAR_STEPS=3 };
 static const uint8_t hear_steps[HEAR_STEPS]={SCO_RF_STEP_MAX,SCO_RF_STEP_MAX-2,SCO_RF_STEP_MAX-4};
@@ -570,6 +571,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     // Where the time went before a transmission that left late, in us after the previous one.
     struct {uint16_t frame,armed,captured,next,ready,begin;} late_at[24];
     bool hear_gap=false;
+    unsigned esco_n=0,esco_acked=0,esco_nacked=0,esco_again=0,esco_missed=0,again_peak=0;
     unsigned late_n=0,pace_n=0,pace_ready=0,pace_next=0,pace_peak=0;     // the same for all voice frames
     uint64_t mark_at=0,mark_armed=0,mark_captured=0,mark_next=0;
     unsigned usual=0,weak_n[10]={0},weak_found[10]={0},weak_clean[10]={0},weak_bits[10]={0};
@@ -692,6 +694,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                             const unsigned at=ev?4:2;       // where the flags and the offset are
                             out=ev?esco_setup(first):sco_setup(first);
                             sco_init=clk>>27?2:0;
+                            if(ev)out.p[7]=ESCO_WINDOW;
                             out.p[at]=sco_init;
                             out.p[at+1]=sco_slot(first,sco_init);
                             if(air_raw())out.p[ev?14:6]=3;   // transparent: the peer hands over the bits as received
@@ -755,6 +758,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                                 if(hv2_trial)out=hv2_setup(clk);
                                 else if(scotest){
                                     sco_init=clk>>27?2:0;
+                                    if(ev)out.p[7]=ESCO_WINDOW;
                                     out.p[ev?4:2]=sco_init;
                                     out.p[ev?5:3]=sco_slot(first,sco_init);
                                 }
@@ -1025,8 +1029,40 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             channel_seen(&channels,freq-2402,checked && hdr.lt_addr==target);
             scan_n++;scan_busy+=channel_heard(&channels,freq-2402,br_magnitude(b.words,480));
         }
-        if(diagnostic)br_measure(&windows[ack_slot?0:ev_poll?1:2],b.words,b.count,hit,sample,checked);
-        if(diagnostic){
+        // The peer acknowledges each EV3 frame. Without that, send it again in the window.
+        bool resent=false;
+        if(esco_trial && ev_slot && !lm.removing){
+            const bool acked=checked && hdr.lt_addr==VOICE_ADDR && hdr.arqn;
+            esco_n++;esco_acked+=acked;esco_nacked+=checked && hdr.lt_addr==VOICE_ADDR && !hdr.arqn;
+            if(!acked && !esco_once){
+                const uint32_t clk2=(clk+ESCO_AGAIN)&0xfffffff;
+                const uint64_t at2=at+ESCO_AGAIN*75000;
+                const uint32_t f2=2402+(adapted?bt_hop_adapted(addr,clk2,map):bt_hop_connection(addr,clk2));
+                struct bt_tx_report t2={0};
+                resent=true;            // staging overwrites the capture
+                const size_t len2=esco_repeat(&stats_sco,sec,c->local.lap,c->local.uap,clk2,checked,bits);
+                if(!len2 || bt_tx_stage(bits,len2,f2,&t2)){rc=-56;break;}
+                const unsigned ready2=(unsigned)((sdr_cycles64()-at)/240);
+                if(ready2>again_peak)again_peak=ready2;
+                const unsigned guard=esp_sdr_share_active()?ESP_SDR_SHARE_GUARD_US:0;
+                int rc2=-ETIME;
+                if(sdr_cycles64()+(tx_lead(180)-70+guard)*240<at2){
+                    while(sdr_cycles64()+(tx_lead(180)+guard)*240<at2){}
+                    esp_sdr_share_take();
+                    while(sdr_cycles64()+tx_lead(180)*240<at2){}
+                    rc2=bt_tx_send((uint32_t)at2,f2,&t2);
+                    esp_sdr_share_give();
+                }
+                if(!rc2){
+                    esco_again++;
+                    if(t2.watchdog_fired || t2.session_over_limit){rc=-57;break;}
+                }else if(rc2==-ETIME)esco_missed++;
+                else{rc=-58;break;}
+            }
+        }
+        if(diagnostic && !resent)br_measure(&windows[ack_slot?0:ev_poll?1:2],b.words,b.count,hit,sample,checked);
+        if(resent && adapted)channel_seen(&channels,freq-2402,false);
+        if(diagnostic && !resent){
             struct sco_event event={
             .tick=tick,.sample=sample,.channel=freq-2402,.slot=(clk>>1)%6,
             .kind=(ack_slot || ev_poll)?SCO_EV_POLL:SCO_EV_VOICE,
@@ -1226,6 +1262,8 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         }
         P("RAW HEAR step=%u polls=%u answers=%u frames=%u replies=%u\n",hear_steps[i],sum[0],sum[1],sum[2],sum[3]);
     }
+    if(esco_n)P("RAW ESCO frames=%u acked=%u refused=%u no_answer=%u again=%u too_late=%u ready_peak=%u\n",esco_n,esco_acked,
+        esco_nacked,esco_n-esco_acked-esco_nacked,esco_again,esco_missed,again_peak);
     if(pace_n)P("RAW PACE n=%u processed_us=%u ready_us=%u ready_peak=%u\n",pace_n,pace_next/pace_n,pace_ready/pace_n,pace_peak);
     P("RAW late_tx=%u entry=%u begun=%u in_sound=%u polls_in_sound=%u slowest_begin_us=%u tx_step=%u\n",
       late_tx,late_entry,late_begin,late_sound,polls_in_sound,slowest_begin,lm.power);
@@ -1507,6 +1545,7 @@ static bool command(char **w,int n){
     }
     if(n==1 && !strcmp(w[0],"filters") && ready && !used){lpf_trial=true;gain_trial=false;P("RAW filters\n");return true;}
     if(n==1 && !strcmp(w[0],"esco") && ready && !used){esco_trial=true;P("RAW esco\n");return true;}
+    if(n==1 && !strcmp(w[0],"once") && ready && !used && esco_trial){esco_once=true;P("RAW once\n");return true;}
     if(n==1 && !strcmp(w[0],"hear") && ready && !used){hear_trial=true;P("RAW hear\n");return true;}
     if(n==1 && !strcmp(w[0],"fixgain") && ready && !used){gain_fixed=true;P("RAW fixgain\n");return true;}
     if(n==1 && !strcmp(w[0],"gains") && ready && !used){gain_trial=true;lpf_trial=false;P("RAW gains\n");return true;}

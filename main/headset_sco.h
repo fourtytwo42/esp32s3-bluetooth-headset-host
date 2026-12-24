@@ -60,6 +60,7 @@ struct sco_stats {
     bool ev,ack,short_ev,hv2;
     unsigned fec_bad,fec_fixed;
     unsigned crc_errors,sequence;
+    uint8_t last[30];           // the outgoing EV3 frame, in case the peer missed it
     // Two-way check: frame clock since the first inbound HV3, block levels only.
     bool talk,mix,air;
     unsigned air_frames,air_clean,air_bits,air_filler;   // compared, perfect, wrong bits, no pattern at all
@@ -117,6 +118,7 @@ static inline size_t sco_generate(struct sco_stats *a,const struct acl_security 
     uint8_t octets[30];
     if(a->air)air_frame(a->sent,octets);
     else cvsd_encode(&a->tx,pcm,octets,samples);
+    if(a->ev)memcpy(a->last,octets,30);
     for(unsigned i=0;i<samples*8;i++)bits[126+i]=(octets[i/8]>>(i%8))&1;
     unsigned width=samples*8+(a->ev?16:0);
     if(a->ev)bt_crc16(bits+126,samples*8,uap,bits+126+samples*8);
@@ -131,6 +133,20 @@ static inline size_t sco_generate(struct sco_stats *a,const struct acl_security 
     a->ack=false;
     a->sent++;
     return 126+width;
+}
+// The last EV3 frame once more, in the retransmission window. The same sequence bit and sound,
+// but whitened and encrypted for the clock of its new slot.
+enum { ESCO_WINDOW=4, ESCO_AGAIN=8 };       // slots after the reserved pair, ticks after the first try
+static inline size_t esco_repeat(const struct sco_stats *a,const struct acl_security *sec,uint32_t lap,uint8_t uap,
+                                 uint32_t clk,bool ack,uint8_t *bits){
+    if(sec->phase!=ENC_VERIFIED || !a->ev || a->short_ev)return 0;
+    struct bt_header h={.type=7,.lt_addr=VOICE_ADDR,.flow=1,.arqn=ack,.seqn=a->sequence&1};
+    if(bt_encode_packet(lap,uap,(clk>>1)&63,&h,NULL,0,NULL,0,bits)!=126)return 0;
+    for(unsigned i=0;i<240;i++)bits[126+i]=(a->last[i/8]>>(i%8))&1;
+    bt_crc16(bits+126,240,uap,bits+366);
+    if(!br_crypt_payload(sec->key,sec->addr,clk,bits+126,256))return 0;
+    acl_whiten(bits+126,256,clk);
+    return 382;
 }
 // Decode one incoming frame of a call, and any that were skipped before it.
 static inline void sco_decode(struct sco_stats *a,const struct sco_sound *in){
