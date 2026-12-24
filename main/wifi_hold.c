@@ -79,6 +79,27 @@ void wifi_hold_read(struct hold_counts *o){
     total[0]=total[1]=0;
 }
 
+static struct rate_counts rates;
+static uint8_t self[6];
+static void on_frame(void *buffer,wifi_promiscuous_pkt_type_t type){
+    const wifi_promiscuous_pkt_t *p=buffer;
+    if(type!=WIFI_PKT_DATA || memcmp(p->payload+4,self,6))return;
+    rates.frames++;rates.repeats+=p->payload[1]>>3&1;
+    if(p->rx_ctrl.sig_mode){rates.ht[p->rx_ctrl.mcs&7]++;return;}
+    // Legacy rate codes: 0 to 7 are 802.11b, 8 to 15 are 48, 24, 12, 6, 54, 36, 18 and 9 Mbit/s.
+    const unsigned r=p->rx_ctrl.rate;
+    if(!r)rates.slow++;
+    else if(r<8)rates.old++;
+    else if(r==10 || r==11 || r==15)rates.low++;
+    else rates.high++;
+}
+bool wifi_rates_start(void){
+    const wifi_promiscuous_filter_t only={.filter_mask=WIFI_PROMIS_FILTER_MASK_DATA};
+    return esp_read_mac(self,ESP_MAC_WIFI_STA)==ESP_OK && esp_wifi_set_promiscuous_filter(&only)==ESP_OK &&
+           esp_wifi_set_promiscuous_rx_cb(on_frame)==ESP_OK && esp_wifi_set_promiscuous(true)==ESP_OK;
+}
+void wifi_rates_read(struct rate_counts *o){*o=rates;memset(&rates,0,sizeof rates);}
+
 enum { STREAM_MS=5, STREAM_MAX=4096 };
 static struct stream_counts stream;
 static struct sockaddr_in source;

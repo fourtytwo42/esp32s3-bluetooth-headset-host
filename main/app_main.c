@@ -205,6 +205,11 @@ static void hold_report(const char *name){
     P("RAW HOLD %s stream=%u/%u twice=%u held=%u latest_ms=%u release=%u/%u us=%u/%u hold=%u/%u us=%u/%u refused=%u\n",
       name,s.received,s.expected,s.twice,s.while_held,s.latest,h.sent[0],h.failed[0],h.mean[0],h.longest[0],
       h.sent[1],h.failed[1],h.mean[1],h.longest[1],h.refused);
+    struct rate_counts r;
+    wifi_rates_read(&r);
+    P("RAW RATES frames=%u repeats=%u 1M=%u 2-11M=%u 6-12M=%u 18-54M=%u ht",r.frames,r.repeats,r.slow,r.old,r.low,r.high);
+    for(int i=0;i<8;i++)P(" %u",r.ht[i]);
+    P("\n");
 }
 // Does the access point keep frames when asked, and does that save them from Bluetooth?
 static void hold_trial(const char *host){
@@ -213,7 +218,7 @@ static void hold_trial(const char *host){
     static const unsigned leads[]={0,0,0,500,0,500,0,300,0,700};
     uint8_t a[6],own[68];
     struct stream_counts s;
-    if(esp_read_mac(a,ESP_MAC_BT)!=ESP_OK || !wifi_hold_start(wifi_link_home()))return;
+    if(esp_read_mac(a,ESP_MAC_BT)!=ESP_OK || !wifi_hold_start(wifi_link_home()) || !wifi_rates_start())return;
     bt_id_packet((a[3]<<16)|(a[4]<<8)|a[5],own);    // our own address. Nobody answers it.
     for(unsigned mode=0;mode<10;mode++){
         struct hold_counts none;
@@ -221,6 +226,8 @@ static void hold_trial(const char *host){
         wifi_hold_say(false);
         sdr_sleep_ms(200);
         wifi_hold_read(&none);
+        struct rate_counts before;
+        wifi_rates_read(&before);
         wifi_stream_start(host,MS);
         uint64_t at=sdr_cycles64()+5000*240;
         for(unsigned slot=0;wifi_stream_read(&s),!s.done;slot++,at+=PERIOD*240){

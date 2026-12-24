@@ -72,7 +72,10 @@ def stream(port):
             begin = time.monotonic()
             for i in range(min(struct.unpack_from("<I", ask, 4)[0], 4096)):
                 time.sleep(max(0, begin + i * 0.005 - time.monotonic()))
-                s.sendto(struct.pack("<I", i) + bytes(156), who)
+                try:
+                    s.sendto(struct.pack("<I", i) + bytes(156), who)
+                except OSError as e:            # the board did not answer an address request
+                    print("stream", i, e, flush=True)
 
 
 threading.Thread(target=stream, args=(int(sys.argv[1]) if len(sys.argv) > 1 else 5201,), daemon=True).start()

@@ -11,6 +11,11 @@ void wifi_hold_say(bool hold);
 bool wifi_held(void);
 struct hold_counts { unsigned refused,sent[2],failed[2],mean[2],longest[2]; };     // 0 release, 1 hold. Times in us
 void wifi_hold_read(struct hold_counts *out);
+// Data frames the access point sent to us: how many at 1, 2 to 11, 6 to 12, 18 to 54 Mbit/s and at each HT
+// rate, and how many of all were repeats.
+struct rate_counts { unsigned slow,old,low,high,ht[8],repeats,frames; };
+bool wifi_rates_start(void);
+void wifi_rates_read(struct rate_counts *out);
 // Numbered datagrams from tools/wifi_peer.py, 5 ms apart. Nothing is sent back, so each loss shows.
 struct stream_counts { unsigned expected,received,twice,while_held,latest; bool done; };
 void wifi_stream_start(const char *host,unsigned ms);
