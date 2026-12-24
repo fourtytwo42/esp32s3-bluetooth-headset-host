@@ -1125,7 +1125,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         again_ready=false;
         const unsigned again_ticks=esco_trial && !esco_once?esco_again(lm.voice_request[7]):0;
         const bool want_fast=again_ticks==ESCO_AGAIN_FAST && fast.copy && lm.sco_active && lm.extended_voice && !lm.removing &&
-                             h.type==7 && !ack_slot && !close && !sco_quiet(&stats_sco);
+                             h.type==7 && !ack_slot && !close && stats_sco.received && (pattern || !sco_quiet(&stats_sco));
         if((again_ticks==ESCO_AGAIN || want_fast) && lm.sco_active && !lm.removing && h.type==7 && !ack_slot &&
            sdr_cycles64()+(tx_lead(180)+ESP_SDR_SHARE_GUARD_US+350)*240<at){
             again_clk=(clk+again_ticks)&0xfffffff;
