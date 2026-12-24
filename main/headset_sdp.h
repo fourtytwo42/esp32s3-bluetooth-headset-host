@@ -21,6 +21,8 @@ struct sdp_client {
     struct rf_link rf;
     bool assistant,local_call;
     bool echo;
+    uint8_t list[256],parts;                // a service answer that came in pieces
+    uint16_t listed;
     uint8_t early[12];                      // a connection request to answer once started
 };
 bool rf_local_event(struct sdp_client *c,bool end);

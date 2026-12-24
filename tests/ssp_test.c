@@ -223,6 +223,23 @@ static void sdp_trial(void){
         assert(sdp_receive(&d,2,desc,i) && !d.service);
         assert(sdp_receive(&d,1,desc+i,sizeof(desc)-i) && d.service==7);
     }
+    // The same answer in pieces of at most nine bytes, each asked for with the peer's own marker.
+    {
+        struct sdp_client d=c;
+        for(unsigned at=0,part=1;at<21;at+=9,part++){
+            const unsigned size=21-at<9?21-at:9,mark=at+9<21?3:0;
+            uint8_t piece[32]={8+size+mark,0,0x40,0,7,0,part,0,3+size+mark,0,size};
+            memcpy(piece+11,desc+11+at,size);
+            piece[11+size]=mark;
+            if(mark)memset(piece+12+size,0xa0+part,mark);
+            const unsigned n=12+size+mark;
+            assert(!d.service && sdp_receive(&d,2,piece,n));
+            if(!mark)break;
+            assert(sdp_next(&d,&p)==2 && p.n==17 && p.p[4]==6 && p.p[6]==part+1 && p.p[8]==16);
+            assert(sdp_next(&d,&p)==1 && p.n==8 && p.p[4]==3 && p.p[5]==0xa0+part && p.p[7]==0xa0+part);
+        }
+        assert(d.service==7 && d.listed==21);
+    }
     desc[31]=31;
     assert(!sdp_receive(&c,1,desc,10));
     assert(sdp_receive(&c,2,desc,11) && !sdp_receive(&c,1,desc+11,sizeof desc-11));
@@ -337,6 +354,21 @@ static void link_replay(void){
         lm_rx(&v,&vh,reply.p,16);
         assert(v.step==LM_ACCEPTED && !v.sco_pending && v.voice_refused==2);      // so try SCO next
         assert(lm_request(&v,data)==5 && !memcmp(data,(uint8_t[]){254,2,127,12,0x20},5));
+        // Things we don't offer are declined. Unknown and security messages still end the link.
+        static const uint8_t wanted[][3]={{46,46<<1,1},{23,23<<1,2},{19,19<<1,1},{43,(43<<1)|1,2}};
+        for(unsigned i=0;i<4;i++){
+            lm_start(&v,false,1);
+            v.step=LM_ACCEPTED;v.security.phase=ENC_VERIFIED;v.delivered=true;vh.seqn=0;
+            lm_rx(&v,&vh,wanted[i]+1,2);
+            assert(v.step==LM_ACCEPTED && v.ack && v.declined==1 && v.length==3 &&
+                   v.queued[0]==(8|(wanted[i][1]&1)) && v.queued[1]==wanted[i][0] && v.queued[2]==0x1a);
+        }
+        for(unsigned i=0;i<2;i++){
+            lm_start(&v,false,1);
+            v.step=LM_ACCEPTED;v.security.phase=ENC_VERIFIED;v.delivered=true;
+            lm_rx(&v,&vh,i?(uint8_t[]){254,23}:(uint8_t[]){72,0},2);
+            assert(i?v.step==LM_STOP:v.ack && !v.length && v.delivered && v.step==LM_ACCEPTED);
+        }
         // A refusal is not the end of the connection until the fourth one.
         lm_start(&v,false,1);
         v.step=LM_ACCEPTED;v.security.phase=ENC_VERIFIED;v.extended_voice=true;

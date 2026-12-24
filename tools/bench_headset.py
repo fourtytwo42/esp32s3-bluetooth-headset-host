@@ -116,7 +116,10 @@ class Headset:
 
     # Service discovery: one record with the RFCOMM channel, however it is asked.
     def on_sdp(self):
-        q = self.sdp.recv(1024)
+        try:
+            q = self.sdp.recv(1024)
+        except OSError:
+            q = b''
         if not q:
             self.sdp = None
             return
@@ -221,7 +224,9 @@ class Headset:
         """True when the connection has ended."""
         p = self.hci.s.recv(1100)
         code, d, p = p[1], p[3:], self.p
-        if code == 0x31:
+        if code == 0x0F and d[0]:
+            self.note('command refused', hex(struct.unpack_from('<H', d, 2)[0]), 'reason', d[0])
+        elif code == 0x31:
             self.hci.send(1, 0x2B, d[:6] + bytes([3, 0, 4]))       # no buttons, general bonding
         elif code == 0x33:
             self.hci.send(1, 0x2C, d[:6])
@@ -248,6 +253,7 @@ class Headset:
             except BlockingIOError:
                 pass
             address = d[3:9]
+            self.hci.send(2, 0x0D, struct.pack('<HH', self.link, 5))        # allow role switch and sniff
             if p['sniff_after']:
                 self.later(p['sniff_after'], lambda: (self.note('asking for sniff'), self.hci.send(
                     2, 3, struct.pack('<HHHHH', self.link, 0x320, 0x190, 4, 1))))

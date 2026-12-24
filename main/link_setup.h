@@ -26,7 +26,8 @@ struct lm_setup {
     uint8_t max_slots;
     uint8_t power,power_min,power_max;  // transmit steps. Equal limits mean fixed power.
     uint8_t user_llid;
-    uint8_t ext_issue;
+    uint8_t ext_issue,declined_last;
+    unsigned declined;
 #ifdef BRLAB_SSP_TRIAL
     uint8_t last_ssp,io_mode,auth,failed_at;
     bool final_ack,raw_voice;      // raw_voice: offer transparent SCO data
@@ -92,6 +93,20 @@ static inline void voice_refuse(struct lm_setup *l,uint8_t reason){
     if(l->voice_refused>=VOICE_REFUSALS)l->step=LM_STOP;
 }
 #endif
+// Requests this link has no use for: 1 needs an answer, 2 only an acknowledgement, 0 is neither.
+// Security messages are never among them.
+static inline unsigned lm_optional(const uint8_t *p,size_t n){
+    if(p[0]>=254){
+        if(n<2)return 0;
+        if(p[1]==17)return 2;                               // channel classification
+        return p[1]==12 || p[1]==21 || p[1]==33;            // eSCO, sniff subrating, power control
+    }
+    switch(p[0]>>1){
+    case 35:case 36:case 52:return 2;                       // rate preferences, slot offset
+    case 19:case 21:case 23:case 25:case 42:case 43:case 46:case 47:case 53:case 54:return 1;
+    default:return 0;
+    }
+}
 static inline void lm_rx(struct lm_setup *l,const struct bt_header *h,
                          const uint8_t *p,size_t n) {
     if(l->step>=LM_STOP || h->lt_addr!=1)return;
@@ -245,6 +260,19 @@ static inline void lm_rx(struct lm_setup *l,const struct bt_header *h,
         if(s->phase==SSP_CONFIRM)pairing_start_dh();
         lm_queue(l,&out);
 #endif
+    }else if(l->step==LM_ACCEPTED && l->delivered && lm_optional(p,n)){
+        // Role switch, hold, sniff, park, quality of service and the like. The peer may ask, and
+        // carries on without. Only say no, or just acknowledge what needs no answer.
+        l->declined++;
+        l->declined_last=p[0]>=254?128|p[1]:p[0]>>1;
+        if(lm_optional(p,n)==1){
+            if(p[0]>=254){
+                const uint8_t no[5]={254|(p[0]&1),2,127,p[1],0x1a};
+                memcpy(l->queued,no,5);l->length=5;
+            }else{
+                l->queued[0]=8|(p[0]&1);l->queued[1]=p[0]>>1;l->queued[2]=0x1a;l->length=3;
+            }
+        }else silent=true;
     }else{
         // Most messages wait until ours is acknowledged. Without an answer the peer sends them again.
         if(!l->delivered && (p[0]>>1)!=7)return;

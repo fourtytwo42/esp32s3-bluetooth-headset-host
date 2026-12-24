@@ -193,10 +193,26 @@ static bool sequence(const uint8_t **cursor,const uint8_t *end,const uint8_t **l
     *cursor=p;*limit=p+n;
     return true;
 }
+static const uint8_t request[]={6,0,1,0,13,0x35,3,0x19,0x11,0x1e,2,0,0x35,3,9,0,4,0};
 static bool descriptors(struct sdp_client *c,const uint8_t *p,size_t n){
-    if(n<10 || p[0]!=7 || be(p+1)!=1 || be(p+3)!=n-5 || be(p+5)!=n-8 || p[n-1])return false;
-    const uint8_t *end=p+n-1,*list,*record,*protocols,*stop;
-    p+=7;
+    if(n<8 || p[0]!=7 || be(p+1)!=1u+c->parts || be(p+3)!=n-5)return false;
+    const unsigned size=be(p+5);
+    if(size>n-8)return false;
+    const uint8_t *more=p+7+size;
+    if(more[0]>16 || n!=8u+size+more[0] || size>sizeof c->list-c->listed)return false;
+    memcpy(c->list+c->listed,p+7,size);
+    c->listed+=size;
+    if(more[0]){
+        // The peer sends long answers in pieces. Return its own marker to get the next one.
+        uint8_t next[34];
+        if(!size || ++c->parts>64)return false;
+        memcpy(next,request,17);
+        next[2]=1+c->parts;next[4]=13+more[0];
+        memcpy(next+17,more,1+more[0]);
+        return send_frame(c,c->cid,next,18+more[0]);
+    }
+    p=c->list;
+    const uint8_t *end=p+c->listed,*list,*record,*protocols,*stop;
     if(!sequence(&p,end,&list) || list!=end || !sequence(&p,list,&record) ||
        record-p<3 || *p!=9 || be(p+1)!=4)return false;
     p+=3;
@@ -234,7 +250,6 @@ static bool complete(struct sdp_client *c,unsigned cid,const uint8_t *p,size_t n
         n-=len+4;p+=len+4;
     }
     if(c->local_ok && c->remote_ok && !c->queried){
-        static const uint8_t request[]={6,0,1,0,13,0x35,3,0x19,0x11,0x1e,2,0,0x35,3,9,0,4,0};
         c->queried=true;
         return send_frame(c,c->cid,request,sizeof request);
     }

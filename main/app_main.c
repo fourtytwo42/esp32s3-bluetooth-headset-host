@@ -50,7 +50,7 @@ static unsigned discovery_level;
 // It can still ask for less, down to SCO_RF_STEP_MIN.
 enum { SCO_RF_STEP_MIN=3, SCO_RF_STEP_MAX=BT_TX_MAX_POWER_STEP };
 static int sco_step=SCO_RF_STEP_MAX;
-static int expected_step(void){return scotest?sco_step:0;}
+static int expected_step(void){return scotest || persist?sco_step:0;}
 static bool select_sco_power(void){
     return !bt_tx_set_power(expected_step()) && bt_tx_get_power()==expected_step();
 }
@@ -536,7 +536,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     lm.raw_voice=air_raw();
     lm.power=expected_step();
     lm.power_min=lm.power_max=lm.power;
-    if(scotest){lm.power_min=SCO_RF_STEP_MIN;lm.power_max=SCO_RF_STEP_MAX;}
+    if(scotest || persist){lm.power_min=SCO_RF_STEP_MIN;lm.power_max=SCO_RF_STEP_MAX;}
     struct { uint16_t frame; uint8_t step; } steps[24];      // when a headset moved the power
     unsigned step_n=0;
     struct ssp *s=pairing_session();
@@ -925,7 +925,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         }
         if(air && lm.sco_active && !ack_slot && !close)lm.power=air_fixed?air_fixed:air_step(stats_sco.sent);
         if(hear_trial && lm.sco_active && !close)lm.power=hear_steps[stats_sco.sent/64%HEAR_STEPS];
-        if(scotest && lm.power!=sco_step){
+        if((scotest || persist) && lm.power!=sco_step){
             if(!air && step_n<24){steps[step_n].frame=stats_sco.sent;steps[step_n++].step=lm.power;}
             sco_step=lm.power;
             if(!select_sco_power()){rc=-50;break;}
@@ -1444,6 +1444,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     P("RAW SCO negotiate=%d cvsd=%d selecting=%d selected=%d\n",sd.rf.ag.negotiate,sd.rf.ag.cvsd,sd.rf.ag.selecting,sd.rf.ag.selected);
     P("RAW SCO echo=%d passive=%u/%u/%u voice=%u/%u/%u\n",sd.echo,listen_hits[0],listen_hits[1],listen_hits[2],listen_voice[0],listen_voice[1],listen_voice[2]);
     P("RAW SCO polls=%u/%u header_errors=%u acl_ack=%u data=%u removed=%u wait=%u\n",ev_poll_rx,ev_polls,ev_bad,acl_acks,post_data,lm.removed,remove_wait);
+    P("RAW DECLINED %u last=%u\n",lm.declined,lm.declined_last);
     P("RAW VOICE refused=%u reason=%02x extended=%d\n",lm.voice_refused,lm.voice_reason,lm.extended_voice);
     P("RAW SCO hf=%x bvra=%d extended=%u offer=%u window=%u/%u counters=%u crc_errors=%u acl=%u/%u\n",sd.rf.ag.hf_features,announced,lm.extended_voice,lm.voice_offer,lm.voice_window,lm.voice_request[7],lm.voice_counters,stats_sco.crc_errors,acl_returns,acl_checks);
     P("RAW SCO start=%u pre=%u ack=%u types",voice_start,pre_voice,voice_ack);
@@ -1729,8 +1730,8 @@ static bool command(char **w,int n){
         voice=calltest=scotest=max_trial || long_trial || !strcmp(w[0],"repairtone");
         if(!select_sco_power())return false;
         used=true;
-        for(unsigned i=0;i<SEARCHES && !paged;i++){
-            gain=30;
+        for(unsigned i=0;i<SEARCHES && !linked;i++){
+            paged=false;observed=0;gain=30;
             if(i && esp_sdr_rx_set_gain(gain))break;
             probe(cod,w[2]);
         }
