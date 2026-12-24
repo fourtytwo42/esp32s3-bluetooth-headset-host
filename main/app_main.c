@@ -577,6 +577,9 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     enum {AGAIN_LOG=400};
     static uint16_t again_log[AGAIN_LOG];   // frames sent twice, to compare with what the peer received
     unsigned again_frame=0;
+    static uint8_t again_bits[400];         // the repeat, prepared while waiting to send the first
+    uint32_t again_clk=0;
+    bool again_ready=false;
     unsigned late_n=0,pace_n=0,pace_ready=0,pace_next=0,pace_peak=0;     // the same for all voice frames
     uint64_t mark_at=0,mark_armed=0,mark_captured=0,mark_next=0;
     unsigned usual=0,weak_n[10]={0},weak_found[10]={0},weak_clean[10]={0},weak_bits[10]={0};
@@ -924,6 +927,12 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             pace_n++;pace_ready+=ready;pace_next+=(unsigned)((mark_next-mark_at)/240);
             if(ready>pace_peak && ready<3750)pace_peak=ready;
         }
+        again_ready=false;
+        if(esco_trial && !esco_once && lm.sco_active && !lm.removing && h.type==7 && !ack_slot &&
+           sdr_cycles64()+(tx_lead(180)+ESP_SDR_SHARE_GUARD_US+350)*240<at){
+            again_clk=(clk+ESCO_AGAIN)&0xfffffff;
+            again_ready=esco_repeat(&stats_sco,sec,c->local.lap,c->local.uap,again_clk,true,again_bits)!=0;
+        }
         // Already past the start time here means the previous exchange ran long.
         bool entry_late=sdr_cycles64()+(tx_lead(180)+(esp_sdr_share_active() && !holding?ESP_SDR_SHARE_GUARD_US:0))*240>at;
         if(esp_sdr_share_active() && !holding){
@@ -1069,8 +1078,10 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                 const uint32_t f2=2402+(adapted?bt_hop_adapted(addr,clk2,map):bt_hop_connection(addr,clk2));
                 struct bt_tx_report t2={0};
                 resent=true;            // staging overwrites the capture
-                const size_t len2=esco_repeat(&stats_sco,sec,c->local.lap,c->local.uap,clk2,checked,bits);
-                if(!len2 || bt_tx_stage(bits,len2,f2,&t2)){rc=-56;break;}
+                const size_t len2=again_ready && again_clk==clk2?
+                    esco_repeat_ack(&stats_sco,c->local.lap,c->local.uap,clk2,checked,again_bits):
+                    esco_repeat(&stats_sco,sec,c->local.lap,c->local.uap,clk2,checked,again_bits);
+                if(!len2 || bt_tx_stage(again_bits,len2,f2,&t2)){rc=-56;break;}
                 const unsigned ready2=(unsigned)((sdr_cycles64()-at)/240);
                 if(ready2>again_peak)again_peak=ready2;
                 // Take the radio now: its guard time passes while the next frame is prepared.

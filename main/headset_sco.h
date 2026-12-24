@@ -137,11 +137,15 @@ static inline size_t sco_generate(struct sco_stats *a,const struct acl_security 
 // The last EV3 frame once more, in the retransmission window. The same sequence bit and sound,
 // but whitened and encrypted for the clock of its new slot.
 enum { ESCO_WINDOW=4, ESCO_AGAIN=8 };       // slots after the reserved pair, ticks after the first try
+// The payload can be prepared before the peer answers. This sets the acknowledgement afterwards.
+static inline size_t esco_repeat_ack(const struct sco_stats *a,uint32_t lap,uint8_t uap,uint32_t clk,bool ack,uint8_t *bits){
+    struct bt_header h={.type=7,.lt_addr=VOICE_ADDR,.flow=1,.arqn=ack,.seqn=a->sequence&1};
+    return bt_encode_packet(lap,uap,(clk>>1)&63,&h,NULL,0,NULL,0,bits)==126?382:0;
+}
 static inline size_t esco_repeat(const struct sco_stats *a,const struct acl_security *sec,uint32_t lap,uint8_t uap,
                                  uint32_t clk,bool ack,uint8_t *bits){
     if(sec->phase!=ENC_VERIFIED || !a->ev || a->short_ev)return 0;
-    struct bt_header h={.type=7,.lt_addr=VOICE_ADDR,.flow=1,.arqn=ack,.seqn=a->sequence&1};
-    if(bt_encode_packet(lap,uap,(clk>>1)&63,&h,NULL,0,NULL,0,bits)!=126)return 0;
+    if(!esco_repeat_ack(a,lap,uap,clk,ack,bits))return 0;
     for(unsigned i=0;i<240;i++)bits[126+i]=(a->last[i/8]>>(i%8))&1;
     bt_crc16(bits+126,240,uap,bits+366);
     if(!br_crypt_payload(sec->key,sec->addr,clk,bits+126,256))return 0;

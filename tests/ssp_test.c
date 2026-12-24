@@ -83,7 +83,8 @@ static void sco_trial(void){
         bool good=false;
         a.sequence=i;
         assert(sco_generate(&a,&sec,0x123456,42,clk,&h,first)==382);
-        assert(esco_repeat(&a,&sec,0x123456,42,again,i&2,second)==382 && memcmp(first+72,second+72,310));
+        assert(esco_repeat(&a,&sec,0x123456,42,again,!(i&2),second)==382);
+        assert(esco_repeat_ack(&a,0x123456,42,again,i&2,second)==382 && memcmp(first+72,second+72,310));
         bt_decode_header(second+72,(again>>1)&63,42,&h2,&good,NULL);
         assert(good && h2.lt_addr==VOICE_ADDR && h2.type==7 && h2.seqn==(i&1) && h2.arqn==!!(i&2));
         acl_whiten(first+126,256,clk);acl_whiten(second+126,256,again);

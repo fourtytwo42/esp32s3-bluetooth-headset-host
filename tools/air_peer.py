@@ -21,7 +21,7 @@ import collections, fcntl, json, select, socket, struct, sys, time
 
 STEPS = (3, 6, 8, 10, 12)
 BYTES, REPLY = 30, 0x5A
-BLUETOOTH, VOICE, PKT_STATUS = 274, 11, 16
+BLUETOOTH, DEFER, VOICE, PKT_STATUS = 274, 7, 11, 16
 
 
 def frame(index):
@@ -99,6 +99,18 @@ class Adapter:
         raise SystemExit(f'command {op:04x}: no answer')
 
 
+def prime(voice, fill):
+    left, end = 4, time.time() + 0.5
+    while left:
+        try:
+            voice.send(bytes([fill]) * 60)
+            left -= 1
+        except OSError:                               # the kernel has yet to see its own event
+            if time.time() > end:
+                raise
+            time.sleep(0.002)
+
+
 def main():
     quiet = sys.argv[-1] == 'quiet'                   # stop listening for others once connected
     if quiet:
@@ -127,6 +139,9 @@ def main():
     sco = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_SEQPACKET, socket.BTPROTO_SCO)
     sco.setsockopt(BLUETOOTH, VOICE, setting)
     sco.bind(b'00:00:00:00:00:00')
+    if not pcm:
+        # Accept by hand: the kernel then asks for retransmission, and for a wide enough window.
+        sco.setsockopt(BLUETOOTH, DEFER, struct.pack('<I', 1))
     sco.listen(1)
     hci.setup(3, 0x1A, b'\x03' if sparse else b'\x02')      # connectable, and discoverable if asked
     print('ready', flush=True)
@@ -160,14 +175,17 @@ def main():
                 flags['send_failed'] += 1
         if sco in ready:
             voice = sco.accept()[0]
+            if not pcm:
+                voice.setsockopt(BLUETOOTH, VOICE, setting)
+                voice.recv(1)                         # accepts the link, returns nothing
             voice.setblocking(False)
             try:
                 voice.setsockopt(BLUETOOTH, PKT_STATUS, struct.pack('<I', 1))
             except OSError:
                 note('no packet status here')
             note('voice socket open')
-            for _ in range(4):
-                voice.send(bytes([0 if pcm else REPLY]) * 60)
+            if pcm:
+                prime(voice, 0)
         if voice and time.time() - asked > 0.08:
             asked = time.time()
             hci.send(5, 5, struct.pack('<H', link))       # read RSSI
@@ -202,6 +220,8 @@ def main():
         elif code == 0x2C:
             if quiet:
                 hci.send(3, 0x1A, b'\x00')
+            if voice and not pcm and not d[0]:
+                prime(voice, REPLY)
             note('voice', d[0], 'type', d[9], 'interval', d[10], 'window', d[11], 'rx', struct.unpack_from('<H', d, 12)[0], 'air', d[16])
         elif code == 0x05 and d[3] == 0x16:
             note('closed by this computer')
