@@ -251,6 +251,9 @@ The bench adapter's clock can jump by 20.48 s when it is reset. Use `keep` with 
 A T10 took 17.4 s to connect with its clock unknown. It had answered after 9.8 s, but that
 attempt did not lead to a connection. The next call, after a restart of the board, was answered after 0.10 s.
 
+Such an answer now aims the pages that follow. With the first answer dropped on purpose (`lostfirst`), the bench peer
+answered again after 1.29 s in 6 of 7 calls and after 2.57 s in the other. The T10 had taken 7.6 s.
+
 ## Limits
 
 - Plan for a voice stream, not bulk transfers. Pause large downloads during a
