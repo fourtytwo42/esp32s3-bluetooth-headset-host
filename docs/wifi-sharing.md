@@ -247,7 +247,9 @@ After 2.7 s without an answer Wi-Fi gets half of the radio, in turns of about 22
 | Nobody there, 3 searches of 40 s | all 10 replies complete. One needed 3.0 s of buffer, the others up to 1.5 s |
 
 The bench adapter's clock can jump by 20.48 s when it is reset. Use `keep` with `tools/bench_headset.py` for these tests.
-This has not been tried on a real headset yet.
+
+A T10 took 17.4 s to connect with its clock unknown. It had answered after 9.8 s, but that
+attempt did not lead to a connection. The next call, after a restart of the board, was answered after 0.10 s.
 
 ## Limits
 
