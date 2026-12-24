@@ -62,10 +62,20 @@ static inline bool br_page_rest(uint32_t elapsed,unsigned on,unsigned period){
 }
 // Paging without a clock is a search too: 1024 turns of 1.25 ms fill 1.28 s, and each 1.28 s covers other frequencies.
 static inline unsigned br_page_step(uint32_t elapsed){return ((elapsed>>2)+(elapsed>>12)*10)&31;}
-// A remembered clock gets the first two windows of a peer to itself, then every other turn. The turns between search
-// as if nothing were known.
-enum { BR_RECALL_ONLY=2*4096+512 };
-static inline bool br_recall_turn(uint32_t elapsed){return elapsed<BR_RECALL_ONLY || !(elapsed>>2&1);}
+// A remembered clock gets every other turn for the first windows of a peer. The turns between, and all later ones,
+// search as if nothing were known.
+enum { BR_RECALL_FOR=4*4096+512 };
+static inline bool br_recall_turn(uint32_t elapsed){return elapsed<BR_RECALL_FOR && !(elapsed>>2&1);}
+// A peer that listens on channel x has 'x' in bits 16 to 12 of its clock. That corrects an estimate, or gives a first
+// one that is at most 0.64 s off. Then the channel next to the expected one is the worst case.
+static inline uint32_t br_clock_heard(uint32_t estimate,bool known,unsigned x){
+    enum { STEP=4096, ALL=32*STEP, EDGE=256 };
+    const uint32_t from=x*STEP;
+    const uint32_t in=(estimate-from)&(ALL-1);          // how far into its 1.28 s
+    if(!known || (in>=2*STEP && in<ALL-STEP))return from+STEP/2;
+    if(in<STEP)return estimate&(ALL-1);
+    return in<2*STEP?from+STEP-EDGE:from+EDGE;
+}
 // With one ID per slot pair, half a train per 10 ms. Swap the halves every 2.56 s, so that a
 // window that missed its frequency gets the other half when the same train comes round.
 static inline unsigned br_page_half(uint32_t elapsed){return ((elapsed>>5)^(elapsed>>13))&1;}

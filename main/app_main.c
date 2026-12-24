@@ -66,8 +66,10 @@ static uint64_t observed;
 static uint64_t wanted_peer;    // the address a search looks for
 static bool linked;             // the last page reached a connection
 // The peer's clock against the access point's, from an earlier call.
-static bool clock_recalled,clock_heard;static uint32_t page_answer;static unsigned page_k;
-static uint32_t clock_base,clock_diff;
+static bool clock_recalled,clock_heard;
+static uint32_t page_answer;           // when the peer last answered a page, and on which of its 32 channels
+static unsigned page_x;
+static uint32_t clock_base;
 static unsigned pace_on,pace_period;     // `pace`: ticks of paging in each period, once the first windows have passed
 static bool page_map;           // record the answers to 15 s of paging, and never connect
 static struct {uint32_t tick;uint8_t channel,level;} answers[128];
@@ -853,7 +855,6 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         // fail, sample all three return phases without transmitting.
         if(lm.sco_active && !done){
             if(!voice_start)voice_start=k;
-            if(stats_sco.received>=400 && !lm.removing && !sd.pending)lm_ask_clock(&lm);
             if(!esco_trial)shift=long_trial && !talk_trial?sco_sweep(stats_sco.sent):0;
             else shift=esco_shift;
             // Use a single POLL to ACK SCO setup before the first HV3.
@@ -1797,7 +1798,6 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     ssp_clear(&rx_iq,sizeof rx_iq);
     wifi_mark(1);
     if(turn_hold)wifi_hold_default(false);
-    clock_heard=lm.clock_known;clock_diff=lm.clock_offset;
     print_trace(anchor);
     for(unsigned i=0;i<late_n;i++)P("RAW LATE frame=%u armed=%u captured=%u next=%u ready=%u begin=%u\n",late_at[i].frame,
         late_at[i].armed,late_at[i].captured,late_at[i].next,late_at[i].ready,late_at[i].begin);
@@ -2010,7 +2010,7 @@ static void connect_trial(void) {
         enum br_state state=c.state;
         bool page=state==BR_PAGE;
         if(page && esp_sdr_share_active()){
-            if(pace_on && c.elapsed>=BR_RECALL_ONLY?br_page_rest(c.elapsed,pace_on,pace_period):br_page_pause(c.elapsed)){
+            if(pace_on && c.elapsed>=BR_RECALL_FOR?br_page_rest(c.elapsed,pace_on,pace_period):br_page_pause(c.elapsed)){
                 esp_sdr_share_give();
                 while(sdr_cycles64()<start+(uint64_t)c.elapsed*75000){}
                 br_finish(&c,false,NULL);
@@ -2074,10 +2074,6 @@ static void connect_trial(void) {
             br_finish(&c,true,NULL);
             continue;
         }
-        if(good && page){
-            page_answer=c.elapsed;
-            page_k=c.focus && br_recall_turn(c.elapsed)?99:c.focus?((c.elapsed>>3)+(c.elapsed>>12)*10)&31:br_page_step(c.elapsed);
-        }
         if(good && (page || state==BR_FHS) && answer_n<24){
             answers[answer_n].tick=c.elapsed;answers[answer_n].channel=plan.tx[half];
             answers[answer_n++].level=state==BR_FHS;            // 1: answered our FHS
@@ -2091,7 +2087,7 @@ static void connect_trial(void) {
             if(ok && h.type==BT_TYPE_NULL){response.length=126;nulls++;}
         }
         if(br_finish(&c,true,good?&response:NULL)){
-            if(page)first++;
+            if(page){first++;page_answer=response.tick-2-half;page_x=(c.frozen-1)&31;}
             else if(state==BR_FHS)second++;
             else replies++;
         }
@@ -2110,14 +2106,13 @@ static void connect_trial(void) {
     P("RAW CLOCK peer=%u offset=%u waited_ms=%u aimed=%d recalled=%d\n",(unsigned)(audio.clk27_2<<2),(unsigned)c.offset,
       fresh?(unsigned)((start-observed)/240000):0,aimed,recall);
     answer_n=0;
+    clock_heard=first && c.response_ok;
     if(!rc && c.state==BR_NEEDS_SECURITY && c.response_ok)cadence(&c,start,my_id);
     if(clock_heard && wifi_link_clock(&home)){
-        const uint32_t ours=c.start+(uint32_t)((sdr_cycles64()-start)/75000);
-        const uint32_t base=((((ours>>2)+clock_diff)<<2)-home)&0x1ffff;
-        // Its clock when it answered: it moves to the next channel every 4096.
-        const uint32_t then=(((c.start+page_answer)>>2)+clock_diff)<<2&0x1ffff;
-        P("RAW PEER answered k=%u phase_ms=%u paged_k=%u home=%u offset=%u\n",(unsigned)(then>>12&31),(unsigned)((then&4095)*5/16),page_k,(unsigned)home,(unsigned)clock_diff);
-        P("RAW PEER clock=%u off=%d saved=%d\n",(unsigned)base,clock_recalled?(int)((base-clock_base+0x10000)&0x1ffff)-0x10000:0,clock_save(base));
+        const uint32_t then=home-((uint32_t)((sdr_cycles64()-start)/75000)-page_answer);
+        const uint32_t base=(br_clock_heard(c.start+page_answer+c.offset,recall,page_x)-then)&0x1ffff;
+        P("RAW PEER clock=%u off=%d channel=%u after_ms=%u saved=%d\n",(unsigned)base,recall?(int)((base-clock_base+0x10000)&0x1ffff)-0x10000:0,
+          page_x,(unsigned)(page_answer*5/16),clock_save(base));
     }
     P("RAW setup_us=%u missed=%d min_lead_us=%d nulls=%u types=%x requests=%u acked=%d\n",
       setup,missed,min_lead,nulls,types,requests,c.request_acked);

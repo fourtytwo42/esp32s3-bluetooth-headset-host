@@ -114,14 +114,6 @@ static void setup_tests(void) {
     b[0]=6;b[1]=51;
     lm_rx(&m,&h,b,2);
     assert(m.step==LM_ACCEPTED && m.ack);
-    // The clock is asked for once. The answer needs no reply.
-    lm_ask_clock(&m);
-    assert(lm_request(&m,b)==1 && b[0]==10);
-    h.seqn=1;b[0]=12;b[1]=0x34;b[2]=0x92;
-    lm_rx(&m,&h,b,3);
-    assert(m.clock_known && m.clock_offset==0x1234 && m.step==LM_ACCEPTED && m.ack && m.delivered && !lm_request(&m,b));
-    lm_ask_clock(&m);
-    assert(!lm_request(&m,b));
     puts("BR extended features, host accept, rejection and duplicate tests passed");
 }
 static void failures(void) {
@@ -288,21 +280,24 @@ static void called(void) {
 }
 // A page to a peer whose clock is remembered. Right, or useless because the peer was restarted since.
 static void recalled(void) {
+    assert(br_clock_heard(0,false,7)==7*4096+2048 && br_clock_heard(7*4096+99,true,7)==7*4096+99);
+    assert(br_clock_heard(6*4096+4000,true,7)==7*4096+256 && br_clock_heard(8*4096+9,true,7)==8*4096-256);
+    assert(br_clock_heard(31*4096,true,0)==256 && br_clock_heard(5,true,31)==32*4096-256 && br_clock_heard(20*4096,true,7)==7*4096+2048);
     static const unsigned share[][2]={{212,276},{136,276},{68,140},{92,276}};
     struct bt_fhs local={.lap=0x140883,.uap=0x15},peer={.lap=0x233445,.uap=0x41,.sr=1};
     const uint32_t a=((peer.uap&15u)<<24)|peer.lap;
     for(unsigned s=0;s<4;s++)for(int wrong=0;wrong<2;wrong++){
         unsigned worst=0,n=0,lost=0;
         double sum=0;
-        for(unsigned from=0;from<4096;from+=133)for(unsigned k=wrong?2:0;k<(wrong?31u:2u);k++,n++){
+        for(unsigned from=0;from<4096;from+=133)for(unsigned k=wrong?2:0;k<(wrong?31u:3u);k++,n++){
             struct br_central c;
             struct br_round r;
-            const uint32_t clock=(20+k)*4096+77;
+            const uint32_t clock=((wrong?20+k:19+k)&31)*4096+77;      // right: at most one channel off
             assert(br_page(&c,&local,&peer,0,20*4096+77,48000));
             c.focus=c.blind=true;
             bool heard=false;
             while(!heard && c.elapsed<95000){
-                const bool rest=c.elapsed>=BR_RECALL_ONLY?br_page_rest(c.elapsed,share[s][0],share[s][1]):br_page_pause(c.elapsed);
+                const bool rest=c.elapsed>=BR_RECALL_FOR?br_page_rest(c.elapsed,share[s][0],share[s][1]):br_page_pause(c.elapsed);
                 if(!rest && (c.elapsed+4096-from)%4096<36){
                     assert(br_plan(&c,&r));
                     // The peer keeps one frequency for a whole window.

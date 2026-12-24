@@ -29,8 +29,6 @@ struct lm_setup {
     uint8_t power,power_min,power_max;  // transmit steps. Equal limits mean fixed power.
     uint8_t user_llid;
     uint8_t ext_issue,declined_last;
-    bool clock_asked,clock_known;
-    uint16_t clock_offset;      // bits 16 to 2 of the peer's clock, less ours
     unsigned declined;
 #ifdef BRLAB_SSP_TRIAL
     uint8_t last_ssp,io_mode,auth,failed_at;
@@ -60,13 +58,6 @@ static inline bool lm_post_setup(struct lm_setup *l) {
     return false;
 }
 #endif
-// Core Vol 2 Part C 4.3.1. With the peer's clock the next call knows which channel it listens on.
-static inline void lm_ask_clock(struct lm_setup *l){
-    if(l->clock_asked || !l->delivered || l->length)return;
-    l->clock_asked=true;
-    l->queued[0]=5<<1;l->length=1;
-    l->delivered=false;
-}
 static inline void lm_start(struct lm_setup *l,bool extended,unsigned last) {
     *l=(struct lm_setup){.step=extended?LM_EXT1:LM_CONNECT,.ack=1,.last=last&1};
 }
@@ -161,11 +152,6 @@ static inline void lm_rx(struct lm_setup *l,const struct bt_header *h,
         l->step=(l->step==LM_EXT1 && p[3]>=2)?LM_EXT2:LM_CONNECT;
     }else if(l->delivered && l->step==LM_CONNECT && n==2 && p[0]==6 && p[1]==51){
         l->step=LM_ACCEPTED;
-    }else if(l->delivered && l->clock_asked && !l->clock_known && n==3 && p[0]==6<<1){
-        l->clock_offset=(p[1]|p[2]<<8)&0x7fff;
-        l->clock_known=silent=true;
-    }else if(l->delivered && l->clock_asked && !l->clock_known && n==3 && p[0]==4<<1 && p[1]==5){
-        silent=true;                                    // it would rather not say
     }else if(l->delivered && n==2 && (p[0]>>1)==45 &&
              (p[1]==1 || p[1]==3 || p[1]==5)){
         // Remain single-slot even when the peer allows longer traffic.
