@@ -596,6 +596,7 @@ static struct repeat_risk risk;
 struct wide_next { const struct sco_stats *stats; const struct acl_security *sec; uint32_t clk; uint8_t uap,*bits; bool ready; };
 // A first reply without a header, still to be read from the samples in rx_iq. There is time for that while the
 // second packet is on the air.
+enum { REDO_NEEDS=570 };        // us from the decision to the start of the second exchange
 struct wide_look { struct wide_wait *to; const uint8_t *key; int match; uint8_t uap; bool due; };
 static void wide_read_late(void *arg);
 static void wide_prepare(void *arg){ struct wide_next *n=arg; n->ready=wide_repeat(n->stats,n->sec,n->uap,n->clk,n->bits); }
@@ -1396,7 +1397,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         bool checked=false;
         unsigned sample=0;
         struct br_read read={0};
-        bool hit=false,blind=false,wide_read=false,summed=false;
+        bool hit=false,blind=false,wide_read=false,summed=false,refused=false;
         if(diagnostic && h.type==voice_type && armed>at+625*240){
             // Too late for the access code, but the sound starts 126 us after it.
             too_late++;
@@ -1432,7 +1433,11 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                     struct bt_header vh;
                     bool sure=false;
                     bt_decode_header(reply+72,((clk+2)>>1)&63,c->local.uap,&vh,&sure,NULL);
-                    if(wide && sure && vh.type==voice_type){
+                    // Refused: the second exchange is certain, so read this reply while it is on the air.
+                    refused=wide && sure && vh.lt_addr==VOICE_ADDR && vh.type==voice_type && !vh.arqn && can_redo && second.ready &&
+                            sdr_cycles64()+REDO_NEEDS*240<at+WIDE_AGAIN*75000;
+                    if(refused){look.match=read.match;look.due=true;}
+                    else if(wide && sure && vh.type==voice_type){
                         struct edr_read e={0};
                         const uint64_t from2=sdr_cycles64();
                         wide_read=edr_rx(&wide_filter,&rx_iq,WIDE_SAMPLES,read.match,wide_in,WIDE_BITS,wide_doubt,&e);
@@ -1469,7 +1474,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                 rx_count[RX_SETUP].filtered+=good;rx_count[RX_SETUP].both+=plain && good;
             }
         }
-        if(wide && ev_slot && stats_sco.received && reply_at && !wide_read){
+        if(wide && ev_slot && stats_sco.received && reply_at && !wide_read && !refused){
             // Without a header, or too late for one: the sound comes 131 us later, and has its own check.
             look.due=summed;
             if(!summed){
@@ -1527,7 +1532,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         }
         if(wide && ev_slot){
             const bool known=checked && hdr.lt_addr==VOICE_ADDR;
-            if(checked)look.due=false;              // a header, but no sound for us
+            if(checked && !refused)look.due=false;  // a header, but no sound for us
             bool any=wide_read,good=false;
             if(redo){
                 wide_log.rescued+=wide_first.good;
@@ -1546,7 +1551,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             }else{
                 const bool idle=known && hdr.type==BT_TYPE_NULL;          // it had nothing to say
                 redo_ready=second.ready;
-                const bool hurry=can_redo && redo_ready && sdr_cycles64()+500*240<at+WIDE_AGAIN*75000;
+                const bool hurry=can_redo && redo_ready && (refused || sdr_cycles64()+REDO_NEEDS*240<at+WIDE_AGAIN*75000);
                 if(any)good=wide_open(wide_key,c->local.uap,wide_in);
                 else if(look.due && !hurry){
                     look.due=false;
@@ -1555,7 +1560,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                 }
                 wide_log.good+=good && known;wide_log.rescued+=good && !known;
                 redo_due=can_redo && redo_ready && (!known || !hdr.arqn || (!good && !idle));
-                if(redo_due && !look.due && sdr_cycles64()+470*240>at+WIDE_AGAIN*75000){redo_due=false;wide_log.slow++;}
+                if(redo_due && !look.due && sdr_cycles64()+REDO_NEEDS*240>at+WIDE_AGAIN*75000){redo_due=false;wide_log.slow++;}
                 if(look.due && !redo_due){          // cannot happen while a missing header asks for a repeat
                     look.due=false;
                 }
