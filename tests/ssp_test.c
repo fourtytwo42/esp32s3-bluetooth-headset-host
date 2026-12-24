@@ -118,7 +118,7 @@ static void sco_trial(void){
         control=true;assert(wide_wait(10,&control,false)==2 && !control);
         control=false;assert(wide_wait(7,&control,true)==11 && control);
         struct sco_stats out={.ev=true,.talk=true,.air=true,.ack=true},in={.ev=true,.talk=true,.air=true,.sent=2};
-        uint8_t head[126],wide[WIDE_BITS],doubt[WIDE_BYTES+2]={0},octets[30];
+        uint8_t mask[WIDE_BITS],head[126],wide[WIDE_BITS],doubt[WIDE_BYTES+2]={0},octets[30];
         assert(wide_generate(&out,&sec,0x123456,42,24,&h,head,wide) && out.sent==2 && !out.ack && h.type==6 && h.arqn);
         acl_whiten(wide,WIDE_BITS,24);
         assert(br_crypt_payload(sec.key,sec.addr,24,wide,WIDE_BITS) && bt_crc16_check(wide,480,wide+480,42));
@@ -133,7 +133,7 @@ static void sco_trial(void){
             acl_whiten(wide,WIDE_BITS,26);
             if(pass==1){wide[250]^=1;doubt[31]=4;}
             in.ack=false;
-            const bool good=pass<2 && wide_open(&sec,26,42,wide);
+            const bool good=pass<2 && wide_mask(&sec,26,mask) && wide_open(mask,42,wide);
             assert(good==!pass);
             wide_deliver(&in,pass<2?wide:NULL,doubt,good,pass<2);
             assert(in.ack==!pass);
@@ -141,10 +141,10 @@ static void sco_trial(void){
         }
         // The second exchange carries the same sound and sequence bit under another clock.
         uint8_t again[WIDE_BITS],plain[WIDE_BITS];
-        assert(wide_repeat(&out,&sec,42,36,again) && wide_repeat_head(&out,0x123456,42,36,false,&h,head));
+        assert(wide_repeat(&out,&sec,42,32,again) && wide_repeat_head(&out,0x123456,42,32,false,&h,head));
         assert(h.type==6 && !h.arqn && h.seqn==(out.sequence&1) && out.sent==2);
         memcpy(plain,again,sizeof plain);
-        assert(wide_open(&sec,36,42,plain) && !wide_open(&sec,24,42,again));
+        assert(wide_mask(&sec,32,mask) && wide_open(mask,42,plain) && wide_mask(&sec,24,mask) && !wide_open(mask,42,again));
         for(unsigned frame=0;frame<2;frame++){
             air_frame(frame,octets);
             for(unsigned i=0;i<240;i++)assert(plain[240*frame+i]==((octets[i/8]>>(i%8))&1));

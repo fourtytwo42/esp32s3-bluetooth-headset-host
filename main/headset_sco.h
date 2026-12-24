@@ -42,9 +42,9 @@ static inline unsigned hv2_delay(uint32_t previous,unsigned anchor,bool control)
 }
 // 2-EV3: two frames of sound in one packet at 2 Mbit/s, every 12 slots.
 enum { WIDE_SLOTS=12, WIDE_BYTES=60, WIDE_BITS=WIDE_BYTES*8+16, WIDE_TYPE=6 };
-// A retransmission window of 6 slots holds a second exchange halfway to the next packet. That leaves time to
-// check both directions first, and for Wi-Fi in between.
-enum { WIDE_WINDOW=6, WIDE_AGAIN=12 };
+// The second exchange starts 2.5 ms after the first, in the last slots of a window of 4. A bench peer agreed to
+// 6 slots, and then never listened to the last two.
+enum { WIDE_AGAIN=8 };
 static inline unsigned wide_slot(uint32_t clock,unsigned init){
     return (((clock^((init&2u)<<26))&0xfffffff)>>1)%WIDE_SLOTS;
 }
@@ -344,11 +344,17 @@ static inline bool sco_partial(struct sco_stats *a,const struct acl_security *se
     ssp_clear(octets,sizeof octets);
     return true;
 }
-// Decrypts a payload in place. True if it is undamaged.
-static inline bool wide_open(const struct acl_security *sec,uint32_t clk,uint8_t uap,uint8_t *bits){
+// What a payload of this slot is combined with, worked out before it arrives.
+static inline bool wide_mask(const struct acl_security *sec,uint32_t clk,uint8_t mask[WIDE_BITS]){
+    memset(mask,0,WIDE_BITS);
     if(sec->phase!=ENC_VERIFIED)return false;
-    acl_whiten(bits,WIDE_BITS,clk);
-    return br_crypt_payload(sec->key,sec->addr,clk,bits,WIDE_BITS) && bt_crc16_check(bits,WIDE_BYTES*8,bits+WIDE_BYTES*8,uap);
+    acl_whiten(mask,WIDE_BITS,clk);
+    return br_crypt_payload(sec->key,sec->addr,clk,mask,WIDE_BITS);
+}
+// Decrypts a payload in place. True if it is undamaged.
+static inline bool wide_open(const uint8_t mask[WIDE_BITS],uint8_t uap,uint8_t *bits){
+    for(unsigned i=0;i<WIDE_BITS;i++)bits[i]^=mask[i];
+    return bt_crc16_check(bits,WIDE_BYTES*8,bits+WIDE_BYTES*8,uap);
 }
 // Both frames of an opened packet, or of one that never came: then bits is NULL. doubt has a count for every byte.
 // sure: its header was read. Otherwise the peer may have sent nothing, and only the CRC can vouch for much.

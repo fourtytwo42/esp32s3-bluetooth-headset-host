@@ -368,3 +368,51 @@ bt_edr_sum_pie:
 .Ledrend:
 	retw.n
 	.size	bt_edr_sum_pie, . - bt_edr_sum_pie
+
+/* void edr_pack_pie(const int32_t *in, int16_t *out, unsigned blocks);
+ * The low halves of 8 words per block. Both on 16-byte boundaries. */
+	.section .iram1.edr_pack_pie, "ax"
+	.align 4
+	.global edr_pack_pie
+	.type edr_pack_pie, @function
+edr_pack_pie:
+	entry	a1, 32
+	loopnez	a4, .Lpackend
+	ee.vld.128.ip	q0, a2, 16
+	ee.vld.128.ip	q1, a2, 16
+	ee.vunzip.16	q0, q1
+	ee.vst.128.ip	q0, a3, 16
+.Lpackend:
+	retw.n
+	.size	edr_pack_pie, . - edr_pack_pie
+
+/* void edr_fir_pie(const int16_t *i, const int16_t *q, const int16_t *taps, int32_t out[2]);
+ * out = sum over 24 of x*taps, shifted right by 8. taps on a 16-byte boundary, i and q anywhere. */
+	.section .iram1.edr_fir_pie, "ax"
+	.align 4
+	.global edr_fir_pie
+	.type edr_fir_pie, @function
+edr_fir_pie:
+	entry	a1, 32
+	movi.n	a6, 8
+	ee.vld.128.ip	q4, a4, 16
+	ee.vld.128.ip	q5, a4, 16
+	ee.vld.128.ip	q6, a4, 16
+	.irp	from, a2, a3
+	ee.zero.accx
+	ee.ld.128.usar.ip	q0, \from, 16
+	ee.vld.128.ip	q1, \from, 16
+	ee.vld.128.ip	q2, \from, 16
+	ee.vld.128.ip	q3, \from, 16
+	ee.src.q	q0, q0, q1
+	ee.src.q	q1, q1, q2
+	ee.src.q	q2, q2, q3
+	ee.vmulas.s16.accx	q0, q4
+	ee.vmulas.s16.accx	q1, q5
+	ee.vmulas.s16.accx	q2, q6
+	ee.srs.accx	a7, a6, 0
+	s32i.n	a7, a5, 0
+	addi.n	a5, a5, 4
+	.endr
+	retw.n
+	.size	edr_fir_pie, . - edr_fir_pie
