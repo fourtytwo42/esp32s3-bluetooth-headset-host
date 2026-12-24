@@ -6,10 +6,11 @@ It can be found and paired, answers service discovery, runs the headset side of 
 Hands-Free Profile and takes a voice link. A profile gives it the habits of one kind of
 device. Everything it sees goes to a JSON file. Use a test link key only: it ends up there.
 
-  bench_headset.py <profile> <seconds> <output.json> [link key in hex, or none] [keep]
+  bench_headset.py <profile> <seconds> <output.json> [link key in hex, or none] [keep] [sound]
   bench_headset.py list
 
 With 'keep' the adapter is not reset, so its clock runs on from one call to the next, as a headset's does.
+With 'sound' every profile decodes ordinary sound, as 'tones' does, instead of taking the bits as they are.
 """
 import base64, collections, json, math, select, signal, socket, struct, sys, time
 from air_peer import BYTES, Adapter, match
@@ -123,6 +124,8 @@ def beeps(stream):
 class Headset:
     def __init__(self, profile, seconds, key):
         self.p = dict(BASE, **PROFILES[profile])
+        if 'sound' in sys.argv[5:]:
+            self.p['air'] = 0x60
         self.profile, self.seconds, self.key = profile, seconds, key
         self.t0, self.events, self.lines = time.time(), [], []
         self.stream, self.sent, self.spoken = bytearray(), 0, 0

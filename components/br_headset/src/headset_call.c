@@ -1861,8 +1861,10 @@ static void connect_trial(void) {
     if(clock_heard && wifi_air_clock(&home)){
         const uint32_t then=home-((uint32_t)((sdr_cycles64()-start)/75000)-page_answer);
         const uint32_t base=(c.start+page_answer+c.offset-then)&0x1ffff;
+        const bool saved=clock_save(base);
         P("RAW PEER clock=%u off=%d channel=%u after_ms=%u saved=%d\n",(unsigned)base,recall?(int)((base-clock_base+0x10000)&0x1ffff)-0x10000:0,
-          page_x,(unsigned)(page_answer*5/16),clock_save(base));
+          page_x,(unsigned)(page_answer*5/16),saved);
+        if(live)clock_base=base;
     }
     P("RAW setup_us=%u missed=%d min_lead_us=%d nulls=%u types=%x requests=%u acked=%d\n",
       setup,missed,min_lead,nulls,types,requests,c.request_acked);
@@ -1894,20 +1896,23 @@ int headset_call(struct live_audio *l){
     }
     live=l;
     l->end=BR_HEADSET_END_SILENT;
-    linked=clock_recalled=clock_heard=false;
+    static uint64_t last;               // whose clock is in clock_base. The one in flash is for after a restart.
+    const uint64_t peer=bond_address();
+    clock_recalled=peer==last;
+    linked=clock_heard=false;
     observed=0;answer_n=0;page_answer=0;page_x=0;
     gain=30;sco_step=SCO_RF_STEP_MAX;
     memset(&fast,0,sizeof fast);
     esco_trial=true;
     wide_trial=!bt_tx_edr_init(WIDE_TABLE,BT_TX_EDR_WORDS);        // the last call wiped it
     if(wide_trial)edr_init(&wide_filter);
-    const uint64_t peer=bond_address();
     audio=(struct bt_fhs){.nap=peer>>32,.uap=peer>>24,.lap=peer&0xffffff,.sr=1};
     paged=true;
     if(select_sco_power())connect_trial();
     else l->end=BR_HEADSET_END_RADIO;
     if(l->end==BR_HEADSET_END_SILENT)l->end=stopped()?BR_HEADSET_END_US:linked?BR_HEADSET_END_REFUSED:l->end;
     esp_sdr_share_give();
+    if(clock_heard && mhz)last=peer;
     pairing_end();
     live=NULL;
     return l->end;
