@@ -290,6 +290,11 @@ static void print_trace(unsigned anchor){
 // Wi-Fi on the other core sometimes delays transmit setup. Start earlier then.
 static unsigned tx_lead(unsigned alone){ return alone+(esp_sdr_share_active()?200:0); }
 // Setup ran past the start time and nothing went out. The transmitter is off again.
+// What the radio did last, before a call ends because of it.
+static void fault(const char *what,const struct bt_tx_report *t){
+    ESP_LOGW("br_headset","%s: begin=%d fire=%d end=%d watchdog=%d long=%d session=%u us air=%u us step=%d",what,t->rc_begin,t->rc_fire,
+             t->rc_end,t->watchdog_fired,t->session_over_limit,(unsigned)t->session_us,(unsigned)(t->air_cycles/240),(int)t->power_step);
+}
 static bool tx_skipped(int rc,const struct bt_tx_report *t){
     return rc==-ETIME && t->rc_fire==-ETIME && !t->rc_end && !t->watchdog_fired &&
            !t->session_over_limit && t->t_front_off>=t->t_front_on;
@@ -999,7 +1004,10 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         REDO(5);
         const bool wide_now=wide && h.type==WIDE_TYPE && h.lt_addr==VOICE_ADDR;
         if(!len || (wide_now?bt_tx_stage_edr(bits,redo?wide_twice:wide_out,WIDE_BITS,2402+channel,&t):bt_tx_stage(bits,len,2402+channel,&t)) ||
-           t.power_step!=expected_step() || t.air_cycles>(wide_now?410:400)*240){rc=-50;break;}
+           t.power_step!=expected_step() || t.air_cycles>(wide_now?410:400)*240){
+            fault("stage",&t);
+            rc=-50;break;
+        }
         const bool can_redo=wide_now && !redo && !esco_once && !lm.removing && stats_sco.received && lm.voice_request[7]>=ESCO_WINDOW;
         if(wide_now && !redo)wide_mask(sec,(clk+2)&0xfffffff,wide_key);
         if(wide_now)wide_log.stage_us+=(unsigned)((t.t_stage_done-t.t_stage_start)/240);
@@ -1062,6 +1070,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         // A slow finish only spoils the reply slot. The RF limit stays 3 ms.
         if(rc || t.watchdog_fired || t.session_over_limit || !t.t_front_off ||
            t.t_front_off<t.t_front_on || (t.session_us>630 && !esp_sdr_share_active())){
+            fault("send",&t);
             P("RAW stop rc=%d begin=%d fire=%d end=%d wd=%d session=%u\n",
               rc,t.rc_begin,t.rc_fire,t.rc_end,t.watchdog_fired,(unsigned)t.session_us);
             rc=-52;break;
@@ -1129,8 +1138,8 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                 if(begun>fast.begun)fast.begun=begun;
                 if(!r)fast.sent++;
                 else if(r==-ETIME && (!t2.t_begin_start || tx_skipped(r,&t2)))fast.late++;
-                else{rc=-58;break;}
-                if(t2.watchdog_fired || t2.session_over_limit){rc=-57;break;}
+                else{fault("repeat",&t2);rc=-58;break;}
+                if(t2.watchdog_fired || t2.session_over_limit){fault("repeat",&t2);rc=-57;break;}
             }else fast.slow++;
         }
         if(slide)radio_kept=true;          // too little time for Wi-Fi before the next frame
@@ -1541,6 +1550,9 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     sound_stop(&stats_sco);
     if(live){
         atomic_store(&live->talking,false);
+        if(rc)ESP_LOGW("br_headset","radio error %d in exchange %u",rc,sent);
+        ESP_LOGI("br_headset","of %u exchanges: %u sent too late, %u heard too late, %u heard late. Longest %u us, longest start %u us",
+                 sent,late_tx,too_late,delayed,worst,slowest_begin);
         live->end=rc?BR_HEADSET_END_RADIO:stopped()?BR_HEADSET_END_US:lost?BR_HEADSET_END_LOST:
             stats_sco.received?BR_HEADSET_END_PEER:BR_HEADSET_END_REFUSED;
     }
