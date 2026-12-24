@@ -1,13 +1,13 @@
 # br_headset: a two-way voice call with a Bluetooth Classic headset. See include/br_headset.h.
 set(TC "$ENV{IDF_PATH}/components/bt/common/tinycrypt")
-idf_component_register(SRCS "src/headset_call.c" "src/br_headset.c" "src/wifi_air.c" "src/code_lock.c" "src/central.c" "src/pairing_check.c" "src/ssp.c" "src/br_auth.c" "src/br_cipher.c" "src/headset_sdp.c" "src/headset_rf.c" "src/hfp_ag.c" "src/cvsd.c" "src/bond_store.c"
+idf_component_register(SRCS "src/headset_call.c" "src/br_headset.c" "src/wifi_air.c" "src/code_lock.c" "src/central.c" "src/pairing_check.c" "src/ssp.c" "src/br_auth.c" "src/br_cipher.c" "src/headset_sdp.c" "src/headset_rf.c" "src/hfp_ag.c" "src/cvsd.c" "src/msbc.c" "src/bond_store.c"
                             "${TC}/src/hmac.c" "${TC}/src/sha256.c" "${TC}/src/aes_encrypt.c" "${TC}/src/ccm_mode.c" "${TC}/src/ecc.c" "${TC}/src/ecc_dh.c" "${TC}/src/utils.c"
                        INCLUDE_DIRS "include" "lab"
                        PRIV_INCLUDE_DIRS "src"
                        PRIV_REQUIRES bootloader_support nvs_flash esp_sdr sdr_os esp_timer bt_br esp_wifi
                        LDFRAGMENTS linker.lf)
 # A voice frame leaves 3.75 ms for everything.
-set_source_files_properties(src/headset_call.c src/br_cipher.c src/cvsd.c PROPERTIES COMPILE_OPTIONS "-O2")
+set_source_files_properties(src/headset_call.c src/br_cipher.c src/cvsd.c src/msbc.c PROPERTIES COMPILE_OPTIONS "-O2")
 
 target_include_directories(${COMPONENT_LIB} PRIVATE "${TC}/include" "${TC}/port")
 target_compile_definitions(${COMPONENT_LIB} PRIVATE uECC_SUPPORTS_secp192r1=1 BRLAB_SSP_TRIAL=1)

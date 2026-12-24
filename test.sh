@@ -20,6 +20,8 @@ bb=components/bt_br/src
 "$work/hfp"
 "${CC:-cc}" "${flags[@]}" -D_GNU_SOURCE tests/edr_test.c "$bb"/{bt_bb,bt_gfsk}.c -lm -o "$work/hfp"
 "$work/hfp"
+"${CC:-cc}" "${flags[@]}" -D_GNU_SOURCE components/br_headset/src/msbc.c tests/msbc_test.c -lm -o "$work/hfp"
+"$work/hfp"
 "${CC:-cc}" "${flags[@]}" tests/turn_test.c -o "$work/hfp"
 "$work/hfp"
 "${CC:-cc}" "${flags[@]}" tests/live_test.c -o "$work/hfp"
