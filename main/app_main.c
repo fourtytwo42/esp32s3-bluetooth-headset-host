@@ -439,6 +439,7 @@ static bool gain_trial;
 // How often does the headset hear us? It answers a POLL only then, but sends its voice frames
 // regardless. Two voice frames, then a POLL, at three transmit steps up to the cap.
 static bool hear_trial;
+static unsigned esco_shift;      // `shift 2`: leave the agreed slot on purpose, to see what that does
 static bool esco_once;          // `once`: acknowledged, but never sent again, for comparison
 static uint8_t esco_window=ESCO_WINDOW;    // slots to ask for
 static bool esco_trial;         // `esco`: use EV3 frames, which carry a CRC and are acknowledged
@@ -838,7 +839,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         if(lm.sco_active && !done){
             if(!voice_start)voice_start=k;
             if(!esco_trial)shift=long_trial && !talk_trial?sco_sweep(stats_sco.sent):0;
-            else if(!air && !lm.removing && !esco_acked && !esco_nacked)shift=esco_sweep(stats_sco.sent);
+            else shift=esco_shift;
             // Use a single POLL to ACK SCO setup before the first HV3.
             // The separate eSCO diagnostic still probes return phases.
             unsigned pos=k-voice_start;
@@ -2133,6 +2134,9 @@ static bool command(char **w,int n){
         return true;
     }
     if(n==1 && !strcmp(w[0],"always") && ready && !used && esco_trial){repeat_all=true;P("RAW always\n");return true;}
+    if(n==2 && !strcmp(w[0],"shift") && ready && !used && esco_trial && (atoi(w[1])==2 || atoi(w[1])==4)){
+        esco_shift=atoi(w[1]);P("RAW shift %u\n",esco_shift);return true;
+    }
     if(n==1 && !strcmp(w[0],"once") && ready && !used && esco_trial){esco_once=true;P("RAW once\n");return true;}
     if(n==1 && !strcmp(w[0],"pattern") && ready && !used){pattern=true;P("RAW pattern\n");return true;}
     if(n==2 && !strcmp(w[0],"minutes") && ready && !used && atoi(w[1])>=1 && atoi(w[1])<=10){

@@ -281,9 +281,8 @@ static inline void esco_polled(struct esco_polls *p,unsigned place,bool answered
 }
 // Voice frames between two attempts to deliver a control message.
 static inline unsigned esco_poll_rest(bool quiet){ return quiet?3:8; }
-// If the peer answers control polls but never an audio frame, try the two other slot pairs:
-// it may count the offset differently. Most headsets open their audio within six seconds.
-static inline unsigned esco_sweep(unsigned sent){ return sent<1300?0:sent<2000?2:4; }
+// The agreed slot is kept for the whole call, however long the peer takes to open its audio. Trying other slots
+// lands in its retransmission window: a headset that opens late then answers there, and repeats miss it.
 // Decode one incoming frame of a call, and any that were skipped before it.
 static inline void sco_decode(struct sco_stats *a,const struct sco_sound *in){
     static const uint8_t none[30];
