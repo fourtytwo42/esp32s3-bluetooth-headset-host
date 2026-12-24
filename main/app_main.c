@@ -66,7 +66,7 @@ static uint64_t observed;
 static uint64_t wanted_peer;    // the address a search looks for
 static bool linked;             // the last page reached a connection
 // The peer's clock against the access point's, from an earlier call.
-static bool clock_recalled,clock_heard;
+static bool clock_recalled,clock_heard;static uint32_t page_answer;static unsigned page_k;
 static uint32_t clock_base,clock_diff;
 static unsigned pace_on,pace_period;     // `pace`: ticks of paging in each period, once the first windows have passed
 static bool page_map;           // record the answers to 15 s of paging, and never connect
@@ -2074,6 +2074,10 @@ static void connect_trial(void) {
             br_finish(&c,true,NULL);
             continue;
         }
+        if(good && page){
+            page_answer=c.elapsed;
+            page_k=c.focus && br_recall_turn(c.elapsed)?99:c.focus?((c.elapsed>>3)+(c.elapsed>>12)*10)&31:br_page_step(c.elapsed);
+        }
         if(good && (page || state==BR_FHS) && answer_n<24){
             answers[answer_n].tick=c.elapsed;answers[answer_n].channel=plan.tx[half];
             answers[answer_n++].level=state==BR_FHS;            // 1: answered our FHS
@@ -2110,6 +2114,9 @@ static void connect_trial(void) {
     if(clock_heard && wifi_link_clock(&home)){
         const uint32_t ours=c.start+(uint32_t)((sdr_cycles64()-start)/75000);
         const uint32_t base=((((ours>>2)+clock_diff)<<2)-home)&0x1ffff;
+        // Its clock when it answered: it moves to the next channel every 4096.
+        const uint32_t then=(((c.start+page_answer)>>2)+clock_diff)<<2&0x1ffff;
+        P("RAW PEER answered k=%u phase_ms=%u paged_k=%u home=%u\n",(unsigned)(then>>12&31),(unsigned)((then&4095)*5/16),page_k,(unsigned)home);
         P("RAW PEER clock=%u off=%d saved=%d\n",(unsigned)base,clock_recalled?(int)((base-clock_base+0x10000)&0x1ffff)-0x10000:0,clock_save(base));
     }
     P("RAW setup_us=%u missed=%d min_lead_us=%d nulls=%u types=%x requests=%u acked=%d\n",
