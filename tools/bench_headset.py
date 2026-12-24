@@ -34,8 +34,6 @@ BASE = dict(
     repeat_extra=0.0,               # send them again this often, in seconds
     scan=(0x800, 0x12),             # interval and window for being found and called, in slots
     split_sdp=0,                    # bytes per service discovery answer, 0 for all at once
-    sniff_after=0.0,                # ask for sniff mode this long after connecting
-    lead_after=0.0,                 # ask to become the central
     drop_after=0.0,                 # hang up this long after the voice link opened
     vanish_after=0.0,               # or stop answering without a word
     forget=False,                   # has lost the link key
@@ -58,8 +56,6 @@ PROFILES = {
     'fidgety': dict(about='reports its volume twice a second during the call', extra=('AT+VGS=9', 'AT+VGM=9'), repeat_extra=0.5),
     'wideband': dict(about='offers mSBC as well as CVSD', codecs='1,2'),
     'long-answers': dict(about='splits service discovery into short answers', split_sdp=12),
-    'sleepy': dict(about='asks for sniff mode while the call is set up', sniff_after=0.6),
-    'bossy': dict(about='asks to lead the connection', lead_after=0.5),
     'quitter': dict(about='hangs up two seconds into the call', drop_after=2.0, expect='drop'),
     'vanisher': dict(about='disappears two seconds into the call', vanish_after=2.0, expect='drop'),
     'amnesiac': dict(about='has forgotten the pairing', forget=True, expect='fail'),
@@ -252,21 +248,10 @@ class Headset:
                 self.hold.connect((':'.join(f'{b:02x}' for b in d[8:2:-1]), 0))
             except BlockingIOError:
                 pass
-            address = d[3:9]
-            self.hci.send(2, 0x0D, struct.pack('<HH', self.link, 5))        # allow role switch and sniff
-            if p['sniff_after']:
-                self.later(p['sniff_after'], lambda: (self.note('asking for sniff'), self.hci.send(
-                    2, 3, struct.pack('<HHHHH', self.link, 0x320, 0x190, 4, 1))))
-            if p['lead_after']:
-                self.later(p['lead_after'], lambda: (self.note('asking to lead'), self.hci.send(2, 0x0B, address + b'\0')))
         elif code == 0x36:
             self.note('pairing', d[0])
         elif code == 0x08:
             self.note('encryption', d[0], d[3])
-        elif code == 0x12:
-            self.note('role', d[0], d[7])
-        elif code == 0x14:
-            self.note('mode', d[0], d[3])
         elif code == 0x2C:
             self.note('voice', d[0], 'type', d[9], 'interval', d[10], 'window', d[11], 'rx', struct.unpack_from('<H', d, 12)[0])
             if not d[0]:

@@ -416,7 +416,7 @@ static void tag(uint8_t *p,const uint8_t *key,unsigned k,const uint8_t *msg,unsi
 }
 static void exchange(unsigned fault){
     struct ssp s={0};
-    if(fault==9)s.local_auth=2;
+    if(fault>=9)s.local_auth=2;
     struct lmp_packet out;
     for(unsigned i=0;i<48;i++)s.pub[i]=1+i;
     for(unsigned i=0;i<16;i++)s.nonce[i]=91+i;
@@ -428,7 +428,9 @@ static void exchange(unsigned fault){
     if(fault==3)io[4]=4;
     if(fault==4)io[0]++;
     if(fault==9)io[4]=2;
-    if(fault>=1 && fault<=4){assert(!ssp_process(&s,io,5,&out));goto rejected;}
+    if(fault==10)io[4]=4;       // general bonding
+    if(fault==12)io[4]=5;       // wants protection we cannot give
+    if((fault>=1 && fault<=4) || fault>=11){assert(!ssp_process(&s,io,5,&out));goto rejected;}
     assert(ssp_process(&s,io,5,&out) && out.n==4 && out.p[3]==48);
     uint8_t ack[]={6,61};
     uint8_t payload[3][17];
@@ -490,6 +492,6 @@ int main(void){
     sig_agreement();
     assert(ssp_kat());
     link_replay();
-    for(unsigned i=0;i<=9;i++)exchange(i);
+    for(unsigned i=0;i<=12;i++)exchange(i);
     puts("SSP SIG f1/f2/f3 vectors, two P-192 transcripts and eight rejection cases passed");
 }

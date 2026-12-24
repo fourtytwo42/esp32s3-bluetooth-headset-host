@@ -73,7 +73,7 @@ bool bond_resume(struct ssp *s,uint64_t own,uint64_t peer){
 // Called only after radio scheduling has stopped and peer proof verified.
 bool bond_commit(const struct ssp *s){
     if(s->phase!=SSP_KEY_READY || proof.phase!=AUTH_FINISHED || s->local_auth!=2 ||
-       memcmp(local,s->local,6) || s->io[0]!=2)return false;
+       memcmp(local,s->local,6) || (s->io[0]!=2 && s->io[0]!=4))return false;
     if(bench)return !memcmp(saved.address,s->remote,6);     // never touch the saved headset
     struct bond_blob check={0};
     if(known){

@@ -83,9 +83,10 @@ bool ssp_process(struct ssp *s,const uint8_t *p,size_t n,struct lmp_packet *out)
     case SSP_IO:
         // A dedicated bond request can proceed through commitment validation.
         // The radio test will detach before completing a persistent pairing.
-        if(n!=5 || p[0]!=254 || p[1]!=26 || p[2]>3 || p[3] || (p[4]!=0 && p[4]!=2))
-            return fail(s,out);
-        if(s->local_auth==2 && p[4]!=2)return fail(s,out);
+        if(n!=5 || p[0]!=254 || p[1]!=26 || p[2]>3 || p[3])return fail(s,out);
+        // To keep a key both sides must want to: dedicated (2) or general (4) bonding. The key and
+        // its protection are the same. Nothing here can promise protection against a man in the middle.
+        if(s->local_auth==2?p[4]!=2 && p[4]!=4:p[4]!=0 && p[4]!=2)return fail(s,out);
         reverse(s->io,p+2,3);
         *out=(struct lmp_packet){4,{122,1,1,48}};
         break;
