@@ -476,6 +476,7 @@ static bool echo_begin(void){
 }
 // The bench peer gets known bits, unless the trial sends CVSD audio.
 static bool pattern;             // `pattern`: send the known bits of air_pattern.h in a headset call too
+static bool lost_first;          // `lostfirst`: act as if the first page answer led nowhere
 static bool lost_id;             // `lostid`: act as if every answer to our FHS were lost
 static bool brief;               // `brief`: end the call after 6 s of audio
 static unsigned minutes;         // `minutes`: or after this many
@@ -2011,13 +2012,17 @@ static void connect_trial(void) {
         bool page=state==BR_PAGE;
         if(page && esp_sdr_share_active()){
             if(pace_on && c.elapsed>=BR_PAGE_KEEN?br_page_rest(c.elapsed,pace_on,pace_period,BR_PAGE_MOVE):
-               c.blind?br_page_gentle(c.elapsed):br_page_pause(c.elapsed)){
+               c.blind?br_page_gentle(c.elapsed,c.aimed_at):br_page_pause(c.elapsed)){
                 esp_sdr_share_give();
                 while(sdr_cycles64()<start+(uint64_t)c.elapsed*75000){}
                 br_finish(&c,false,NULL);
                 continue;
             }
             esp_sdr_share_take();
+        }
+        if(lost_first && first==1 && !page){
+            br_finish(&c,false,NULL);
+            continue;
         }
         bool id_only=page || state==BR_FHS;
         // One ID per slot pair. Select alternating halves of the frequency
@@ -2111,7 +2116,7 @@ static void connect_trial(void) {
     if(!rc && c.state==BR_NEEDS_SECURITY && c.response_ok)cadence(&c,start,my_id);
     if(clock_heard && wifi_link_clock(&home)){
         const uint32_t then=home-((uint32_t)((sdr_cycles64()-start)/75000)-page_answer);
-        const uint32_t base=(br_clock_heard(c.start+page_answer+c.offset,recall,page_x)-then)&0x1ffff;
+        const uint32_t base=(c.start+page_answer+c.offset-then)&0x1ffff;
         P("RAW PEER clock=%u off=%d channel=%u after_ms=%u saved=%d\n",(unsigned)base,recall?(int)((base-clock_base+0x10000)&0x1ffff)-0x10000:0,
           page_x,(unsigned)(page_answer*5/16),clock_save(base));
     }
@@ -2200,6 +2205,7 @@ static bool command(char **w,int n){
         if(turn_hold && (!esp_sdr_share_active() || !wifi_hold_start(wifi_link_home())))turn_hold=false;
         P("RAW turns every=%u aim=%d hold=%d\n",turns.every,turns.aim,turn_hold);return true;
     }
+    if(n==1 && !strcmp(w[0],"lostfirst") && ready && !used){lost_first=true;P("RAW lostfirst\n");return true;}
     if(n==1 && !strcmp(w[0],"lostid") && ready && !used){lost_id=true;P("RAW lostid\n");return true;}
     if(n==1 && !strcmp(w[0],"brief") && ready && !used){brief=true;P("RAW brief\n");return true;}
     // bench <address> [key in HCI order]: a test peer until the next restart. The saved headset is left alone.

@@ -138,6 +138,7 @@ The current parser accepts a single name token up to 26 bytes.
 | `minutes N` | Type before a call to make it last 1 to 10 minutes. |
 | `step N` | Fix the transmit step, to imitate distance. Low steps lose frames and the lowest do not connect. |
 | `lostid` | Test only. Forces the case where the peer misses the end of a page answer. |
+| `lostfirst` | Test only. Drops the first page answer, as if the peer had not heard what follows it. |
 | `airfind <address> <step>` | Like `air`, after searching for the peer as for a headset. |
 | `compare`, `answers`, `sweep`, `wide` | Type before a trial. Count what the plain decoder reads too, record page answers without connecting, page without the clock a search found, or connect with the widest receive filter. |
 | `repairtalk CLASS NAME` | Same-peer repair followed by the two-way trial. |

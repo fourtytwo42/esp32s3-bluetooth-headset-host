@@ -49,11 +49,11 @@ static unsigned x_input(const struct br_central *c,unsigned half) {
     // A train of 16 frequencies takes 20 ms here with one ID per slot pair, longer than the
     // 11.25 ms a peer listens. With its clock known, page the frequency it listens on every
     // 2.5 ms and the two next to it.
-    if(c->focus && c->state==BR_PAGE && (!c->blind || br_recall_turn(c->elapsed))){
+    if(c->focus && c->state==BR_PAGE && (!c->blind || br_recall_turn(c->elapsed,c->aimed_at))){
         const unsigned turn=(c->elapsed>>(c->blind?3:2))&3;
         return (k+(turn==1?1:turn==3?31:0))&31;
     }
-    if(c->focus && c->blind && c->state==BR_PAGE && c->elapsed<BR_RECALL_FOR)return ((c->elapsed>>3)+(c->elapsed>>12)*BR_PAGE_STEP)&31;
+    if(c->focus && c->blind && c->state==BR_PAGE && c->elapsed-c->aimed_at<BR_RECALL_FOR)return ((c->elapsed>>3)+(c->elapsed>>12)*BR_PAGE_STEP)&31;
     if(c->blind && c->state==BR_PAGE)return br_page_step(c->elapsed);
     unsigned repetitions=c->state==BR_INQUIRY || c->peer.sr==1 ? 128 : 256;
     unsigned b=(c->elapsed/(TRAIN_TICKS*repetitions))&1;
@@ -185,7 +185,12 @@ bool br_finish(struct br_central *c,bool sent,const struct br_rx *rx) {
     }
     c->attempts++;
     if(before==BR_PAGE && accepted) {
-        c->frozen=(x_input(c,half)+1)&31;
+        const unsigned x=x_input(c,half);
+        c->frozen=(x+1)&31;
+        // If this comes to nothing, the next page knows where the peer listens.
+        c->offset=(br_clock_heard(now(c)+c->offset,c->focus,x)-now(c))&0xffffffc;
+        c->focus=true;
+        c->aimed_at=c->elapsed;
         c->attempts=0;
         c->state=BR_FHS;
     } else if(before==BR_FHS) {

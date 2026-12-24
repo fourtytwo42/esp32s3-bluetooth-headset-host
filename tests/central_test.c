@@ -250,7 +250,7 @@ static void called(void) {
         for(unsigned from=0;from<intervals[i];from+=33)for(unsigned k=0;k<32;k++,n++){
             bool heard=false;
             for(unsigned at=from;!heard && at<200000;at+=intervals[i])for(unsigned t=(at+3)&~3u;!heard && t+1<=at+36;t+=4){
-                if((shared && br_page_gentle(t)) || br_page_step(t)!=((k+(at>>12))&31))continue;
+                if((shared && br_page_gentle(t,0)) || br_page_step(t)!=((k+(at>>12))&31))continue;
                 heard=true;sum+=t;
                 if(t>worst)worst=t;
             }
@@ -296,7 +296,7 @@ static void recalled(void) {
             c.focus=c.blind=true;
             bool heard=false;
             while(!heard && c.elapsed<95000){
-                if(!br_page_gentle(c.elapsed) && (c.elapsed+4096-from)%4096<36){
+                if(!br_page_gentle(c.elapsed,c.aimed_at) && (c.elapsed+4096-from)%4096<36){
                     assert(br_plan(&c,&r));
                     // The peer keeps one frequency for a whole window.
                     if(r.tx[br_page_half(c.elapsed)]==bt_hop_page_scan(a,clock+c.elapsed-(c.elapsed+4096-from)%4096))heard=true;
@@ -310,6 +310,39 @@ static void recalled(void) {
                wrong?"wrong":"right",sum/n/3200,worst/3200.,lost,n);
         assert(worst<=(wrong?80000u:2u*4096+40));
     }
+}
+// An answer that leads nowhere still tells where the peer listens. It has to be reached again in its next two windows.
+static void again(void) {
+    struct bt_fhs local={.lap=0x140883,.uap=0x15},peer={.lap=0x233445,.uap=0x41,.sr=1};
+    const uint32_t a=((peer.uap&15u)<<24)|peer.lap;
+    unsigned worst=0,n=0,twice=0;
+    double sum=0;
+    for(unsigned from=0;from<4096;from+=133)for(unsigned k=0;k<32;k++)for(unsigned turned=0;turned<4096;turned+=1024,n++){
+        struct br_central c;
+        struct br_round r;
+        const uint32_t clock=k*4096+turned;             // the channel may change at any time between windows
+        assert(br_page(&c,&local,&peer,0,0,64000));
+        c.blind=true;
+        uint32_t first=0;
+        for(bool heard=false;!heard;){
+            assert(br_plan(&c,&r));
+            const uint32_t in=(c.elapsed+4096-from)%4096;
+            struct br_rx id={0};
+            if(c.state==BR_PAGE && in<36 && !br_page_gentle(c.elapsed,c.aimed_at)){
+                const unsigned half=br_page_half(c.elapsed);
+                if(r.tx[half]==bt_hop_page_scan(a,clock+c.elapsed-in)){
+                    id=(struct br_rx){r.tick+2+half,r.rx[half],r.bits,68};
+                    if(first){heard=true;sum+=c.elapsed-first;if(c.elapsed-first>worst)worst=c.elapsed-first;}
+                    else first=c.elapsed;
+                }
+            }
+            if(!heard)assert(br_finish(&c,true,id.bits?&id:NULL)==!!id.bits && c.state!=BR_TIMEOUT);
+        }
+        twice+=c.elapsed-first>4096+40;
+    }
+    printf("Page answer lost, Wi-Fi on: heard again after %.1f s on average, %.1f at worst, %u of %u later than the next window\n",
+           sum/n/3200,worst/3200.,twice,n);
+    assert(worst<=2*4096+40);
 }
 static void focused(void) {
     struct bt_fhs local={.lap=0x140883,.uap=0x15},peer={.lap=0x233445,.uap=0x41,.sr=1};
@@ -379,6 +412,7 @@ int main(void) {
     failures();
     focused();
     recalled();
+    again();
     searched();
     unpaused();
     called();

@@ -27,6 +27,7 @@ struct br_central {
     bool focus;         // the peer clock comes from a fresh inquiry. Set after br_page().
     bool blind;         // nothing is known of the peer clock. Set after br_page().
                         // Both: the clock is remembered, and may be wrong if the peer was restarted since.
+    uint32_t aimed_at;  // when a page answer last gave the peer's clock
     bool wide_voice;    // and double-size voice frames
     bool raw_voice;     // also offer transparent SCO data. Set after br_page().
 };
@@ -62,8 +63,8 @@ static inline bool br_page_rest(uint32_t elapsed,unsigned on,unsigned period,uns
 // A headset may not be there at all, and a conversation has to go on meanwhile. Two windows of most peers get the most
 // of the radio. After that Wi-Fi has half of it, in turns of about 22 ms.
 enum { BR_PAGE_KEEN=2*4096+512, BR_PAGE_ON=72, BR_PAGE_PERIOD=136, BR_PAGE_MOVE=108 };
-static inline bool br_page_gentle(uint32_t elapsed){
-    return elapsed<BR_PAGE_KEEN?br_page_pause(elapsed):br_page_rest(elapsed,BR_PAGE_ON,BR_PAGE_PERIOD,BR_PAGE_MOVE);
+static inline bool br_page_gentle(uint32_t elapsed,uint32_t aimed_at){
+    return elapsed-aimed_at<BR_PAGE_KEEN?br_page_pause(elapsed):br_page_rest(elapsed,BR_PAGE_ON,BR_PAGE_PERIOD,BR_PAGE_MOVE);
 }
 // The move and the step were chosen together: with others some peers go unheard for much longer.
 enum { BR_PAGE_STEP=6 };
@@ -72,7 +73,7 @@ static inline unsigned br_page_step(uint32_t elapsed){return ((elapsed>>2)+(elap
 // A remembered clock gets every other turn for the first windows of a peer. The turns between, and all later ones,
 // search as if nothing were known.
 enum { BR_RECALL_FOR=4*4096+512 };
-static inline bool br_recall_turn(uint32_t elapsed){return elapsed<BR_RECALL_FOR && !(elapsed>>2&1);}
+static inline bool br_recall_turn(uint32_t elapsed,uint32_t aimed_at){return elapsed-aimed_at<BR_RECALL_FOR && !(elapsed>>2&1);}
 // A peer that listens on channel x has 'x' in bits 16 to 12 of its clock. That corrects an estimate, or gives a first
 // one that is at most 0.64 s off. Then the channel next to the expected one is the worst case.
 static inline uint32_t br_clock_heard(uint32_t estimate,bool known,unsigned x){
