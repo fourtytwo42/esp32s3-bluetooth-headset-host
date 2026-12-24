@@ -103,10 +103,10 @@ static void sco_trial(void){
         assert(br_crypt_payload(sec.key,sec.addr,clk,first+126,256) && br_crypt_payload(sec.key,sec.addr,again,second+126,256));
         assert(bt_crc16_check(first+126,240,first+366,42)==(a.copy==SECOND_GOOD) && bt_crc16_check(second+126,240,second+366,42));
         for(unsigned j=0;a.copy!=SECOND_GOOD && j<240;j++)assert(first[126+j]==!(j&1));
-        assert(a.copy==SECOND_GOOD || second_tone(i)==16);
+        assert(a.copy==SECOND_GOOD || second_tone(i)==8);
         seen[a.copy]++;
     }
-    assert(seen[SECOND_ONLY]==4*SECOND_BEEP && seen[SECOND_NONE]==SECOND_BEEP);
+    assert(seen[SECOND_ONLY]==SECOND_BEEPS*SECOND_BEEP && !seen[SECOND_NONE]);
     // Control polls settle where the peer answers. A good first place is kept without trying others.
     for(unsigned good=0;good<ESCO_PLACES;good++){
         struct esco_polls polls={0};
