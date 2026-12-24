@@ -1396,7 +1396,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                 // Replies start 57 us into a punctual capture, and sooner into one that Wi-Fi delayed.
                 // Search 20 us either side. A slot allows 10.
                 enum {USUAL=FAST_USUAL};
-                const unsigned SIDE=short_rx?FAST_SIDE:20;
+                const unsigned SIDE=short_rx || (wide && reply_at)?FAST_SIDE:20;
                 const unsigned delay=armed>at+569*240?(unsigned)((armed-at-569*240)/240):0;
                 const unsigned first=USUAL>delay+SIDE?USUAL-delay-SIDE:0;
                 if(delay>4)delayed++;
@@ -1502,6 +1502,43 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                 again.at=at2;again.freq=f2;again.frame=stats_sco.sent-1;again.from=sdr_cycles64();
             }
         }
+        if(wide && ev_slot){
+            const bool known=checked && hdr.lt_addr==VOICE_ADDR,any=wide_read || (blind && !checked);
+            const bool good=any && wide_open(wide_key,c->local.uap,wide_in);
+            if(redo){
+                if(wide_first.waiting && good){
+                    wide_first.waiting=false;
+                    wide_deliver(&stats_sco,wide_in,wide_doubt,true,known);
+                    wide_log.again_heard++;
+                }else wide_log.mic_lost+=wide_first.waiting;
+                wide_settle(&stats_sco,&wide_first);
+            }else{
+                const bool idle=known && hdr.type==BT_TYPE_NULL;          // it had nothing to say
+                wide_log.good+=good && known;wide_log.rescued+=good && !known;
+                redo_ready=second.ready;
+                redo_due=can_redo && redo_ready && (!known || !hdr.arqn || (!good && !idle));
+                if(redo_due && sdr_cycles64()+500*240>at+WIDE_AGAIN*75000){redo_due=false;wide_log.slow++;}
+                const unsigned decided=(unsigned)((sdr_cycles64()-at)/240);
+                wide_log.decided+=decided;if(decided>wide_log.decided_peak)wide_log.decided_peak=decided;
+                if(redo_due){
+                    // Take the radio now: its guard time passes while the packet is built.
+                    esp_sdr_share_take();
+                    redo_from=sdr_cycles64();radio_kept=true;
+                }
+                if(redo_due && !good){
+                    wide_first.waiting=true;wide_first.any=any;wide_first.sure=known;
+                    memcpy(wide_first.bits,wide_in,WIDE_BITS);memcpy(wide_first.doubt,wide_doubt,sizeof wide_doubt);
+                }else{
+                    wide_log.mic_lost+=stats_sco.received && !good;
+                    wide_deliver(&stats_sco,any?wide_in:NULL,wide_doubt,good,known);
+                }
+            }
+        }
+        if(redo_due){
+            // No time for statistics now. The second exchange does the rest.
+            if(adapted && !unsettled)channel_seen(&channels,freq-2402,false);
+            continue;
+        }
         if(diagnostic && !resent && !short_rx)br_measure(&windows[ack_slot?0:ev_poll?1:2],b.words,b.count,hit,sample,checked);
         if(ev_slot && unsettled)channel_esco_seen(&plan,checked && hdr.lt_addr==VOICE_ADDR);
         if(resent && adapted && !unsettled)channel_seen(&channels,freq-2402,false);
@@ -1573,38 +1610,6 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             else if(connected<=MAX_ROUNDS)block_loss[(connected-1)/32]++;
             if(armed>at+625*240)late_capture++;
             if(checked && hdr.lt_addr!=target)other_header++;
-        }
-        if(wide && ev_slot){
-            const bool known=checked && hdr.lt_addr==VOICE_ADDR,any=wide_read || (blind && !checked);
-            const bool good=any && wide_open(wide_key,c->local.uap,wide_in);
-            if(redo){
-                if(wide_first.waiting && good){
-                    wide_first.waiting=false;
-                    wide_deliver(&stats_sco,wide_in,wide_doubt,true,known);
-                    wide_log.again_heard++;
-                }else wide_log.mic_lost+=wide_first.waiting;
-                wide_settle(&stats_sco,&wide_first);
-            }else{
-                const bool idle=known && hdr.type==BT_TYPE_NULL;          // it had nothing to say
-                wide_log.good+=good && known;wide_log.rescued+=good && !known;
-                redo_ready=second.ready;
-                redo_due=can_redo && redo_ready && (!known || !hdr.arqn || (!good && !idle));
-                if(redo_due && sdr_cycles64()+(550+tx_lead(180))*240>at+WIDE_AGAIN*75000){redo_due=false;wide_log.slow++;}
-                const unsigned decided=(unsigned)((sdr_cycles64()-at)/240);
-                wide_log.decided+=decided;if(decided>wide_log.decided_peak)wide_log.decided_peak=decided;
-                if(redo_due){
-                    // Take the radio now: its guard time passes while the packet is built.
-                    esp_sdr_share_take();
-                    redo_from=sdr_cycles64();radio_kept=true;
-                }
-                if(redo_due && !good){
-                    wide_first.waiting=true;wide_first.any=any;wide_first.sure=known;
-                    memcpy(wide_first.bits,wide_in,WIDE_BITS);memcpy(wide_first.doubt,wide_doubt,sizeof wide_doubt);
-                }else{
-                    wide_log.mic_lost+=stats_sco.received && !good;
-                    wide_deliver(&stats_sco,any?wide_in:NULL,wide_doubt,good,known);
-                }
-            }
         }
         // A voice frame without a valid header still holds sound.
         if(talk_trial && lm.sco_active && !ack_slot && (!lm.extended_voice || esco_trial) && h.type==voice_type &&
