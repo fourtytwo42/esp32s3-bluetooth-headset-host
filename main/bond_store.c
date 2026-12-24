@@ -13,7 +13,7 @@
 static struct bond_blob blob;
 static uint8_t local[6];
 static struct bond_data saved;
-static bool known;
+static bool known,bench;
 static struct br_proof proof;
 struct br_proof *auth_session(void){return &proof;}
 
@@ -46,6 +46,13 @@ bool bond_prepare(void){
     return true;
 }
 bool bond_known(void){return known;}
+void bond_bench(uint64_t address,const uint8_t key[16]){
+    bench=true;known=key!=NULL;
+    ssp_clear(&saved,sizeof saved);
+    ssp_clear(&blob,sizeof blob);
+    for(int i=0;i<6;i++)saved.address[i]=address>>(40-8*i);
+    if(key)memcpy(saved.key,key,16);
+}
 uint64_t bond_address(void){
     uint64_t value=0;
     if(known)for(int i=0;i<6;i++)value=(value<<8)|saved.address[i];
@@ -66,6 +73,7 @@ bool bond_resume(struct ssp *s,uint64_t own,uint64_t peer){
 bool bond_commit(const struct ssp *s){
     if(s->phase!=SSP_KEY_READY || proof.phase!=AUTH_FINISHED || s->local_auth!=2 ||
        memcmp(local,s->local,6) || s->io[0]!=2)return false;
+    if(bench)return !memcmp(saved.address,s->remote,6);     // never touch the saved headset
     struct bond_blob check={0};
     if(known){
         if(memcmp(saved.address,s->remote,6) || read_blob(&check)!=ESP_OK ||

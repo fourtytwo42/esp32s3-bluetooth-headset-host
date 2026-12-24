@@ -359,7 +359,9 @@ static bool echo_begin(void){
     return echo.ready=true;
 }
 // The bench peer gets known bits, unless the trial sends CVSD audio.
-static bool air_raw(void){return air && !mix_trial && !echo.ready;}
+static bool pattern;             // `pattern`: send the known bits of air_pattern.h in a headset call too
+static bool brief;               // `brief`: end the call after 6 s of audio
+static bool air_raw(void){return (air || pattern) && !mix_trial && !echo.ready;}
 static void trace_window(struct sco_event *e,const uint32_t *iq,unsigned words){
     uint16_t bin[112];
     unsigned n=words/128,quiet=65535;
@@ -647,7 +649,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             // link alive for the two quiet bursts even if it returns NULL.
             bool no_audio=!stats_sco.received && !voice_ack && (ev || !scotest || voice_types[0]<16);
             if((!air && (sd.rf.ag.hangup || sd.failed || sd.rf.ag.stage!=AG_READY)) ||
-               stats_sco.sent>=(talk_trial?(stats_sco.received?stats_sco.first_rx+TALK_FRAMES:TALK_WAIT):
+               stats_sco.sent>=(talk_trial?(stats_sco.received?stats_sco.first_rx+(brief?1600:TALK_FRAMES):TALK_WAIT):
                                long_trial?SCO_LONG_FRAMES:640) || (!long_trial && stats_sco.sent>=96 && no_audio))lm.removing=true;
             bool probe=!esco_trial && !lm.removing && lm.extended_voice && !stats_sco.short_ev && pos>=48 && pos<144 &&
                        !stats_sco.received && !voice_ack;
@@ -809,6 +811,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                                 else if(scotest){
                                     sco_init=clk>>27?2:0;
                                     if(ev)out.p[7]=esco_window;
+                                    if(air_raw())out.p[ev?14:6]=3;
                                     out.p[ev?4:2]=sco_init;
                                     out.p[ev?5:3]=sco_slot(first,sco_init);
                                 }
@@ -1628,6 +1631,22 @@ static bool command(char **w,int n){
     if(n==1 && !strcmp(w[0],"esco") && ready && !used){esco_trial=true;P("RAW esco\n");return true;}
     if(n==1 && !strcmp(w[0],"short") && ready && !used && esco_trial){esco_window=2;P("RAW short\n");return true;}
     if(n==1 && !strcmp(w[0],"once") && ready && !used && esco_trial){esco_once=true;P("RAW once\n");return true;}
+    if(n==1 && !strcmp(w[0],"pattern") && ready && !used){pattern=true;P("RAW pattern\n");return true;}
+    if(n==1 && !strcmp(w[0],"brief") && ready && !used){brief=true;P("RAW brief\n");return true;}
+    // bench <address> [key]: a test peer until the next restart. The saved headset is left alone.
+    if((n==2 || n==3) && !strcmp(w[0],"bench") && ready && !used && strlen(w[1])==12 &&
+       strspn(w[1],"0123456789ABCDEFabcdef")==12 &&
+       (n==2 || (strlen(w[2])==32 && strspn(w[2],"0123456789ABCDEFabcdef")==32))){
+        uint8_t key[16];
+        for(unsigned i=0;n==3 && i<16;i++){
+            const char digits[3]={w[2][2*i],w[2][2*i+1],0};
+            key[i]=strtoul(digits,NULL,16);
+        }
+        bond_bench(strtoull(w[1],NULL,16),n==3?key:NULL);
+        ssp_clear(key,sizeof key);
+        P("RAW bench known=%d\n",bond_known());
+        return true;
+    }
     if(n==1 && !strcmp(w[0],"hear") && ready && !used){hear_trial=true;P("RAW hear\n");return true;}
     if(n==1 && !strcmp(w[0],"fixgain") && ready && !used){gain_fixed=true;P("RAW fixgain\n");return true;}
     if(n==1 && !strcmp(w[0],"gains") && ready && !used){gain_trial=true;lpf_trial=false;P("RAW gains\n");return true;}
