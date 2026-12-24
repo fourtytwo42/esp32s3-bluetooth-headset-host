@@ -32,7 +32,7 @@ enum br_headset_end {
     BR_HEADSET_END_NONE,        // there was none yet
     BR_HEADSET_END_US,          // br_headset_disconnect()
     BR_HEADSET_END_PEER,        // the headset hung up, as when its button is pressed
-    BR_HEADSET_END_LOST,        // no sign of it for 6 s
+    BR_HEADSET_END_LOST,        // no sign of it for 6 s: out of range, or it hung up and that was missed
     BR_HEADSET_END_SILENT,      // it never answered: off, out of range, or busy with another device
     BR_HEADSET_END_REFUSED,     // it answered, but no call came about
     BR_HEADSET_END_UNKNOWN,     // no headset is saved
@@ -49,7 +49,7 @@ struct br_headset_status {
     unsigned record_lost;       // samples thrown away, because br_headset_record() was late
 };
 
-// Reserves about 28 KB of internal memory for the tasks. False if there is not enough.
+// Reserves 21 KB of internal memory for its two tasks, on top of its static memory. False if there is not enough.
 bool br_headset_start(void);
 // False if it is not started, or not idle.
 bool br_headset_connect(void);
