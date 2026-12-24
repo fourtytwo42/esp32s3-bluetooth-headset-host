@@ -178,8 +178,17 @@ frames not held back:
 
 With ordinary frames the access point often falls back to 1 Mbit/s and stays there, see above.
 Whether a conversation keeps up then depends on the minute it is tried in. Announcing the gaps to the
-access point (`double hold`) brought nothing more. Double packets are not repeated yet, and have not
-been tried on a real headset.
+access point (`double hold`) brought nothing more. Double packets are not repeated yet.
+
+When Wi-Fi delays the receiver past the start of a reply, the sound can still be read: it begins 131 us
+later and has its own CRC. In one call that saved 189 of 193 such packets. With this, and with channels
+judged after half as many packets, six more calls read 97 to 99.7% of the microphone frames.
+
+One T10 took double packets for a whole call of 21 s, with speech recorded and played back: 2.6% refused,
+about 92% of its microphone frames read, before those two changes. The listener called it clear, with less
+popping than ordinary frames. Wi-Fi carried nothing during that call. Free memory is the suspect: the
+echo test left 1 to 3 KB at the worst moment. The table for double packets has since moved to memory that
+only ordinary repeats use, which leaves 7 KB or more.
 
 ## Limits
 
