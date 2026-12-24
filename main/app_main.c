@@ -1629,10 +1629,10 @@ static void connect_trial(void) {
     esp_sdr_fastlock_set_settle(18);
     struct br_central c;
     uint64_t start=sdr_cycles64()+1200*240;
-    // Aimed, 7.7 s hold three windows of a peer that listens every 2.56 s.
+    // Some peers listen only every 5.2 s. Aimed, 15.4 s hold two or three windows of theirs.
     const bool aimed=fresh && !sweep_only;
     uint32_t estimated=!fresh?0:((audio.clk27_2<<2)+(start-observed)/75000)&0xfffffff;
-    if(!br_page(&c,&local,&audio,(start/300000*4)&0xfffffff,estimated,page_map?24000:aimed?12288:8192))return;
+    if(!br_page(&c,&local,&audio,(start/300000*4)&0xfffffff,estimated,page_map?24000:aimed?24576:8192))return;
     c.raw_voice=air_raw();
     c.focus=aimed;
     unsigned sends=0,first=0,second=0,replies=0,peak=0,late=0,setup=0;

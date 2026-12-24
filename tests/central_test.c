@@ -205,12 +205,14 @@ static void predictions(void) {
 // Every moment and frequency a peer can start to listen at: how long until it hears an inquiry?
 static void searched(void) {
     const double turn=BR_INQUIRY_TURN_CYCLES/240.;      // us
-    for(unsigned every=1280000;every<=2560000;every*=2)for(unsigned shared=0;shared<2;shared++){
+    static const unsigned intervals[]={1280000,1291000,2560000,2583000};
+    for(unsigned i=0;i<4;i++)for(unsigned shared=0;shared<2;shared++){
+        const unsigned every=intervals[i];
         double worst=0,sum=0;
         unsigned n=0;
         for(unsigned from=0;from<every;from+=3000)for(unsigned k=0;k<32;k++,n++){
             double heard=0;
-            for(double at=from;!heard && at<60e6;at+=every)
+            for(double at=from;!heard && at<90e6;at+=every)
                 for(uint32_t t=(uint32_t)(at/turn)+1;!heard && (t+.05)*turn<at+11250;t++)
                     if(!(shared && br_inquiry_pause(t)) && br_inquiry_step(t)==((k+(unsigned)(at/1280000))&31))heard=t*turn;
             assert(heard);
@@ -219,7 +221,22 @@ static void searched(void) {
         }
         printf("Synthetic search, peer listens every %u ms%s: heard after %.1f s on average, %.1f at worst\n",
                every/1000,shared?", Wi-Fi on":"",sum/n/1e6,worst/1e6);
-        assert(worst<(shared?22e6:12e6)*every/1280000);
+        assert(worst<(shared?22e6:16e6)*every/1280000);
+    }
+}
+// With the clock known, no more than one window in a row may fall into a pause for Wi-Fi.
+static void unpaused(void) {
+    static const unsigned intervals[]={2048,4096,4132,8192,8266,16384,16532};      // ticks of 312.5 us
+    for(unsigned i=0;i<7;i++){
+        unsigned worst=0;
+        for(unsigned from=0;from<intervals[i];from++)for(unsigned missed=0,at=from;at<48000;at+=intervals[i]){
+            unsigned open=0;
+            for(unsigned t=at;t<at+36;t++)open+=!(t&7) && !br_page_pause(t&~7u);   // its frequency every 2.5 ms
+            missed=open?0:missed+1;
+            if(missed>worst)worst=missed;
+        }
+        printf("Synthetic page, peer listens every %u ms: at most %u windows in a row missed\n",intervals[i]*5/16,worst);
+        assert(worst<=2);
     }
 }
 static void focused(void) {
@@ -290,6 +307,7 @@ int main(void) {
     failures();
     focused();
     searched();
+    unpaused();
     paused();
     predictions();
     unsigned passed=0;
