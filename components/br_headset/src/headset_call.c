@@ -427,7 +427,7 @@ static void sound_task(void *arg){
     }
 }
 static bool sound_make(void){
-    return sound.task || xTaskCreatePinnedToCore(sound_task,"sound",4096,NULL,6,&sound.task,0)==pdPASS;
+    return sound.task || xTaskCreatePinnedToCore(sound_task,"sound",2816,NULL,6,&sound.task,0)==pdPASS;
 }
 static void sound_post(const struct sco_sound *f){
     const unsigned at=atomic_load(&sound.in),depth=at-atomic_load(&sound.out);

@@ -59,7 +59,7 @@ codec with the one that comes with ESP-IDF, when built with it.
 | --- | --- |
 | Reserved bank | 64 KiB |
 | Static memory of the four components | mostly 30 KB for samples, 8 KB for tables, 6 KB for your sound |
-| Heap, from `br_headset_start()` | 21 KB for two tasks |
+| Heap, from `br_headset_start()` | 20 KB for two tasks |
 | Core 1 | all of it while connecting or talking |
 
 ## Beside a busy application
