@@ -14,6 +14,7 @@
 #include "esp_sdr/esp_sdr_share.h"
 #include "wifi_air.h"
 #include "wifi_turn.h"
+#include "code_lock.h"
 #include "esp_timer.h"
 #include "sdr_os.h"
 #include "bt_br/bt_bb.h"
@@ -290,6 +291,13 @@ static void print_trace(unsigned anchor){
 // Wi-Fi on the other core sometimes delays transmit setup. Start earlier then.
 static unsigned tx_lead(unsigned alone){ return alone+(esp_sdr_share_active()?200:0); }
 // Setup ran past the start time and nothing went out. The transmitter is off again.
+// Now and then something may stop the radio's work halfway, and the call goes on. Not eight times within some seconds.
+struct stumbles { unsigned n,last,total; };
+static bool stumble(struct stumbles *s,unsigned k){
+    const unsigned calm=(k-s->last)/256;
+    s->n=(s->n>calm?s->n-calm:0)+1;s->last=k;s->total++;
+    return s->n<8;
+}
 // What the radio did last, before a call ends because of it.
 static void fault(const char *what,const struct bt_tx_report *t){
     ESP_LOGW("br_headset","%s: begin=%d fire=%d end=%d watchdog=%d long=%d session=%u us air=%u us step=%d",what,t->rc_begin,t->rc_fire,
@@ -346,7 +354,7 @@ struct wide_next { const struct sco_stats *stats; const struct acl_security *sec
 enum { REDO_NEEDS=570 };        // us from the decision to the start of the second exchange
 struct wide_look { struct wide_wait *to; const uint8_t *key; int match; uint8_t uap; bool due; };
 static void wide_read_late(void *arg);
-static void wide_prepare(void *arg){ struct wide_next *n=arg; n->ready=wide_repeat(n->stats,n->sec,n->uap,n->clk,n->bits); }
+static IRAM_ATTR void wide_prepare(void *arg){ struct wide_next *n=arg; n->ready=wide_repeat(n->stats,n->sec,n->uap,n->clk,n->bits); }
 static bool wide_trial;         // `double`: two frames of sound in one packet at 2 Mbit/s, if the headset can
 static unsigned wide_close=1000;
 static struct edr_filter wide_filter;
@@ -447,6 +455,7 @@ static void sound_stop(struct sco_stats *stats){
 }
 static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac) {
     unsigned sent=0,ok=0,miss=0,worst=0,firstData=0,detach=0,peak=0;
+    struct stumbles stumbles={0};
     const uint32_t addr=((c->local.uap&15u)<<24)|c->local.lap;
     int rc=0;
     wifi_mark(0);
@@ -1035,6 +1044,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         struct fast_frame twice={&stats_sco,sec,c->local.lap,(clk+ESCO_AGAIN_FAST)&0xfffffff,c->local.uap,again_bits,false};
         // Already past the start time here means the previous exchange ran long.
         bool entry_late=sdr_cycles64()+(tx_lead(180)+(esp_sdr_share_active() && !holding?ESP_SDR_SHARE_GUARD_US:0))*240>at;
+        if(live && atomic_load(&live->talking) && !redo && !holding && sdr_cycles64()+(tx_lead(180)+ESP_SDR_SHARE_GUARD_US+150)*240<at)code_lock_step();
         if(esp_sdr_share_active() && !holding){
             while(sdr_cycles64()+(tx_lead(180)+ESP_SDR_SHARE_GUARD_US)*240<at){}
             esp_sdr_share_take();
@@ -1070,6 +1080,12 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         // A slow finish only spoils the reply slot. The RF limit stays 3 ms.
         if(rc || t.watchdog_fired || t.session_over_limit || !t.t_front_off ||
            t.t_front_off<t.t_front_on || (t.session_us>630 && !esp_sdr_share_active())){
+            // Something stopped this core. The transmitter is off again, so it cost one exchange like any late slot.
+            if(!t.rc_begin && !t.rc_end && t.t_front_on && t.t_front_off>=t.t_front_on && stumble(&stumbles,k)){
+                esp_sdr_share_give();
+                late_tx++;rc=0;
+                continue;
+            }
             fault("send",&t);
             P("RAW stop rc=%d begin=%d fire=%d end=%d wd=%d session=%u\n",
               rc,t.rc_begin,t.rc_fire,t.rc_end,t.watchdog_fired,(unsigned)t.session_us);
@@ -1138,6 +1154,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                 if(begun>fast.begun)fast.begun=begun;
                 if(!r)fast.sent++;
                 else if(r==-ETIME && (!t2.t_begin_start || tx_skipped(r,&t2)))fast.late++;
+                else if(!t2.rc_begin && !t2.rc_end && stumble(&stumbles,k)){fast.late++;t2.watchdog_fired=t2.session_over_limit=false;}
                 else{fault("repeat",&t2);rc=-58;break;}
                 if(t2.watchdog_fired || t2.session_over_limit){fault("repeat",&t2);rc=-57;break;}
             }else fast.slow++;
@@ -1156,6 +1173,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             }
         }
         mark_at=at;mark_armed=armed;mark_captured=sdr_cycles64();
+        if(rc==-ETIMEDOUT && stumble(&stumbles,k)){rc=0;continue;}
         if(rc)break;
         struct bt_header hdr;
         bool checked=false;
@@ -1551,8 +1569,8 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     if(live){
         atomic_store(&live->talking,false);
         if(rc)ESP_LOGW("br_headset","radio error %d in exchange %u",rc,sent);
-        ESP_LOGI("br_headset","of %u exchanges: %u sent too late, %u heard too late, %u heard late. Longest %u us, longest start %u us",
-                 sent,late_tx,too_late,delayed,worst,slowest_begin);
+        ESP_LOGI("br_headset","of %u exchanges: %u sent too late, %u heard too late, %u heard late, %u interrupted. Longest %u us, longest start %u us",
+                 sent,late_tx,too_late,delayed,stumbles.total,worst,slowest_begin);
         live->end=rc?BR_HEADSET_END_RADIO:stopped()?BR_HEADSET_END_US:lost?BR_HEADSET_END_LOST:
             stats_sco.received?BR_HEADSET_END_PEER:BR_HEADSET_END_REFUSED;
     }
@@ -1929,8 +1947,12 @@ int headset_call(struct live_audio *l){
     if(wide_trial)edr_init(&wide_filter);
     audio=(struct bt_fhs){.nap=peer>>32,.uap=peer>>24,.lap=peer&0xffffff,.sr=1};
     paged=true;
+    esp_sdr_hold(true);
+    code_lock_begin();
     if(select_sco_power())connect_trial();
     else l->end=BR_HEADSET_END_RADIO;
+    ESP_LOGI("br_headset","%u lines of code were kept in the cache",code_lock_end());
+    esp_sdr_hold(false);
     if(l->end==BR_HEADSET_END_SILENT)l->end=stopped()?BR_HEADSET_END_US:linked?BR_HEADSET_END_REFUSED:l->end;
     esp_sdr_share_give();
     if(clock_heard && mhz)last=peer;

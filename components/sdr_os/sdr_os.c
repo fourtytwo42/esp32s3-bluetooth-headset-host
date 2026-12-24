@@ -100,14 +100,28 @@ static void mutex_create(sdr_mutex_t *m)
 	}
 }
 
-void sdr_mutex_lock(sdr_mutex_t *m)
+/* Taking a mutex again that the task already has is frequent, and FreeRTOS would run it from flash. The thread
+ * pointer tells tasks apart. Only the owner writes `owner` and `depth`. */
+static ALWAYS_INLINE void *task_id(void) { return __builtin_thread_pointer(); }
+
+IRAM_ATTR void sdr_mutex_lock(sdr_mutex_t *m)
 {
+	void *me = task_id();
+
+	if (me != NULL && __atomic_load_n(&m->owner, __ATOMIC_RELAXED) == me) {
+		m->depth++;
+		return;
+	}
 	mutex_create(m);
 	(void)xSemaphoreTakeRecursive(m->handle, portMAX_DELAY);
+	m->depth = 1;
+	__atomic_store_n(&m->owner, me, __ATOMIC_RELAXED);
 }
 
-void sdr_mutex_unlock(sdr_mutex_t *m)
+IRAM_ATTR void sdr_mutex_unlock(sdr_mutex_t *m)
 {
+	if (--m->depth != 0U) return;
+	__atomic_store_n(&m->owner, NULL, __ATOMIC_RELAXED);
 	(void)xSemaphoreGiveRecursive(m->handle);
 }
 

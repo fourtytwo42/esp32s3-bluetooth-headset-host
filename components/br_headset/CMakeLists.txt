@@ -1,6 +1,6 @@
 # br_headset: a two-way voice call with a Bluetooth Classic headset. See include/br_headset.h.
 set(TC "$ENV{IDF_PATH}/components/bt/common/tinycrypt")
-idf_component_register(SRCS "src/headset_call.c" "src/br_headset.c" "src/wifi_air.c" "src/central.c" "src/pairing_check.c" "src/ssp.c" "src/br_auth.c" "src/br_cipher.c" "src/headset_sdp.c" "src/headset_rf.c" "src/hfp_ag.c" "src/cvsd.c" "src/bond_store.c"
+idf_component_register(SRCS "src/headset_call.c" "src/br_headset.c" "src/wifi_air.c" "src/code_lock.c" "src/central.c" "src/pairing_check.c" "src/ssp.c" "src/br_auth.c" "src/br_cipher.c" "src/headset_sdp.c" "src/headset_rf.c" "src/hfp_ag.c" "src/cvsd.c" "src/bond_store.c"
                             "${TC}/src/hmac.c" "${TC}/src/sha256.c" "${TC}/src/aes_encrypt.c" "${TC}/src/ccm_mode.c" "${TC}/src/ecc.c" "${TC}/src/ecc_dh.c" "${TC}/src/utils.c"
                        INCLUDE_DIRS "include" "lab"
                        PRIV_INCLUDE_DIRS "src"

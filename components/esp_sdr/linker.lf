@@ -8,6 +8,8 @@ entries:
 archive: librftest.a
 entries:
     phy_test (noflash)
+    wifi:force_tx_gain (noflash)
+    wifi:force_ble_tx_gain (noflash)
 
 [mapping:esp_sdr_fast_phy]
 archive: libphy.a
@@ -18,3 +20,4 @@ entries:
     phy_hw_freq (noflash)
     phy_tx_gain (noflash)
     phy_rx_gain (noflash)
+    phy_reg:stop_tx_tone (noflash)

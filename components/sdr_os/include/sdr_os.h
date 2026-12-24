@@ -110,6 +110,8 @@ typedef struct sdr_mutex {
 	SemaphoreHandle_t handle;
 	StaticSemaphore_t storage;
 	uint32_t state;
+	void *owner;	/* the task that has it, and how often */
+	uint32_t depth;
 } sdr_mutex_t;
 
 #define SDR_MUTEX_DEFINE(name) sdr_mutex_t name

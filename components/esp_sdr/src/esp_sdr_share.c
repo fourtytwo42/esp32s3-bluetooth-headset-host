@@ -25,6 +25,11 @@ static bool active, held;
 
 bool esp_sdr_share_active(void) { return active; }
 bool esp_sdr_share_held(void) { return held; }
+void esp_sdr_hold(bool on)
+{
+	if (on) sdr_mutex_lock(&esp_sdr_lock);
+	else sdr_mutex_unlock(&esp_sdr_lock);
+}
 
 int esp_sdr_share_begin(uint32_t wifi_mhz)
 {

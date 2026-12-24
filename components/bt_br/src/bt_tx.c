@@ -232,7 +232,7 @@ static int stage(const uint32_t **symbols, size_t nbits, const uint8_t *phase, u
 	return 0;
 }
 
-int bt_tx_send(uint32_t target_cycle, uint32_t rx_mhz, struct bt_tx_report *rep)
+static int send_staged(uint32_t target_cycle, uint32_t rx_mhz, struct bt_tx_report *rep)
 {
 	if (!g_tx_ready || !rep) return -EINVAL;
 	if (!g_staged || g_session_open) return -EINVAL;
@@ -320,4 +320,15 @@ int bt_tx_send(uint32_t target_cycle, uint32_t rx_mhz, struct bt_tx_report *rep)
 	if (rc_end != 0) return rc_end;
 	if (rep->session_over_limit) return -ETIME;
 	return 0;
+}
+
+/* A write to flash on the other core stops this one for 20 ms or more, and the watchdog's task too. It asks this
+ * core first, so with interrupts masked it waits until the transmitter is off. */
+int bt_tx_send(uint32_t target_cycle, uint32_t rx_mhz, struct bt_tx_report *rep)
+{
+	const sdr_irq_state_t key = sdr_irq_mask();
+	const int rc = send_staged(target_cycle, rx_mhz, rep);
+
+	sdr_irq_restore(key);
+	return rc;
 }

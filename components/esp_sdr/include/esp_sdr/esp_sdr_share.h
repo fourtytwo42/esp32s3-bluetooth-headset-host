@@ -35,6 +35,8 @@ bool esp_sdr_share_active(void);
 bool esp_sdr_share_held(void);
 void esp_sdr_share_take(void);
 void esp_sdr_share_give(void);
+/** Keep the driver for the calling task, so that each of its calls takes the lock without FreeRTOS. */
+void esp_sdr_hold(bool on);
 
 #ifdef __cplusplus
 }

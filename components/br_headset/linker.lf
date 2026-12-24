@@ -2,3 +2,5 @@
 archive: libbr_headset.a
 entries:
     br_cipher (noflash)
+    headset_call (default);
+        text->flash_text SURROUND(br_headset_code)
