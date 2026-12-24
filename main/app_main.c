@@ -212,15 +212,15 @@ static void hold_report(const char *name){
     P("\n");
 }
 // Does the access point keep frames when asked, and does that save them from Bluetooth?
-static void hold_trial(const char *host){
+static void hold_trial(const char *host,unsigned runs){
     enum { LEAD=230, PERIOD=3750, MS=6000 };
-    static const char *const names[]={"alone","asked","voice","voice+500","voice","voice+500","voice","voice+300","voice","voice+700"};
-    static const unsigned leads[]={0,0,0,500,0,500,0,300,0,700};
+    static const char *const names[]={"alone","asked","voice","voice+500","voice","voice+500","voice","voice","voice","voice","voice"};
+    static const unsigned leads[]={0,0,0,500,0,500,0,0,0,0};
     uint8_t a[6],own[68];
     struct stream_counts s;
     if(esp_read_mac(a,ESP_MAC_BT)!=ESP_OK || !wifi_hold_start(wifi_link_home()) || !wifi_rates_start())return;
     bt_id_packet((a[3]<<16)|(a[4]<<8)|a[5],own);    // our own address. Nobody answers it.
-    for(unsigned mode=0;mode<10;mode++){
+    for(unsigned mode=0;mode<runs;mode++){
         struct hold_counts none;
         sdr_sleep_ms(20);            // let a notice of the last run out first
         wifi_hold_say(false);
@@ -1881,9 +1881,10 @@ static bool command(char **w,int n){
         wifi_load_mode(atoi(w[2]));
         return true;
     }
-    if(!strcmp(w[0],"hold") && n==2 && ready && !used && esp_sdr_share_active()){
+    if(!strcmp(w[0],"hold") && n>=2 && n<=3 && ready && !used && esp_sdr_share_active()){
         used=true;
-        hold_trial(w[1]);
+        const int runs=n==3?atoi(w[2]):10;
+        hold_trial(w[1],runs>0 && runs<10?runs:10);
         return true;
     }
     if(!strcmp(w[0],"share") && n<=2 && ready && !used && esp_sdr_share_active()){

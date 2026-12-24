@@ -93,7 +93,24 @@ int wifi_link_save(const char *ssid,const char *password){
     nvs_close(h);
     return rc;
 }
+// Replaces the Wi-Fi library's writer of the Supported Rates element. esp_wifi_config_11b_rate() only covers
+// what we send. An access point that loses frames to Bluetooth falls back to 1 Mbit/s, where a frame no
+// longer fits between voice slots, and stays there. It cannot if we do not claim the 802.11b rates.
+static bool no_11b;
+uint8_t *ieee80211_add_rates(uint8_t *to,const uint8_t *rates,bool hash_to_element){
+    unsigned n=0;
+    for(unsigned i=0;i<rates[0] && i<8;i++){
+        const uint8_t rate=rates[1+i]&0x7f;
+        if(no_11b && (rate==2 || rate==4 || rate==11 || rate==22))continue;
+        to[2+n++]=rates[1+i];
+    }
+    if(hash_to_element && n<8)to[2+n++]=0xfb;
+    if(!n)return to;
+    to[0]=1;to[1]=n;
+    return to+2+n;
+}
 int wifi_link_start(unsigned options){
+    no_11b=options&4;
     nvs_handle_t h;
     if(nvs_open(SPACE,NVS_READONLY,&h)!=ESP_OK)return -ENOENT;
     int rc=-ENOTCONN;

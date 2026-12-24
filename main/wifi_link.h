@@ -10,7 +10,7 @@ struct wifi_counts {
     unsigned beacons,quiet;     // beacons heard, and the longest time without one in ms
     unsigned first,mean;        // when they had been received, in us after they were due
 };
-// Bit 0 refuses the 802.11b rates, bit 1 turns frame aggregation off.
+// Bit 0: send no 802.11b rates. Bit 1: no frame aggregation. Bit 2: do not claim the 802.11b rates either.
 int wifi_link_start(unsigned options);
 uint32_t wifi_link_mhz(void);
 bool wifi_link_up(void);
