@@ -210,7 +210,11 @@ other slots, and the headset answered there: in its retransmission window. None 
 acknowledged, and 49% of the microphone frames arrived. The bench peer shows the same when the board is moved
 by two slots on purpose (`shift 2`), three calls each, alternating: 50 to 53% of the microphone frames, no
 acknowledged repeats and 96.9 to 98.4% of the sound, against 99.5 to 99.8% and 99.5 to 100% in the agreed slot. The
-board now keeps the agreed slot. Repeats still have to be heard on this headset.
+board now keeps the agreed slot. In the next call the headset
+opened its audio after 4.9 seconds, in the agreed slot: 98.7% of the microphone frames arrived, 310 of 480
+repeats were acknowledged, 151 microphone packets were saved by one, and all three replies of the conversation
+came in time. The listener called it perfect. 108 transmissions missed their moment in that call, which is not
+explained yet.
 
 ## Limits
 
