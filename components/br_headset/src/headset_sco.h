@@ -46,6 +46,9 @@ enum { WIDE_SLOTS=12, WIDE_BYTES=60, WIDE_BITS=WIDE_BYTES*8+16, WIDE_TYPE=6 };
 // The second exchange starts 2.5 ms after the first, in the last slots of a window of 4. A bench peer agreed to
 // 6 slots, and then never listened to the last two.
 enum { WIDE_AGAIN=8 };
+// Frames between two chances for the headset to say something. A headset that hangs up says so for a quarter of a
+// second, and is gone. With double packets such a chance costs no sound.
+enum { WIDE_POLL=32 };
 static inline unsigned wide_slot(uint32_t clock,unsigned init){
     return (((clock^((init&2u)<<26))&0xfffffff)>>1)%WIDE_SLOTS;
 }
@@ -131,7 +134,7 @@ static inline int fade_sample(const struct sco_stats *a,unsigned frame,int x,uns
 }
 static inline bool sco_quiet(const struct sco_stats *a){
     if(!a->received || a->air)return true;
-    if(a->live)return !live_held(&a->live->play);
+    if(a->live)return live_quiet(&a->live->play,240);
     unsigned frame=a->sent-a->first_rx;
     if(a->second || a->edges)return second_quiet(frame);
     if(a->echo)return echo_quiet(echo_time(a->echo,frame));

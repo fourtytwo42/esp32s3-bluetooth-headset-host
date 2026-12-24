@@ -67,6 +67,7 @@ PROFILES = {
     'double': dict(about='like hidden, and takes voice packets of double size', hidden=True, packets=NO_EDR & ~0x40 | EV3 | HV3),
     'sleepy': dict(about='listens for a call only every 2.56 seconds', scan=(0x1000, 0x12)),
     'quitter': dict(about='hangs up two seconds into the call', drop_after=2.0, expect='drop'),
+    'double-quitter': dict(about='the same with voice packets of double size', drop_after=2.0, window=POWER, packets=NO_EDR & ~0x40 | EV3 | HV3, expect='drop'),
     'vanisher': dict(about='disappears two seconds into the call', vanish_after=2.0, expect='drop'),
     'amnesiac': dict(about='has forgotten the pairing', forget=True, expect='fail'),
     'impostor': dict(about='has the wrong key', wrong_key=True, expect='fail'),

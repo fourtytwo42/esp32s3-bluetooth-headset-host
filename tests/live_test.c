@@ -27,6 +27,12 @@ int main(void){
     assert(live_put(&a.play,in,2000)==LIVE_ROOM && !live_put(&a.play,in,1));
     assert(live_get(&a.play,out,2000)==LIVE_ROOM && !memcmp(in,out,2*LIVE_ROOM));
     for(int i=0;i<LIVE_ROOM;i++)assert(!a.play.pcm[i]);
+    // Silence that waits is still silence. Sound after it counts only within reach.
+    memset(in,0,sizeof in);in[300]=129;
+    assert(live_quiet(&a.play,240));
+    live_put(&a.play,in,400);
+    assert(live_quiet(&a.play,240) && !live_quiet(&a.play,301));
+    live_drop(&a.play);
     // A gap fades to silence without a jump, and is counted.
     for(int i=0;i<20;i++)in[i]=8000;
     live_put(&a.play,in,20);

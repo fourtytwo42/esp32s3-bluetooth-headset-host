@@ -534,7 +534,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     // Fades of 45 ms are routine on this radio, and a weak headset can stay silent much longer.
     // Hang up after 6 s without a reply. The specification default for link supervision is 20 s.
     // Working calls opened their voice link within about 700 exchanges. Setup polls every 15 ms.
-    enum { MAX_ROUNDS=10000, LINK_LOSS=1600, LOSS_TICKS=6*3200, SETUP_ROUNDS=3000, CODEC_POLLS=600 };
+    enum { MAX_ROUNDS=10000, LINK_LOSS=1600, LOSS_TICKS=6*3200, SETUP_ROUNDS=3000, CODEC_POLLS=600, DETACH_TRIES=12 };
     uint32_t heard_tick=c->elapsed;
     unsigned block_loss[(MAX_ROUNDS+31)/32]={0};
     const unsigned limit=live?1u<<28:can_voice?(long_trial?MAX_ROUNDS+minutes*16000:max_trial?1952:scotest?1280:1024):384;
@@ -575,7 +575,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     uint64_t mark_at=0,mark_armed=0,mark_captured=0,mark_next=0;
     unsigned usual=0,weak_n[10]={0},weak_found[10]={0},weak_clean[10]={0},weak_bits[10]={0};
     bool was_parked=false;
-    for(unsigned k=1;k<=limit+33;k++){
+    for(unsigned k=1;k<=limit+33+DETACH_TRIES;k++){
         mark_next=sdr_cycles64();REDO(1);
         // While waiting for the peer's SSP work, use a 15 ms interval.
         // Leave the next exchange fast whenever a control reply is queued.
@@ -614,7 +614,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             // HV3 replies carry no ACL-U. Give up a frame about twice a second, in
             // silence, so the headset can still deliver volume and call commands.
             bool quiet=sco_quiet(&stats_sco);
-            if(talk_trial && sco_poll_due(stats_sco.sent-last_poll,quiet || wide))poll=true;     // free with double packets
+            if(talk_trial && (wide?stats_sco.sent-last_poll>=WIDE_POLL:sco_poll_due(stats_sco.sent-last_poll,quiet)))poll=true;     // free with double packets
             const bool open=esco_trial && stats_sco.received && !lm.removing;
             poll_place=open?esco_poll_place(&places):ESCO_PLACES;
             const unsigned poll_slot=open?2*poll_place:esco_trial?esco_poll_slot(lm.voice_request[7]):2;
@@ -896,7 +896,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             }
             if(remove_wait>40)done=true;
         }
-        bool close=done || k==limit+33 || connected>=limit || lm.step==LM_STOP ||
+        bool close=done || k>=limit+33 || connected>=limit || lm.step==LM_STOP ||
                    (long_trial && !voice_start && connected>=SETUP_ROUNDS) ||
                    (connected>=(long_trial?MAX_ROUNDS:max_trial?1120:can_voice && persist?480:384) && !lm.sco_active);
         // With the encryption start pending there is no unambiguous
@@ -945,7 +945,10 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                 again_first++;
             }
         }
-        if(close){data[0]=7<<1;data[1]=proof->phase==AUTH_FAILED?5:0x13;n=2;}
+        if(close){
+            if(lm.sco_active)ack_slot=true;         // whatever slot this is, it no longer carries voice
+            data[0]=7<<1;data[1]=proof->phase==AUTH_FAILED?5:0x13;n=2;
+        }
         struct bt_header h={.lt_addr=1,.type=n?BT_TYPE_DM1:BT_TYPE_POLL,
                             .flow=1,.arqn=lm.ack,.seqn=lm_tx_seq(&lm,n!=0)};
         size_t len;
@@ -1064,7 +1067,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             rc=-52;break;
         }
         if(t.session_us>peak)peak=t.session_us;
-        if(close){detach=1;break;}
+        if(close)detach++;
         if(scotest && lm.sco_active){
             if(k==voice_start)ack_tx=h.arqn && h.type==BT_TYPE_POLL;
             if(h.type==voice_type){
@@ -1243,6 +1246,12 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             if(!checked && ev_slot)ev_bad++;
         }
         else empty++;
+        if(close){
+            // A headset that misses the goodbye takes itself for connected, often for 20 s, and answers no call.
+            if((checked && hdr.lt_addr==1 && hdr.arqn) || detach>=DETACH_TRIES)break;
+            done=true;
+            continue;
+        }
         if(scan){
             channel_seen(&channels,freq-2402,checked && hdr.lt_addr==target);
             scan_n++;scan_busy+=channel_heard(&channels,freq-2402,br_magnitude(b.words,480));

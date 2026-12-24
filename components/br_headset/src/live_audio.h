@@ -39,6 +39,15 @@ static inline void live_drop(struct live_ring *r){
     while(live_get(r,none,32)){}
     for(volatile int16_t *p=none;p<none+32;p++)*p=0;
 }
+// Nothing above -48 dBFS among the next n samples.
+static inline bool live_quiet(const struct live_ring *r,unsigned n){
+    const unsigned at=atomic_load_explicit(&r->out,memory_order_relaxed),held=live_held(r);
+    for(unsigned i=0;i<n && i<held;i++){
+        const int x=r->pcm[(at+i)%LIVE_ROOM];
+        if(x>128 || x<-128)return false;
+    }
+    return true;
+}
 // The next frame for the headset. A gap fades out instead of stopping dead.
 static inline void live_play(struct live_audio *a,int16_t *pcm,size_t n){
     if(atomic_exchange(&a->forget,false))live_drop(&a->play);
