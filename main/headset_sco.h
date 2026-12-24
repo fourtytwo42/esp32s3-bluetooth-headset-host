@@ -61,6 +61,10 @@ struct sco_stats {
     bool ev,ack,short_ev,hv2;
     unsigned fec_bad,fec_fixed;
     unsigned crc_errors,sequence;
+    bool late;                  // this frame goes out in the retransmission window only, so nothing of its pair was heard yet
+    uint8_t ahead[256];         // see sco_prepare
+    unsigned ahead_width,ahead_sent;
+    uint32_t ahead_clk;
     uint8_t last[30];           // the outgoing EV3 frame, in case the peer missed it
     // Two-way check: frame clock since the first inbound HV3, block levels only.
     bool talk,mix,air;
@@ -109,12 +113,8 @@ static inline bool sco_quiet(const struct sco_stats *a){
     if(a->echo)return echo_quiet(echo_time(a->echo,frame));
     return a->mix?mix_quiet(frame,a->clip,a->clip_length):talk_quiet(frame);
 }
-static inline size_t sco_generate(struct sco_stats *a,const struct acl_security *sec,
-                     uint32_t lap,uint8_t uap,uint32_t clk,struct bt_header *h,uint8_t *bits){
-    if(sec->phase!=ENC_VERIFIED || (a->ev && a->hv2))return 0;
-    h->type=a->hv2?6:7;
-    if(a->ev){h->lt_addr=VOICE_ADDR;h->seqn=a->sequence&1;h->arqn=a->ack;}
-    if(bt_encode_packet(lap,uap,(clk>>1)&63,h,NULL,0,NULL,0,bits)!=126)return 0;
+// The sound of one frame, encoded, encrypted and whitened for the clock of its slot. Returns the bits written.
+static inline unsigned sco_payload(struct sco_stats *a,const struct acl_security *sec,uint8_t uap,uint32_t clk,uint8_t *out){
     int16_t pcm[30]={0};
     unsigned samples=a->hv2 || (a->ev && a->short_ev)?20:30;
     // Two short, quiet 1 kHz bursts at -36 dBFS. No microphone loopback.
@@ -141,18 +141,37 @@ static inline size_t sco_generate(struct sco_stats *a,const struct acl_security 
     if(a->ev)memcpy(a->last,octets,30);
     a->copy=a->second && a->ev && a->received?second_mode(a->sent-a->first_rx,a->air):SECOND_GOOD;
     if(a->copy!=SECOND_GOOD)memset(octets,0x55,sizeof octets);
-    for(unsigned i=0;i<samples*8;i++)bits[126+i]=(octets[i/8]>>(i%8))&1;
+    for(unsigned i=0;i<samples*8;i++)out[i]=(octets[i/8]>>(i%8))&1;
     unsigned width=samples*8+(a->ev?16:0);
-    if(a->ev)bt_crc16(bits+126,samples*8,uap,bits+126+samples*8);
-    if(a->copy!=SECOND_GOOD)for(unsigned i=0;i<16;i++)bits[126+samples*8+i]^=1;
-    if(!br_crypt_payload(sec->key,sec->addr,clk,bits+126,width))return 0;
-    acl_whiten(bits+126,width,clk);
+    if(a->ev)bt_crc16(out,samples*8,uap,out+samples*8);
+    if(a->copy!=SECOND_GOOD)for(unsigned i=0;i<16;i++)out[samples*8+i]^=1;
+    if(!br_crypt_payload(sec->key,sec->addr,clk,out,width))return 0;
+    acl_whiten(out,width,clk);
     if(a->hv2){
         uint8_t coded[240];
-        bt_fec23_encode(bits+126,160,coded);
-        memcpy(bits+126,coded,sizeof coded);
+        bt_fec23_encode(out,160,coded);
+        memcpy(out,coded,sizeof coded);
         width=240;
     }
+    return width;
+}
+// Do that work ahead, for the next voice frame, while there is time. Another frame in its place drops it.
+static inline void sco_prepare(struct sco_stats *a,const struct acl_security *sec,uint8_t uap,uint32_t clk){
+    if(sec->phase!=ENC_VERIFIED || !a->ev || a->short_ev)return;
+    a->ahead_clk=clk;a->ahead_sent=a->sent;
+    a->ahead_width=sco_payload(a,sec,uap,clk,a->ahead);
+}
+static inline size_t sco_generate(struct sco_stats *a,const struct acl_security *sec,
+                     uint32_t lap,uint8_t uap,uint32_t clk,struct bt_header *h,uint8_t *bits){
+    if(sec->phase!=ENC_VERIFIED || (a->ev && a->hv2))return 0;
+    h->type=a->hv2?6:7;
+    if(a->ev){h->lt_addr=VOICE_ADDR;h->seqn=a->sequence&1;h->arqn=a->ack && !a->late;}
+    if(bt_encode_packet(lap,uap,(clk>>1)&63,h,NULL,0,NULL,0,bits)!=126)return 0;
+    unsigned width=a->ahead_sent==a->sent && a->ahead_clk==clk?a->ahead_width:0;
+    if(width)memcpy(bits+126,a->ahead,width);
+    else width=sco_payload(a,sec,uap,clk,bits+126);
+    a->ahead_width=0;
+    if(!width)return 0;
     a->ack=false;
     a->sent++;
     return 126+width;

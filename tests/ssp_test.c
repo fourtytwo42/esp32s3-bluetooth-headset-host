@@ -91,6 +91,20 @@ static void sco_trial(void){
         assert(br_crypt_payload(sec.key,sec.addr,clk,first+126,256) && br_crypt_payload(sec.key,sec.addr,again,second+126,256));
         assert(!memcmp(first+126,second+126,256) && bt_crc16_check(second+126,240,second+366,42));
     }
+    // Prepared ahead or not, the same bits. Another frame in its place drops what was prepared.
+    {
+        struct sco_stats now={.ev=true,.talk=true,.edges=true,.received=1},ahead=now;
+        for(unsigned i=0;i<1000;i++){
+            const uint32_t clk=(i*12+(i%2?0:4))&0xfffffff;
+            uint8_t x[400],y[400];
+            now.sequence=ahead.sequence=i;now.late=ahead.late=!(i%2);now.ack=ahead.ack=true;
+            if(i%3)sco_prepare(&ahead,&sec,42,clk);
+            assert(sco_generate(&now,&sec,0x123456,42,clk,&h,x)==382 && h.arqn==i%2);
+            assert(sco_generate(&ahead,&sec,0x123456,42,clk,&h,y)==382 && !memcmp(x,y,382));
+        }
+        sco_prepare(&ahead,&sec,42,4);
+        assert(sco_generate(&ahead,&sec,0x123456,42,8,&h,bits)==382 && !ahead.ahead_width);
+    }
     // `second`: a damaged first copy fails its check and holds silence. The second copy is whole.
     a=(struct sco_stats){.ev=true,.talk=true,.second=true,.received=1};
     unsigned seen[3]={0};
