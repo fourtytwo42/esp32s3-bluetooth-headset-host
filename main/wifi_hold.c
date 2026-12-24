@@ -4,6 +4,8 @@
 #include <errno.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/queue.h"
+#include <stdlib.h>
 #include "esp_timer.h"
 #include "esp_wifi.h"
 #include "esp_mac.h"
@@ -43,28 +45,49 @@ void wifi_hold_say(bool hold){
     held=hold;
     if(esp_wifi_80211_tx(WIFI_IF_STA,frame[hold],HEADER,true)!=ESP_OK)counts.refused++;
 }
+// The network stack's way out. See the --wrap options in CMakeLists.txt. Anything we send tells the access
+// point that we are awake, and it would answer into the next voice slot. So keep our frames too until the gap.
+int __real_esp_wifi_internal_tx(wifi_interface_t ifx,void *buffer,uint16_t len);
+esp_err_t __real_esp_wifi_internal_tx_by_ref(wifi_interface_t ifx,void *buffer,size_t len,void *netstack);
+struct waiting { wifi_interface_t ifx; uint16_t len; uint8_t data[]; };
+enum { WAITING=16 };
+static QueueHandle_t outgoing;
+static bool keep(wifi_interface_t ifx,const void *buffer,size_t len){
+    if(!by_default || !held || !outgoing || len>1600)return false;
+    struct waiting *w=malloc(sizeof *w+len);
+    if(!w)return false;
+    w->ifx=ifx;w->len=len;
+    memcpy(w->data,buffer,len);
+    if(xQueueSend(outgoing,&w,0)==pdTRUE)return true;
+    free(w);
+    counts.full++;
+    return false;
+}
+static void let_out(void){
+    struct waiting *w;
+    while(outgoing && xQueueReceive(outgoing,&w,0)==pdTRUE){
+        __real_esp_wifi_internal_tx(w->ifx,w->data,w->len);
+        free(w);
+        counts.kept++;
+    }
+}
+int __wrap_esp_wifi_internal_tx(wifi_interface_t ifx,void *buffer,uint16_t len){
+    return keep(ifx,buffer,len)?ESP_OK:__real_esp_wifi_internal_tx(ifx,buffer,len);
+}
+esp_err_t __wrap_esp_wifi_internal_tx_by_ref(wifi_interface_t ifx,void *buffer,size_t len,void *netstack){
+    return keep(ifx,buffer,len)?ESP_OK:__real_esp_wifi_internal_tx_by_ref(ifx,buffer,len,netstack);
+}
 void wifi_hold_default(bool hold){
     by_default=hold;
     wifi_hold_say(hold);
-}
-// The network stack's way out. See the --wrap options in CMakeLists.txt.
-int __real_esp_wifi_internal_tx(wifi_interface_t ifx,void *buffer,uint16_t len);
-int __wrap_esp_wifi_internal_tx(wifi_interface_t ifx,void *buffer,uint16_t len){
-    const int rc=__real_esp_wifi_internal_tx(ifx,buffer,len);
-    if(by_default && held)wifi_hold_say(true);
-    return rc;
-}
-esp_err_t __real_esp_wifi_internal_tx_by_ref(wifi_interface_t ifx,void *buffer,size_t len,void *netstack);
-esp_err_t __wrap_esp_wifi_internal_tx_by_ref(wifi_interface_t ifx,void *buffer,size_t len,void *netstack){
-    const esp_err_t rc=__real_esp_wifi_internal_tx_by_ref(ifx,buffer,len,netstack);
-    if(by_default && held)wifi_hold_say(true);
-    return rc;
+    if(!hold)let_out();
 }
 static void on_close(void *arg){wifi_hold_say(by_default);}
 static void speak(void *arg){
     for(;;){
         ulTaskNotifyTake(pdTRUE,portMAX_DELAY);
         wifi_hold_say(false);
+        let_out();
         const int left=(int)(gap_us-gap_lead)-(int)((uint32_t)esp_timer_get_time()-gap_from);
         if(left>50)esp_timer_start_once(closing,left);
         else wifi_hold_say(by_default);
@@ -78,6 +101,8 @@ bool wifi_hold_start(const uint8_t ap[6]){
         frame[i][0]=NULL_FUNCTION;frame[i][1]=TO_AP|(i?ASLEEP:0);
         memcpy(frame[i]+4,ap,6);memcpy(frame[i]+10,own,6);memcpy(frame[i]+16,ap,6);
     }
+    outgoing=xQueueCreate(WAITING,sizeof(struct waiting *));
+    if(!outgoing)return false;
     const esp_timer_create_args_t t={.callback=on_close,.name="hold"};
     if(esp_timer_create(&t,&closing)!=ESP_OK ||
        xTaskCreatePinnedToCore(speak,"hold",3072,NULL,21,&speaker,0)!=pdPASS)return false;

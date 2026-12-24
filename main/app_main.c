@@ -102,8 +102,8 @@ static void rates_print(const struct rate_counts *r){
     P("\n");
 }
 static void hold_print(const struct hold_counts *h){
-    P(" release=%u/%u us=%u/%u hold=%u/%u us=%u/%u refused=%u\n",h->sent[0],h->failed[0],h->mean[0],h->longest[0],
-      h->sent[1],h->failed[1],h->mean[1],h->longest[1],h->refused);
+    P(" release=%u/%u us=%u/%u hold=%u/%u us=%u/%u refused=%u kept=%u full=%u\n",h->sent[0],h->failed[0],h->mean[0],h->longest[0],
+      h->sent[1],h->failed[1],h->mean[1],h->longest[1],h->refused,h->kept,h->full);
 }
 static void wifi_print(void){
     if(wifi_ms[1]){rates_print(&rates_saved);P("RAW NOTICES");hold_print(&hold_saved);}
