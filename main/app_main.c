@@ -593,8 +593,10 @@ struct next_frame { struct sco_stats *stats; const struct acl_security *sec; uin
 static void next_prepare(void *arg){ struct next_frame *n=arg; sco_prepare(n->stats,n->sec,n->uap,n->clk); }
 static struct repeat_risk risk;
 struct wide_next { const struct sco_stats *stats; const struct acl_security *sec; uint32_t clk; uint8_t uap,*bits; bool ready; };
-struct wide_reply { const struct acl_security *sec; uint32_t clk; uint8_t *mask; };
-static void wide_expect(void *arg){ struct wide_reply *r=arg; wide_mask(r->sec,r->clk,r->mask); }
+// A first reply without a header, still to be read from the samples in rx_iq. There is time for that while the
+// second packet is on the air.
+struct wide_look { struct wide_wait *to; const uint8_t *key; int match; uint8_t uap; bool due; };
+static void wide_read_late(void *arg);
 static void wide_prepare(void *arg){ struct wide_next *n=arg; n->ready=wide_repeat(n->stats,n->sec,n->uap,n->clk,n->bits); }
 static bool wide_trial;         // `double`: two frames of sound in one packet at 2 Mbit/s, if the headset can
 static unsigned wide_close=1000;
@@ -637,6 +639,13 @@ static void fast_read(void *arg){
     fast.average=br_average(fast_words+fast.first*16-fast.from,fast.count-fast.first*16,4*(2*FAST_SIDE+382)+4,&rx_iq);
     fast.hit=fast.average && br_filtered_rx(&rx_iq,2*FAST_SIDE,fast.ac,382,fast.reply,fast.capacity,&fast.sample,&fast.read);
     fast.done=true;
+}
+static void wide_read_late(void *arg){
+    struct wide_look *l=arg;
+    if(!l->due)return;
+    l->due=false;
+    l->to->any=edr_rx(&wide_filter,&rx_iq,WIDE_SAMPLES,l->match,l->to->bits,WIDE_BITS,l->to->doubt,NULL);
+    l->to->good=l->to->any && wide_open(l->key,l->uap,l->to->bits);
 }
 // Incoming sound goes to the core that runs Wi-Fi. This one only has time for the radio.
 enum { SOUND_QUEUE=32 };
@@ -701,6 +710,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     memset(&wide_first,0,sizeof wide_first);
     static uint8_t wide_twice[WIDE_BITS],wide_key[WIDE_BITS];
     uint64_t redo_from=0;
+    struct wide_look look={.to=&wide_first,.key=wide_key,.uap=c->local.uap};
     bool redo_due=false,redo_ready=false,map_due=false,map_change=false;
     uint8_t map_next[10];
     static uint8_t wide_out[WIDE_BITS],wide_in[WIDE_BITS],wide_doubt[WIDE_BYTES+2];
@@ -1200,6 +1210,8 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                 len=redo_ready && wide_repeat_head(&stats_sco,c->local.lap,c->local.uap,clk,!wide_first.waiting,&h,bits)?126:0;
                 wide_log.again++;
             }else{
+                wide_read_late(&look);          // if the second packet did not go out
+                wide_log.rescued+=wide_first.good;
                 wide_settle(&stats_sco,&wide_first);
                 len=wide_generate(&stats_sco,sec,c->local.lap,c->local.uap,clk,&h,bits,wide_out)?126:0;
                 wide_log.n++;wide_log.prep_us+=(unsigned)((sdr_cycles64()-begin)/240);
@@ -1261,8 +1273,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         if(slide)esp_sdr_tx_during(next_prepare,&following);
         struct wide_next second={&stats_sco,sec,(clk+WIDE_AGAIN)&0xfffffff,c->local.uap,wide_twice,false};
         if(can_redo)esp_sdr_tx_during(wide_prepare,&second);
-        struct wide_reply answer={sec,(clk+2)&0xfffffff,wide_key};
-        if(redo)esp_sdr_tx_during(wide_expect,&answer);
+        if(redo && look.due)esp_sdr_tx_during(wide_read_late,&look);
         rc=sdr_cycles64()+110*240>=at?-ETIME:bt_tx_send((uint32_t)at,freq,&t);
         esp_sdr_tx_during(NULL,NULL);
         unsigned begin=(unsigned)((t.t_begin_done-t.t_begin_start)/240);
@@ -1452,8 +1463,8 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             // Without a header, or too late for one: the sound comes 131 us later, and has its own check.
             const int32_t from=(int32_t)(armed-at);
             const unsigned groups=b.count/4<BR_GROUPS?b.count/4&~3U:BR_GROUPS;
-            blind=br_average(b.words,b.count,groups,&rx_iq) &&
-                  edr_rx(&wide_filter,&rx_iq,WIDE_SAMPLES,(reply_at-from)/60,wide_in,WIDE_BITS,wide_doubt,NULL);
+            look.match=(reply_at-from)/60;
+            look.due=br_average(b.words,b.count,groups,&rx_iq);
         }
         if(hit){
             bt_decode_header(reply+72,((clk+2)>>1)&63,c->local.uap,&hdr,&checked,NULL);
@@ -1503,21 +1514,39 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             }
         }
         if(wide && ev_slot){
-            const bool known=checked && hdr.lt_addr==VOICE_ADDR,any=wide_read || (blind && !checked);
-            const bool good=any && wide_open(wide_key,c->local.uap,wide_in);
+            const bool known=checked && hdr.lt_addr==VOICE_ADDR;
+            if(checked)look.due=false;              // a header, but no sound for us
+            bool any=wide_read,good=false;
             if(redo){
-                if(wide_first.waiting && good){
-                    wide_first.waiting=false;
-                    wide_deliver(&stats_sco,wide_in,wide_doubt,true,known);
-                    wide_log.again_heard++;
-                }else wide_log.mic_lost+=wide_first.waiting;
+                wide_log.rescued+=wide_first.good;
+                if(wide_first.waiting && !wide_first.good){
+                    wide_mask(sec,(clk+2)&0xfffffff,wide_key);
+                    if(look.due)any=edr_rx(&wide_filter,&rx_iq,WIDE_SAMPLES,look.match,wide_in,WIDE_BITS,wide_doubt,NULL);
+                    if(any && wide_open(wide_key,c->local.uap,wide_in)){
+                        wide_first.waiting=false;
+                        wide_deliver(&stats_sco,wide_in,wide_doubt,true,known);
+                        wide_log.again_heard++;
+                    }else wide_log.mic_lost++;
+                }
+                look.due=false;
                 wide_settle(&stats_sco,&wide_first);
+                ssp_clear(wide_in,sizeof wide_in);
             }else{
                 const bool idle=known && hdr.type==BT_TYPE_NULL;          // it had nothing to say
-                wide_log.good+=good && known;wide_log.rescued+=good && !known;
                 redo_ready=second.ready;
+                const bool hurry=can_redo && redo_ready && sdr_cycles64()+500*240<at+WIDE_AGAIN*75000;
+                if(any)good=wide_open(wide_key,c->local.uap,wide_in);
+                else if(look.due && !hurry){
+                    look.due=false;
+                    any=edr_rx(&wide_filter,&rx_iq,WIDE_SAMPLES,look.match,wide_in,WIDE_BITS,wide_doubt,NULL);
+                    good=any && wide_open(wide_key,c->local.uap,wide_in);
+                }
+                wide_log.good+=good && known;wide_log.rescued+=good && !known;
                 redo_due=can_redo && redo_ready && (!known || !hdr.arqn || (!good && !idle));
-                if(redo_due && sdr_cycles64()+500*240>at+WIDE_AGAIN*75000){redo_due=false;wide_log.slow++;}
+                if(redo_due && !look.due && sdr_cycles64()+470*240>at+WIDE_AGAIN*75000){redo_due=false;wide_log.slow++;}
+                if(look.due && !redo_due){          // cannot happen while a missing header asks for a repeat
+                    look.due=false;
+                }
                 const unsigned decided=(unsigned)((sdr_cycles64()-at)/240);
                 wide_log.decided+=decided;if(decided>wide_log.decided_peak)wide_log.decided_peak=decided;
                 if(redo_due){
@@ -1527,7 +1556,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                 }
                 if(redo_due && !good){
                     wide_first.waiting=true;wide_first.any=any;wide_first.sure=known;
-                    memcpy(wide_first.bits,wide_in,WIDE_BITS);memcpy(wide_first.doubt,wide_doubt,sizeof wide_doubt);
+                    if(any){memcpy(wide_first.bits,wide_in,WIDE_BITS);memcpy(wide_first.doubt,wide_doubt,sizeof wide_doubt);}
                 }else{
                     wide_log.mic_lost+=stats_sco.received && !good;
                     wide_deliver(&stats_sco,any?wide_in:NULL,wide_doubt,good,known);

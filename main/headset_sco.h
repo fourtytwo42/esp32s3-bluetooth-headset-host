@@ -386,9 +386,9 @@ static inline void wide_deliver(struct sco_stats *a,uint8_t *bits,const uint8_t 
     if(bits)ssp_clear(bits,WIDE_BITS);
 }
 // What came of the first exchange, while the second may still bring something better.
-struct wide_wait { bool waiting,any,sure; uint8_t bits[WIDE_BITS],doubt[WIDE_BYTES+2]; };
+struct wide_wait { bool waiting,any,sure,good; uint8_t bits[WIDE_BITS],doubt[WIDE_BYTES+2]; };
 static inline void wide_settle(struct sco_stats *a,struct wide_wait *w){
-    if(w->waiting)wide_deliver(a,w->any?w->bits:NULL,w->doubt,false,w->sure);
+    if(w->waiting)wide_deliver(a,w->any?w->bits:NULL,w->doubt,w->good,w->sure);
     ssp_clear(w,sizeof *w);
 }
 static inline bool sco_level(struct sco_stats *a,const struct acl_security *sec,
