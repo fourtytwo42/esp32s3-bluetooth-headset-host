@@ -54,7 +54,7 @@ in both. The missing intervals had little energy, which suggests a multipath
 null more than interference, but neither is proven.
 
 The central used to announce adaptive hopping with all 79 channels, which
-avoids nothing. [channel_map.h](../main/channel_map.h) now compares voice
+avoids nothing. [channel_map.h](../components/br_headset/src/channel_map.h) now compares voice
 replies per channel during the call. It drops channels that do clearly worse
 than the better ones, keeps at least 24, and tries dropped ones again later.
 In a replay of the recorded trace with a similar rule, the kept channels had
@@ -341,7 +341,7 @@ Two causes of lost replies were found with the bench peer.
 
 **The reply decoder had almost no channel filter.** It added 2 of the 16
 samples in each symbol, so noise and transmitters several MHz away reached
-every decision. `main/filtered_rx.h` averages groups of four samples, then
+every decision. `components/br_headset/src/filtered_rx.h` averages groups of four samples, then
 applies a five-tap filter. In the host test, a signal 3 MHz away and three
 times stronger leaves the plain decoder with 0 of 145 packets and the filtered
 one with all 145, without a wrong bit.
@@ -396,7 +396,7 @@ One attempt just before dropped as encryption started. The cause is unknown.
 
 Levels cannot show whether speech can be understood. `echo` before a two-way
 trial lets the wearer judge. One beep, 4 s to speak, two beeps, then those 4 s
-come back, twice per call. `main/echo.h` keeps the speech in RAM at one byte
+come back, twice per call. `components/br_headset/src/echo.h` keeps the speech in RAM at one byte
 per sample. It is never logged, stored or sent anywhere but the headset, and it
 is wiped when the command returns. Playback is limited to about -12 dBFS.
 
@@ -437,7 +437,7 @@ Changes since, none tried with a headset yet:
   frames. Those with 32 to 63 averaged 22 wrong bits of 240.
 - The sound of a frame with 32 or more is dropped. In a simulation, CVSD speech
   with fewer errors than that was closer to the original than a filled gap.
-- The echo test fills gaps by repeating the last pitch period (`main/conceal.h`).
+- The echo test fills gaps by repeating the last pitch period (`components/br_headset/src/conceal.h`).
 - The trace records when a strong burst starts and stops, and its offset from
   the tuned channel, to identify the source.
 
@@ -638,7 +638,7 @@ time:
 In three earlier calls the receiver overloaded at 72.
 
 The gain now follows the level of the peer's voice frames, from 40 up to 60
-(`main/rx_gain.h`). `fixgain` keeps the old behaviour. In three alternating pairs of
+(`components/br_headset/src/rx_gain.h`). `fixgain` keeps the old behaviour. In three alternating pairs of
 calls the bench peer settled at 52 each time, and 1,900 samples of whole frames were
 replaced against 3,070 with `fixgain`. Unnoticed wrong bits in whole frames were higher
 in each of the three calls with automatic gain, 1,881 to 2,529 against 1,411 to 1,790. The

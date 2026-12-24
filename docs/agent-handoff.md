@@ -64,13 +64,14 @@ version. This lab has experimental HFP control. A2DP is future work.
 
 | Area | Entry points |
 | --- | --- |
-| Console, discovery and live radio loop | `main/app_main.c` functions `run`, `probe`, `connect_trial`, `cadence` |
-| Paging, clock, link control | `main/central.c`, `main/link_setup.h` |
-| RF timing, GFSK, header and payload coding | `components/esp_sdr/`, `components/bt_br/`, `main/scheduled_rx.h` |
-| Authentication, bond persistence and encrypted ACL | `main/ssp.c`, `main/auth_link.h`, `main/bond_store.c`, `main/secure_acl.h` |
-| SDP, L2CAP, RFCOMM, call indicators and AT commands | `main/headset_sdp.c`, `main/headset_rf.c`, `main/hfp_ag.c` |
-| Voice negotiation and live payloads | `main/headset_sco.h` including `sco_setup`, `sco_generate`, `sco_level`, and `main/cvsd.c` |
-| Offline checks and audio buffers | `tests/ssp_test.c`, `tests/loopback.c`, `tests/btbb_reference.c`, `tests/hfp_test.c`, `main/voice_pcm.c` |
+| Console, discovery and live radio loop | `components/br_headset/src/headset_call.c` functions `connect_trial`, `cadence`. Trials and `probe` in `components/br_headset/lab/lab_trials.h` |
+| Interface for applications | `components/br_headset/include/br_headset.h`, `main/example.c` |
+| Paging, clock, link control | `components/br_headset/src/central.c`, `components/br_headset/src/link_setup.h` |
+| RF timing, GFSK, header and payload coding | `components/esp_sdr/`, `components/bt_br/`, `components/br_headset/src/scheduled_rx.h` |
+| Authentication, bond persistence and encrypted ACL | `components/br_headset/src/ssp.c`, `components/br_headset/src/auth_link.h`, `components/br_headset/src/bond_store.c`, `components/br_headset/src/secure_acl.h` |
+| SDP, L2CAP, RFCOMM, call indicators and AT commands | `components/br_headset/src/headset_sdp.c`, `components/br_headset/src/headset_rf.c`, `components/br_headset/src/hfp_ag.c` |
+| Voice negotiation and live payloads | `components/br_headset/src/headset_sco.h` including `sco_setup`, `sco_generate`, `sco_level`, and `components/br_headset/src/cvsd.c` |
+| Offline checks and audio buffers | `tests/ssp_test.c`, `tests/loopback.c`, `tests/btbb_reference.c`, `tests/hfp_test.c`, `components/br_headset/src/voice_pcm.c` |
 
 ## Evidence from the T10
 

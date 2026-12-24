@@ -115,6 +115,17 @@ Each of these ended the connection before, and no longer does. None of them need
 - With Wi-Fi busy the board hears about a tenth of the frames from the headset with an error or not at all.
   Most of those are still usable sound. The scorer lists both as *Heard whole* and *Heard usable*.
 
+## Endings
+
+Found with several calls in one session of the [component](component.md):
+
+- The board said goodbye once and did not wait for the acknowledgement. In 2 of 14 calls the headset missed it, stayed
+  connected for 20 s and answered no page meanwhile. Now it repeats the goodbye until acknowledged, 12 times at most.
+  In the next 8 calls the headset heard it every time.
+- A headset that hangs up tries to say so for about a quarter of a second, and only when polled. With double packets
+  the board now polls every 32 frames, or 120 ms, and noticed it both times. With ordinary packets a poll costs sound,
+  so the board often misses it and ends the call after 6 s without a reply.
+
 ## Limits
 
 This is one adapter with its own controller. It can't copy another maker's radio, two earbuds sharing a

@@ -44,7 +44,7 @@ The access point does not know the board is away and relies on its retries.
 4. Run the SDR from one task pinned to core 1. Keep your application, Wi-Fi
    and audio services on core 0.
 5. Join Wi-Fi first with power saving off and a 20 MHz channel.
-   [wifi_link.c](../main/wifi_link.c) is a small example. An existing station
+   [wifi_link.c](../components/lab_wifi/wifi_link.c) is a small example. An existing station
    works if you pass its channel's centre frequency.
 
 ```c
@@ -57,7 +57,7 @@ esp_wifi_set_bandwidth(WIFI_IF_STA, WIFI_BW20);
 // ...connect, then find the channel's centre in MHz...
 
 if (esp_sdr_share_begin(wifi_mhz)) return;   // returns holding the radio
-// Set the filter, gain and transmitter as prepare() in main/app_main.c does.
+// Set the filter, gain and transmitter as radio_start() in components/br_headset/src/headset_call.c does.
 esp_sdr_fastlock_reset();
 esp_sdr_fastlock_enable(1);
 for (unsigned mhz = 2402; mhz <= 2480; mhz++) esp_sdr_set_freq(mhz);
@@ -75,15 +75,15 @@ for (;;) {
 Learning all 79 channels up front matters. A channel's first tune takes much
 longer and would overrun a voice slot.
 
-`cadence()` in [app_main.c](../main/app_main.c) shows a complete encrypted
-link that takes and gives the radio around each exchange. `probe()` and
-`connect_trial()` show longer inquiry and paging bursts with gaps for Wi-Fi.
+`cadence()` in [headset_call.c](../components/br_headset/src/headset_call.c) shows a complete encrypted
+link that takes and gives the radio around each exchange. `connect_trial()`, and
+`probe()` in [lab_trials.h](../components/br_headset/lab/lab_trials.h), show longer paging and inquiry bursts with gaps for Wi-Fi.
 
 Wi-Fi on the other core can delay your transmit setup past its start time. The
 send call then returns `-ETIME` and nothing goes out. Treat it as a missed
 slot and retry the same data.
 
-[channel_map.h](../main/channel_map.h) drops Bluetooth channels that lose
+[channel_map.h](../components/br_headset/src/channel_map.h) drops Bluetooth channels that lose
 voice, based on replies and not on the Wi-Fi channel. Our bench data did not
 show that avoiding the Wi-Fi channel alone would be enough. It needs a peer
 that supports adaptive hopping.
@@ -98,7 +98,7 @@ seconds. `RAW RATES` in the log shows it: `1M` and `repeats` go up together.
 
 1. Every N voice frames it leaves one out, which opens a gap of over 5 ms.
 2. Outside those gaps it tells the access point that the station sleeps, with the power management flag of
-   IEEE 802.11, so that frames are kept there. [wifi_hold.c](../main/wifi_hold.c) sends the two frames.
+   IEEE 802.11, so that frames are kept there. [wifi_hold.c](../components/lab_wifi/wifi_hold.c) sends the two frames.
 3. The board's own frames wait for the gap too. Anything sent in between would tell the access point that the
    station is awake.
 
@@ -135,7 +135,7 @@ sets, so compare within a set only:
 
 With `turns 32 hold`, repeating every frame kept the access point at its slow speed in three
 of four calls. Repeating the riskiest fifth did so in none of three, but gained only about
-one point. `main/repeat_risk.h` picks those frames from recent losses, by channel and
+one point. `components/br_headset/src/repeat_risk.h` picks those frames from recent losses, by channel and
 overall. It caught about a third of the damaged frames. These are few and short calls.
 
 Does a headset use the second copy? It never says so. `second` damages the first copies on

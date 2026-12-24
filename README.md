@@ -33,7 +33,8 @@ See [bench notes](docs/bench.md) for measurements and open questions.
 [Pretend headsets](docs/pretend-headsets.md) let a spare adapter stand in for many kinds of device.
 The [engineering handover](docs/agent-handoff.md) describes the next tests
 and the plan for hands-free and playback-only devices. To use the radio
-sharing in another project, start with [Wi-Fi and Bluetooth](docs/wifi-sharing.md).
+sharing in another project, start with [Wi-Fi and Bluetooth](docs/wifi-sharing.md). To add
+headset calls to an application, see [Use it in your project](docs/component.md).
 
 ## Build and test
 
@@ -120,7 +121,7 @@ The current parser accepts a single name token up to 26 bytes.
 | `scolong` | Longer HV3 trial with a private per-window trace. Keep the headset off your ears. |
 | `scotalk` | Direct call as in `resume`, then about 21 s of two-way HV3 with tones and microphone levels. Keep the headset off your ears. |
 | `freshlong`, `freshtalk` | The same two trials after refreshing the saved peer's clock through inquiry. |
-| `mix` | Type before a two-way trial. Replaces its tones with a steady tone, short beeps, a warble and your own clip, if `main/voice_clip.raw` existed at build time (16-bit little-endian mono at 8 kHz, up to 10 s). |
+| `mix` | Type before a two-way trial. Replaces its tones with a steady tone, short beeps, a warble and your own clip, if `components/br_headset/lab/voice_clip.raw` existed at build time (16-bit little-endian mono at 8 kHz, up to 10 s). |
 | `echo` | Type before a two-way trial. One beep, speak for 4 s, two beeps, then the headset plays your own voice back. Twice per call. The speech stays in RAM and is wiped when the call ends. |
 | `replay` | Type after `echo` to hear one recording twice. Faults at the same places both times are in the recording. Those that move arise on the way back. |
 | `filters` | Type before `air` to compare receive filter settings within one call. |
@@ -179,12 +180,13 @@ prevents a rebuild from reading the previous record.
 
 ## Source map
 
-- [Scheduler and console](main/app_main.c) coordinate timed radio exchanges.
+- [Application interface](components/br_headset/include/br_headset.h) and an [example](main/example.c) that uses it.
+- [Scheduler](components/br_headset/src/headset_call.c) coordinates timed radio exchanges. [Trials](components/br_headset/lab/lab_trials.h) are the console commands.
 - [Baseband](components/bt_br) and [SDR](components/esp_sdr) handle packet and radio operations.
-- [Link setup](main/link_setup.h), [pairing](main/ssp.c) and [bond storage](main/bond_store.c) manage session state.
-- [SDP](main/headset_sdp.c), [RFCOMM](main/headset_rf.c) and [HFP](main/hfp_ag.c) implement the control path.
-- [Radio sharing](components/esp_sdr/include/esp_sdr/esp_sdr_share.h) and the [Wi-Fi station](main/wifi_link.c) let Wi-Fi run beside the controller.
-- [Voice transport](main/headset_sco.h) and [CVSD](main/cvsd.c) implement the experimental voice path.
+- [Link setup](components/br_headset/src/link_setup.h), [pairing](components/br_headset/src/ssp.c) and [bond storage](components/br_headset/src/bond_store.c) manage session state.
+- [SDP](components/br_headset/src/headset_sdp.c), [RFCOMM](components/br_headset/src/headset_rf.c) and [HFP](components/br_headset/src/hfp_ag.c) implement the control path.
+- [Radio sharing](components/esp_sdr/include/esp_sdr/esp_sdr_share.h) and the [Wi-Fi station](components/lab_wifi/wifi_link.c) let Wi-Fi run beside the controller.
+- [Voice transport](components/br_headset/src/headset_sco.h) and [CVSD](components/br_headset/src/cvsd.c) implement the experimental voice path.
 
 Based on [yu1745/esp32s3-classic-bt](https://github.com/yu1745/esp32s3-classic-bt/tree/74aadb3938120017b07fa8630664fa48ef27ea7b).
 See [NOTICE](NOTICE.md) for component provenance and [LICENSE](LICENSE)

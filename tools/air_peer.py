@@ -3,7 +3,7 @@
 """Bench peer for the `air` command. Needs Linux, root and a spare adapter.
 
 Accepts one encrypted connection and one raw voice link from the board, then
-compares every received bit with the known pattern in main/air_pattern.h.
+compares every received bit with the known pattern in components/br_headset/src/air_pattern.h.
 Pairing keys stay in memory. Nothing here prints a device address.
 
 With `mix` before `air` the board sends CVSD audio. Name a .pcm file to record
