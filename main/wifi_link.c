@@ -35,6 +35,12 @@ static void on_clock(void *arg){
     beacon_phase=up && tsf>0?(int)(((tsf-now)%BEACON_US+BEACON_US)%BEACON_US):-1;
 }
 const uint8_t *wifi_link_home(void){return home;}
+bool wifi_link_clock(uint32_t *ticks){
+    const int64_t tsf=up?esp_wifi_get_tsf_time(WIFI_IF_STA):0;
+    if(tsf<=0)return false;
+    *ticks=(uint32_t)((uint64_t)tsf*2/625)&0x1ffff;
+    return true;
+}
 int wifi_link_beacon(int64_t us){
     const int phase=beacon_phase;
     return phase<0?-1:(int)((us+phase)%BEACON_US);

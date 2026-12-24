@@ -26,6 +26,7 @@ struct br_central {
     bool request_acked, response_ok;
     bool focus;         // the peer clock comes from a fresh inquiry. Set after br_page().
     bool blind;         // nothing is known of the peer clock. Set after br_page().
+                        // Both: the clock is remembered, and may be wrong if the peer was restarted since.
     bool wide_voice;    // and double-size voice frames
     bool raw_voice;     // also offer transparent SCO data. Set after br_page().
 };
@@ -54,8 +55,17 @@ static inline bool br_inquiry_pause(uint32_t turn){return turn%60>=43;}
 // The pause moves in each 1.28 s. At a fixed place it could cover the same peer's window every time: one adapter
 // listened every 2.58 s, 30 whole pauses.
 static inline bool br_page_pause(uint32_t elapsed){return (elapsed+(elapsed>>12)*234)%276>=212;}
+// The same with a choice of both lengths. In each 1.28 s the pattern moves on by a little over a third of its period.
+static inline bool br_page_rest(uint32_t elapsed,unsigned on,unsigned period){
+    const unsigned move=(period*3/8+period-4096%period)&~3U;
+    return (elapsed+(elapsed>>12)*move)%period>=on;
+}
 // Paging without a clock is a search too: 1024 turns of 1.25 ms fill 1.28 s, and each 1.28 s covers other frequencies.
 static inline unsigned br_page_step(uint32_t elapsed){return ((elapsed>>2)+(elapsed>>12)*10)&31;}
+// A remembered clock gets the first two windows of a peer to itself, then every other turn. The turns between search
+// as if nothing were known.
+enum { BR_RECALL_ONLY=2*4096+512 };
+static inline bool br_recall_turn(uint32_t elapsed){return elapsed<BR_RECALL_ONLY || !(elapsed>>2&1);}
 // With one ID per slot pair, half a train per 10 ms. Swap the halves every 2.56 s, so that a
 // window that missed its frequency gets the other half when the same train comes round.
 static inline unsigned br_page_half(uint32_t elapsed){return ((elapsed>>5)^(elapsed>>13))&1;}

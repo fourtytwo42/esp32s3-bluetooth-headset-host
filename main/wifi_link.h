@@ -18,6 +18,8 @@ int wifi_link_rssi(void);
 const uint8_t *wifi_link_home(void);     // address of the access point
 // Time from the access point's last beacon to the given esp_timer time, in us. Negative if unknown.
 int wifi_link_beacon(int64_t us);
+// The access point's clock in units of 312.5 us, modulo 2^17. False without one.
+bool wifi_link_clock(uint32_t *ticks);
 int wifi_link_save(const char *ssid,const char *password);
 // mode 0: pings only, 1: also download, 2: also upload,
 // 3: also 64 kbit/s each way, echoed by the peer, like a voice service.

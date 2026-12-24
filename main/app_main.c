@@ -65,6 +65,10 @@ static struct bt_fhs audio;
 static uint64_t observed;
 static uint64_t wanted_peer;    // the address a search looks for
 static bool linked;             // the last page reached a connection
+// The peer's clock against the access point's, from an earlier call.
+static bool clock_recalled,clock_heard;
+static uint32_t clock_base,clock_diff;
+static unsigned pace_on,pace_period;     // `pace`: ticks of paging in each period, once the first windows have passed
 static bool page_map;           // record the answers to 15 s of paging, and never connect
 static struct {uint32_t tick;uint8_t channel,level;} answers[128];
 static unsigned answer_n;
@@ -85,7 +89,7 @@ static void wifi_report(const struct wifi_counts *n,unsigned ms){
 static struct wifi_counts wifi_saved[2];
 static unsigned wifi_ms[2];
 static uint64_t wifi_from;
-static struct chat_counts chat_saved;
+static struct chat_counts chat_saved,chat_search;
 static struct rate_counts rates_saved;
 static struct hold_counts hold_saved;
 static void wifi_mark(int phase){
@@ -97,6 +101,7 @@ static void wifi_mark(int phase){
     wifi_chat_read(&talk);
     wifi_rates_read(&rates_saved);wifi_hold_read(&hold_saved);
     if(phase==1)chat_saved=talk;
+    if(phase==0)chat_search=talk;
     if(phase>=0){wifi_saved[phase]=n;wifi_ms[phase]=(unsigned)((now-wifi_from)/240000);}
     wifi_from=now;
 }
@@ -116,6 +121,12 @@ static void wifi_print(void){
       (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT));
     if(wifi_ms[1]>5000 && wifi_saved[1].pings && !wifi_saved[1].replies)esp_wifi_statis_dump(WIFI_STATIS_ALL);
     for(int i=0;i<2;i++)if(wifi_ms[i]){P("RAW WIFI %s",names[i]);wifi_report(&wifi_saved[i],wifi_ms[i]);wifi_ms[i]=0;}
+    if(chat_search.turns || chat_search.missing){
+        P("RAW CHAT SEARCH replies=%u missing=%u need",chat_search.turns,chat_search.missing);
+        for(unsigned i=0;i<chat_search.turns && i<CHAT_TURNS;i++)P(" %u",(unsigned)chat_search.need[i]);
+        P("\n");
+        memset(&chat_search,0,sizeof chat_search);
+    }
     if(chat_saved.turns || chat_saved.missing){
         P("RAW CHAT replies=%u missing=%u wait",chat_saved.turns,chat_saved.missing);
         for(unsigned i=0;i<chat_saved.turns && i<CHAT_TURNS;i++)P(" %u",chat_saved.wait[i]);
@@ -842,6 +853,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         // fail, sample all three return phases without transmitting.
         if(lm.sco_active && !done){
             if(!voice_start)voice_start=k;
+            if(stats_sco.received>=400 && !lm.removing && !sd.pending)lm_ask_clock(&lm);
             if(!esco_trial)shift=long_trial && !talk_trial?sco_sweep(stats_sco.sent):0;
             else shift=esco_shift;
             // Use a single POLL to ACK SCO setup before the first HV3.
@@ -1785,6 +1797,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     ssp_clear(&rx_iq,sizeof rx_iq);
     wifi_mark(1);
     if(turn_hold)wifi_hold_default(false);
+    clock_heard=lm.clock_known;clock_diff=lm.clock_offset;
     print_trace(anchor);
     for(unsigned i=0;i<late_n;i++)P("RAW LATE frame=%u armed=%u captured=%u next=%u ready=%u begin=%u\n",late_at[i].frame,
         late_at[i].armed,late_at[i].captured,late_at[i].next,late_at[i].ready,late_at[i].begin);
@@ -1980,11 +1993,14 @@ static void connect_trial(void) {
     uint64_t start=sdr_cycles64()+1200*240;
     // Some peers listen only every 5.2 s. Aimed, 15.4 s hold two or three windows of theirs.
     const bool aimed=fresh && !sweep_only;
-    uint32_t estimated=!fresh?0:((audio.clk27_2<<2)+(start-observed)/75000)&0xfffffff;
+    uint32_t estimated=!fresh?0:((audio.clk27_2<<2)+(start-observed)/75000)&0xfffffff,home=0;
+    if(!fresh && !sweep_only && !clock_recalled)clock_recalled=clock_load(&clock_base);
+    const bool recall=!fresh && !sweep_only && clock_recalled && wifi_link_clock(&home);
+    if(recall)estimated=(clock_base+home+(uint32_t)((start-sdr_cycles64())/75000))&0x1ffff;
     if(!br_page(&c,&local,&audio,(start/300000*4)&0xfffffff,estimated,page_map?24000:aimed?24576:fresh?16384:DIRECT_SLOTS))return;
     c.raw_voice=air_raw();
     c.wide_voice=lm_wide=wide_trial;
-    c.focus=aimed;c.blind=!aimed;
+    c.focus=aimed || recall;c.blind=!aimed;
     unsigned sends=0,first=0,second=0,replies=0,peak=0,late=0,setup=0;
     int missed=0,min_lead=1250;
     unsigned nulls=0,requests=0,types=0;
@@ -1994,7 +2010,7 @@ static void connect_trial(void) {
         enum br_state state=c.state;
         bool page=state==BR_PAGE;
         if(page && esp_sdr_share_active()){
-            if(br_page_pause(c.elapsed)){
+            if(pace_on && c.elapsed>=BR_RECALL_ONLY?br_page_rest(c.elapsed,pace_on,pace_period):br_page_pause(c.elapsed)){
                 esp_sdr_share_give();
                 while(sdr_cycles64()<start+(uint64_t)c.elapsed*75000){}
                 br_finish(&c,false,NULL);
@@ -2087,10 +2103,15 @@ static void connect_trial(void) {
         P("RAW ANSWER ms=%u phase=%u channel=%u %s=%u k=%u\n",(unsigned)(answers[i].tick*5/16),
           (unsigned)((c.offset+c.start+answers[i].tick)%4096*5/16),answers[i].channel,page_map?"level":"fhs",answers[i].level,
           (unsigned)(((c.offset+c.start+answers[i].tick)>>12)&31));
-    P("RAW CLOCK peer=%u offset=%u waited_ms=%u aimed=%d\n",(unsigned)(audio.clk27_2<<2),(unsigned)c.offset,
-      fresh?(unsigned)((start-observed)/240000):0,aimed);
+    P("RAW CLOCK peer=%u offset=%u waited_ms=%u aimed=%d recalled=%d\n",(unsigned)(audio.clk27_2<<2),(unsigned)c.offset,
+      fresh?(unsigned)((start-observed)/240000):0,aimed,recall);
     answer_n=0;
     if(!rc && c.state==BR_NEEDS_SECURITY && c.response_ok)cadence(&c,start,my_id);
+    if(clock_heard && wifi_link_clock(&home)){
+        const uint32_t ours=c.start+(uint32_t)((sdr_cycles64()-start)/75000);
+        const uint32_t base=((((ours>>2)+clock_diff)<<2)-home)&0x1ffff;
+        P("RAW PEER clock=%u off=%d saved=%d\n",(unsigned)base,clock_recalled?(int)((base-clock_base+0x10000)&0x1ffff)-0x10000:0,clock_save(base));
+    }
     P("RAW setup_us=%u missed=%d min_lead_us=%d nulls=%u types=%x requests=%u acked=%d\n",
       setup,missed,min_lead,nulls,types,requests,c.request_acked);
     rx_report();
@@ -2115,6 +2136,12 @@ static void search(void){
     }
 }
 static bool command(char **w,int n){
+    if(n==2 && !strcmp(w[0],"clock") && ready && !used){      // the clock a test peer had in an earlier call
+        clock_base=(unsigned)atoi(w[1])&0x1ffff;clock_recalled=true;P("RAW clock\n");return true;
+    }
+    if(n==3 && !strcmp(w[0],"pace") && ready && !used && atoi(w[1])>=36 && atoi(w[2])>atoi(w[1]) && atoi(w[2])<=1024){
+        pace_on=atoi(w[1])&~3;pace_period=atoi(w[2])&~3;P("RAW pace %u of %u\n",pace_on,pace_period);return true;
+    }
     if(n==1 && !strcmp(w[0],"answers") && ready && !used){page_map=true;P("RAW answers\n");return true;}
     if(n==1 && !strcmp(w[0],"sweep") && ready && !used){sweep_only=true;P("RAW sweep\n");return true;}
     if(n==1 && !strcmp(w[0],"compare") && ready && !used){compare_rx=true;P("RAW compare\n");return true;}

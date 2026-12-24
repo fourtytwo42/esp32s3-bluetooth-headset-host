@@ -114,6 +114,14 @@ static void setup_tests(void) {
     b[0]=6;b[1]=51;
     lm_rx(&m,&h,b,2);
     assert(m.step==LM_ACCEPTED && m.ack);
+    // The clock is asked for once. The answer needs no reply.
+    lm_ask_clock(&m);
+    assert(lm_request(&m,b)==1 && b[0]==10);
+    h.seqn=1;b[0]=12;b[1]=0x34;b[2]=0x92;
+    lm_rx(&m,&h,b,3);
+    assert(m.clock_known && m.clock_offset==0x1234 && m.step==LM_ACCEPTED && m.ack && m.delivered && !lm_request(&m,b));
+    lm_ask_clock(&m);
+    assert(!lm_request(&m,b));
     puts("BR extended features, host accept, rejection and duplicate tests passed");
 }
 static void failures(void) {
@@ -278,6 +286,38 @@ static void called(void) {
         }
     }
 }
+// A page to a peer whose clock is remembered. Right, or useless because the peer was restarted since.
+static void recalled(void) {
+    static const unsigned share[][2]={{212,276},{136,276},{68,140},{92,276}};
+    struct bt_fhs local={.lap=0x140883,.uap=0x15},peer={.lap=0x233445,.uap=0x41,.sr=1};
+    const uint32_t a=((peer.uap&15u)<<24)|peer.lap;
+    for(unsigned s=0;s<4;s++)for(int wrong=0;wrong<2;wrong++){
+        unsigned worst=0,n=0,lost=0;
+        double sum=0;
+        for(unsigned from=0;from<4096;from+=133)for(unsigned k=wrong?2:0;k<(wrong?31u:2u);k++,n++){
+            struct br_central c;
+            struct br_round r;
+            const uint32_t clock=(20+k)*4096+77;
+            assert(br_page(&c,&local,&peer,0,20*4096+77,48000));
+            c.focus=c.blind=true;
+            bool heard=false;
+            while(!heard && c.elapsed<95000){
+                const bool rest=c.elapsed>=BR_RECALL_ONLY?br_page_rest(c.elapsed,share[s][0],share[s][1]):br_page_pause(c.elapsed);
+                if(!rest && (c.elapsed+4096-from)%4096<36){
+                    assert(br_plan(&c,&r));
+                    // The peer keeps one frequency for a whole window.
+                    if(r.tx[br_page_half(c.elapsed)]==bt_hop_page_scan(a,clock+c.elapsed-(c.elapsed+4096-from)%4096))heard=true;
+                }
+                if(!heard)assert(!br_finish(&c,true,NULL));
+            }
+            lost+=!heard;sum+=c.elapsed;
+            if(c.elapsed>worst)worst=c.elapsed;
+        }
+        printf("Recalled clock, %s, paging %u of %u: heard after %.1f s on average, %.1f at worst, %u of %u not in 30 s\n",
+               wrong?"wrong":"right",share[s][0],share[s][1],sum/n/3200,worst/3200.,lost,n);
+        assert(wrong || worst<=2*4096+40);
+    }
+}
 static void focused(void) {
     struct bt_fhs local={.lap=0x140883,.uap=0x15},peer={.lap=0x233445,.uap=0x41,.sr=1};
     const uint32_t a=((peer.uap&15u)<<24)|peer.lap;
@@ -345,6 +385,7 @@ static void paused(void) {
 int main(void) {
     failures();
     focused();
+    recalled();
     searched();
     unpaused();
     called();

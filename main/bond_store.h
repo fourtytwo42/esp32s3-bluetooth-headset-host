@@ -11,4 +11,8 @@ bool bond_commit(const struct ssp *s);
 // must pair first. Nothing is read from or written to flash after this call.
 void bond_bench(uint64_t address,const uint8_t key[16]);
 bool bond_is_bench(void);
+// The saved peer's clock, less a clock that outlives a restart: the access point's. Both in units of 312.5 us, modulo
+// 2^17. It has a namespace of its own, so that the bond is never rewritten for it. Not kept for a test peer.
+bool clock_load(uint32_t *base);
+bool clock_save(uint32_t base);
 void bond_clear_ram(void);

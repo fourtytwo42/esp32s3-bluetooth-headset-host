@@ -102,3 +102,28 @@ void bond_clear_ram(void){
     ssp_clear(&blob,sizeof blob);
     known=false;
 }
+struct clock_note { uint8_t address[6]; uint16_t spare; uint32_t base; };
+bool clock_load(uint32_t *base){
+    nvs_handle_t handle;
+    struct clock_note n;
+    size_t len=sizeof n;
+    if(!known || bench || nvs_open("br_clock",NVS_READONLY,&handle)!=ESP_OK)return false;
+    const esp_err_t err=nvs_get_blob(handle,"headset1",&n,&len);
+    nvs_close(handle);
+    if(err!=ESP_OK || len!=sizeof n || memcmp(n.address,saved.address,6) || n.base>0x1ffff)return false;
+    *base=n.base;
+    return true;
+}
+// Spare the flash: a change of less than 50 ms does not matter.
+bool clock_save(uint32_t base){
+    uint32_t old;
+    if(!known || bench || base>0x1ffff)return false;
+    if(clock_load(&old) && ((base-old+160)&0x1ffff)<=320)return true;
+    nvs_handle_t handle;
+    struct clock_note n={.base=base};
+    memcpy(n.address,saved.address,6);
+    if(nvs_open("br_clock",NVS_READWRITE,&handle)!=ESP_OK)return false;
+    const bool ok=nvs_set_blob(handle,"headset1",&n,sizeof n)==ESP_OK && nvs_commit(handle)==ESP_OK;
+    nvs_close(handle);
+    return ok;
+}
