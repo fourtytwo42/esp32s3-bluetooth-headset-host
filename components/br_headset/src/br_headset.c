@@ -28,12 +28,14 @@ static void radio_task(void *arg){
 }
 bool br_headset_start(void){
     if(radio)return true;
+    live_init(&live);
     sdr_os_init();
     return headset_call_reserve() && xTaskCreatePinnedToCore(radio_task,"headset",16384,NULL,5,&radio,1)==pdPASS;
 }
 bool br_headset_connect(void){
     if(!radio || atomic_load(&busy))return false;
     live.missed=live.lost=live.sent=live.confirmed=live.due=live.heard=live.codecs=0;
+    live_rate(&live,8000);
     atomic_store(&live.stop,false);
     atomic_store(&live.forget,false);
     atomic_store(&busy,true);
@@ -51,5 +53,5 @@ void br_headset_status(struct br_headset_status *out){
     *out=(struct br_headset_status){
         .state=!radio?BR_HEADSET_OFF:!on?BR_HEADSET_IDLE:atomic_load(&live.talking)?BR_HEADSET_TALKING:BR_HEADSET_CONNECTING,
         .end=on?BR_HEADSET_END_NONE:live.end,.sent=live.sent,.confirmed=live.confirmed,.due=live.due,.heard=live.heard,
-        .play_missed=live.missed,.record_lost=live.lost,.codecs=live.codecs};
+        .play_missed=live.missed,.record_lost=live.lost,.codecs=live.codecs,.rate=live.rate};
 }

@@ -48,6 +48,11 @@ bool ag_local_event(struct hfp_ag *a,bool end,ag_emit emit,void *ctx){
     }
     return true;
 }
+const char *ag_choose(struct hfp_ag *a,bool wideband){
+    a->codec=wideband && (a->codecs&2)?2:1;
+    a->selecting=true;a->selected=false;
+    return a->codec==2?"\r\n+BCS: 2\r\n":"\r\n+BCS: 1\r\n";
+}
 static const char *command(struct hfp_ag *a){
     const char *s=a->line;
     unsigned v;
@@ -111,7 +116,7 @@ static const char *command(struct hfp_ag *a){
         return OK;
     }
     if(a->stage!=AG_READY)return ERROR;
-    if(a->selecting && a->cvsd && !strcmp(s,"AT+BCS=1")){
+    if(a->selecting && a->cvsd && !strcmp(s,a->codec==2?"AT+BCS=2":"AT+BCS=1")){
         a->selecting=false;a->selected=true;
         return OK;
     }

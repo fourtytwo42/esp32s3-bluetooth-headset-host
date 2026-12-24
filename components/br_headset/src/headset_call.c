@@ -463,7 +463,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     uint8_t bits[400],reply[382],data[27];
     struct lm_setup lm;
     lm_start(&lm,c->remote_features[7]&128,c->remote_seq);
-    lm.raw_voice=air_raw();
+    lm.raw_voice=air_raw() || live;
     bool wide=wide_trial && esco_trial && talk_trial && (c->remote_features[5]&32);
     const bool wide_asked=wide;
     memset(&wide_log,0,sizeof wide_log);
@@ -731,6 +731,10 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             voice_again=tick+(voice_refused==2?0:1600);         // half a second for a busy headset
             if(wide){                       // ask again for ordinary frames before anything else
                 wide=false;voice_type=7;channels.every=0;
+                if(stats_sco.wideband){         // wideband speech only goes into double packets here
+                    sco_codec(&stats_sco,false);
+                    sd.rf.ag.selected=false;finish_polls=32;
+                }
                 lm.voice_refused=voice_refused=0;voice_again=tick;
             }
             if(voice_refused>=2 && ev && can_sco)ev=esco_trial=lm.extended_voice=stats_sco.ev=false;
@@ -806,10 +810,9 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                         if(ag->hangup)sd.failed=true;
                         if(can_voice && ag->stage==AG_READY && ag->negotiate && ag->cvsd &&
                            !ag->selecting && !ag->selected && !sd.pending && !sd.rf.used && finish_polls>=32){
-                            static const char codec[]="\r\n+BCS: 1\r\n";
-                            memcpy(sd.rf.buffer,codec,sizeof codec-1);
-                            sd.rf.used=sizeof codec-1;
-                            ag->selecting=true;
+                            const char *codec=ag_choose(ag,live && wide);
+                            sd.rf.used=strlen(codec);
+                            memcpy(sd.rf.buffer,codec,sd.rf.used);
                         }
                         if(sd.failed || (sd.service && !sd.verified_resume && ++finish_polls>=6))done=true;
                         else if(can_voice && calltest && afh_peer && !switch_tick && ag->stage==AG_READY &&
@@ -839,7 +842,8 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                                 else if(scotest){
                                     sco_init=clk>>27?2:0;
                                     if(ev)out.p[7]=esco_window;
-                                    if(air_raw())out.p[ev?14:6]=3;
+                                    if(live)sco_codec(&stats_sco,wide && ag->selected && ag->codec==2);
+                                    if(air_raw() || stats_sco.wideband)out.p[ev?14:6]=3;
                                     out.p[ev?4:2]=sco_init;
                                     out.p[ev?5:3]=sco_slot(first,sco_init);
                                     if(wide)wide_setup(&out,first);
@@ -1783,7 +1787,7 @@ static void connect_trial(void) {
     const bool recall=!fresh && !sweep_only && clock_recalled && wifi_air_clock(&home);
     if(recall)estimated=(clock_base+home+(uint32_t)((start-sdr_cycles64())/75000))&0x1ffff;
     if(!br_page(&c,&local,&audio,(start/300000*4)&0xfffffff,estimated,page_map?24000:aimed?24576:fresh?16384:DIRECT_SLOTS))return;
-    c.raw_voice=air_raw();
+    c.raw_voice=air_raw() || live;
     c.wide_voice=lm_wide=wide_trial;
     c.focus=aimed || recall;c.blind=!aimed;
     unsigned sends=0,first=0,second=0,replies=0,peak=0,late=0,setup=0;

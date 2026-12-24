@@ -7,8 +7,12 @@
 #include <string.h>
 int main(void){
     static struct live_audio a;
-    int16_t in[2000],out[2000];
-    for(int i=0;i<2000;i++)in[i]=(int16_t)(i*37+1);
+    enum { MANY=3000 };
+    static int16_t in[MANY],out[MANY];
+    live_init(&a);
+    assert(a.rate==8000 && a.play.room==LIVE_PLAY/2);
+    live_rate(&a,16000);
+    for(int i=0;i<MANY;i++)in[i]=(int16_t)(i*37+1);
     // Uneven pieces come out in order, also past the end of the ring and of the counters.
     atomic_store(&a.play.in,0xfffffe00u);atomic_store(&a.play.out,0xfffffe00u);
     unsigned put=0,got=0;
@@ -19,14 +23,14 @@ int main(void){
         const unsigned n=live_get(&a.play,piece,(step*5)%397);
         for(unsigned i=0;i<n;i++)assert(piece[i]==(int16_t)(got+i));
         got+=n;
-        assert(put-got==live_held(&a.play) && put-got<=LIVE_ROOM);
+        assert(put-got==live_held(&a.play) && put-got<=LIVE_PLAY);
     }
     live_drop(&a.play);
     assert(!live_held(&a.play));
     // Never more than fits, and nothing taken stays in memory.
-    assert(live_put(&a.play,in,2000)==LIVE_ROOM && !live_put(&a.play,in,1));
-    assert(live_get(&a.play,out,2000)==LIVE_ROOM && !memcmp(in,out,2*LIVE_ROOM));
-    for(int i=0;i<LIVE_ROOM;i++)assert(!a.play.pcm[i]);
+    assert(live_put(&a.play,in,MANY)==LIVE_PLAY && !live_put(&a.play,in,1));
+    assert(live_get(&a.play,out,MANY)==LIVE_PLAY && !memcmp(in,out,2*LIVE_PLAY));
+    for(int i=0;i<LIVE_PLAY;i++)assert(!a.play.pcm[i]);
     // Silence that waits is still silence. Sound after it counts only within reach.
     memset(in,0,sizeof in);in[300]=129;
     assert(live_quiet(&a.play,240));
@@ -49,6 +53,6 @@ int main(void){
     assert(!live_held(&a.play) && !atomic_load(&a.forget) && !out[0]);
     // A reader that stays away loses new sound, not the order of the old.
     for(int i=0;i<40;i++)live_record(&a,in+30,30);
-    assert(live_held(&a.record)==LIVE_ROOM && a.lost==40*30-LIVE_ROOM);
+    assert(live_held(&a.record)==LIVE_RECORD && a.lost==40*30-LIVE_RECORD);
     puts("Live sound: order, limits, gaps and clearing passed");
 }

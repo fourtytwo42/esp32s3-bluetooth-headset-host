@@ -23,16 +23,19 @@ static volatile int loudest;
 
 // Moves sound every 10 ms, as an application's audio task would.
 static void sound(void *arg){
-    static int16_t pcm[160];
+    static int16_t pcm[320];
     unsigned n=0;
     for(;;){
-        const size_t got=br_headset_record(pcm,160);
+        struct br_headset_status s;
+        br_headset_status(&s);
+        const unsigned rate=s.rate?s.rate:8000,part=rate/50;
+        const size_t got=br_headset_record(pcm,part);
         for(size_t i=0;i<got;i++)if(abs(pcm[i])>loudest)loudest=abs(pcm[i]);
         if(mode==ECHO)br_headset_play(pcm,got);
         else if(mode==BEEP){                    // 1 kHz, half of each second, quiet
             static const int8_t wave[8]={0,45,64,45,0,-45,-64,-45};
-            for(unsigned i=0;i<160;i++)pcm[i]=(n+i)%8000<4000?16*wave[(n+i)%8]:0;
-            n+=br_headset_play(pcm,160);
+            for(unsigned i=0;i<part;i++)pcm[i]=(n+i)%rate<rate/2?16*wave[(n+i)/(rate/8000)%8]:0;
+            n+=br_headset_play(pcm,part);
         }
         vTaskDelay(pdMS_TO_TICKS(10));
     }
@@ -42,8 +45,8 @@ static void report(void){
     static const char *const ends[]={"none","us","peer","lost","silent","refused","unknown","wifi","radio"};
     struct br_headset_status s;
     br_headset_status(&s);
-    P("BLOCK state=%s end=%s sent=%u confirmed=%u due=%u heard=%u missed=%u lost=%u codecs=%u loudest=%d free=%u least=%u\n",states[s.state],ends[s.end],
-      s.sent,s.confirmed,s.due,s.heard,s.play_missed,s.record_lost,s.codecs,loudest,(unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),
+    P("BLOCK state=%s end=%s sent=%u confirmed=%u due=%u heard=%u missed=%u lost=%u codecs=%u rate=%u loudest=%d free=%u least=%u\n",states[s.state],ends[s.end],
+      s.sent,s.confirmed,s.due,s.heard,s.play_missed,s.record_lost,s.codecs,s.rate,loudest,(unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),
       (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT));
     loudest=0;
 }

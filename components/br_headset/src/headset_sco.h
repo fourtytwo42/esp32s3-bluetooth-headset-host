@@ -9,6 +9,7 @@
 #include "voice_repair.h"
 #include "second_copy.h"
 #include "live_audio.h"
+#include "msbc_link.h"
 enum { VOICE_ADDR=2 };
 // Core Vol 2 Part C 4.1.4. Basic hopping until the agreed instant.
 // AHS(79) preserves the central's hop. Only the response frequency changes.
@@ -70,7 +71,11 @@ static inline struct lmp_packet hv2_setup(uint32_t clk){
 // One HV2, HV3 or EV3 CVSD transport on an encrypted BR connection.
 struct sco_sound { unsigned at; uint32_t bad; uint8_t octets[30]; };     // one incoming frame
 struct sco_stats {
-    struct cvsd tx,rx;
+    bool wideband;              // both ways. Set by sco_codec() before the link opens, for double packets only.
+    union {
+        struct { struct cvsd tx,rx; struct repair repair; };
+        struct { struct msbc_encoder pack; struct msbc_input unpack; uint8_t first[MSBC_PIECE]; bool first_good; };
+    };
     unsigned sent,received,peak,sum[4],frames[4],runs;
     unsigned bins[8];
     // Samples to replace in the frame at hand. Kept frames by what was read: everything, no
@@ -80,7 +85,6 @@ struct sco_stats {
     unsigned trust[3][8][2];    // kept samples and wrong bits, by how and by samples replaced/4
     // Decoding and repair are too slow for the slot. If set, hands the frame to another core.
     void (*post)(const struct sco_sound *);
-    struct repair repair;
     unsigned next;              // first frame since first_rx not yet repaired
     bool ev,ack,short_ev,hv2;
     unsigned fec_bad,fec_fixed;
@@ -166,19 +170,31 @@ static inline void sco_octets(struct sco_stats *a,unsigned samples,uint8_t octet
     if(a->air)air_frame(a->sent%AIR_PERIOD,octets);
     else cvsd_encode(&a->tx,pcm,octets,samples);
 }
-// Two of them in one packet. The caller has the header sent at 1 Mbit/s and this at 2.
+static inline void sco_codec(struct sco_stats *a,bool wideband){
+    a->wideband=wideband;
+    if(wideband){
+        memset(&a->pack,0,sizeof a->pack);memset(&a->unpack,0,sizeof a->unpack);
+        a->first_good=false;
+    }else{memset(&a->tx,0,sizeof a->tx);memset(&a->rx,0,sizeof a->rx);memset(&a->repair,0,sizeof a->repair);}
+    if(a->live)live_rate(a->live,wideband?16000:8000);
+}
+// Two of them in one packet, or one wideband frame. The caller has the header sent at 1 Mbit/s and this at 2.
 static inline bool wide_generate(struct sco_stats *a,const struct acl_security *sec,uint32_t lap,uint8_t uap,uint32_t clk,
                                  struct bt_header *h,uint8_t *bits,uint8_t *out){
     if(sec->phase!=ENC_VERIFIED)return false;
     h->type=WIDE_TYPE;h->lt_addr=VOICE_ADDR;h->seqn=a->sequence&1;h->arqn=a->ack;
     if(bt_encode_packet(lap,uap,(clk>>1)&63,h,NULL,0,NULL,0,bits)!=126)return false;
-    for(unsigned half=0;half<2;half++){
-        uint8_t octets[30];
-        sco_octets(a,30,octets);
-        memcpy(a->wide_last+30*half,octets,30);
-        for(unsigned i=0;i<240;i++)out[240*half+i]=(octets[i/8]>>(i%8))&1;
+    if(a->wideband){
+        int16_t pcm[MSBC_SAMPLES]={0};
+        if(a->live && a->received)live_play(a->live,pcm,MSBC_SAMPLES);
+        msbc_pack(&a->pack,a->sent/2,pcm,a->wide_last);
+        ssp_clear(pcm,sizeof pcm);
+    }else for(unsigned half=0;half<2;half++){
+        sco_octets(a,30,a->wide_last+30*half);
         a->sent++;
     }
+    a->sent+=a->wideband?2:0;
+    for(unsigned i=0;i<WIDE_BYTES*8;i++)out[i]=(a->wide_last[i/8]>>(i%8))&1;
     a->ack=false;a->copy=SECOND_GOOD;
     bt_crc16(out,WIDE_BYTES*8,uap,out+WIDE_BYTES*8);
     if(!br_crypt_payload(sec->key,sec->addr,clk,out,WIDE_BITS))return false;
@@ -291,12 +307,29 @@ static inline void esco_polled(struct esco_polls *p,unsigned place,bool answered
 static inline unsigned esco_poll_rest(bool quiet){ return quiet?3:8; }
 // The agreed slot is kept for the whole call, however long the peer takes to open its audio. Trying other slots
 // lands in its retransmission window: a headset that opens late then answers there, and repeats miss it.
+// Half a wideband frame length. The second half completes it.
+static inline void sco_wideband(struct sco_stats *a,unsigned at,const uint8_t octets[MSBC_PIECE],bool good){
+    if(!(at&1)){memcpy(a->first,octets,MSBC_PIECE);a->first_good=good;return;}
+    uint8_t in[MSBC_FRAME];
+    int16_t pcm[MSBC_SAMPLES];
+    memcpy(in,a->first,MSBC_PIECE);memcpy(in+MSBC_PIECE,octets,MSBC_PIECE);
+    msbc_receive(&a->unpack,in,a->first_good,good,pcm);
+    a->first_good=false;
+    if(a->live)live_record(a->live,pcm,MSBC_SAMPLES);
+    ssp_clear(pcm,sizeof pcm);ssp_clear(in,sizeof in);
+}
 // Decode one incoming frame of a call, and any that were skipped before it.
 static inline void sco_decode(struct sco_stats *a,const struct sco_sound *in){
     static const uint8_t none[30];
     const unsigned at=in->at,slot=at/TALK_BLOCK;
     int16_t pcm[30];
     if(at-a->next>4)a->next=at;
+    if(a->wideband){
+        while(a->next<at)sco_wideband(a,a->next++,none,false);
+        sco_wideband(a,at,in->octets,!in->bad);
+        a->next=at+1;
+        return;
+    }
     while(a->next<at){
         repair_frame(&a->repair,&a->rx,none,REPAIR_ALL,pcm);
         if(a->live)live_record(a->live,pcm,30);
@@ -377,7 +410,7 @@ static inline void wide_deliver(struct sco_stats *a,uint8_t *bits,const uint8_t 
     }
     for(unsigned half=0;half<2;half++){
         uint8_t octets[30]={0};
-        uint32_t bad=good?0:bits?repair_mask(doubt+30*half):REPAIR_ALL;
+        uint32_t bad=good?0:bits && !a->wideband?repair_mask(doubt+30*half):REPAIR_ALL;
         if(!sure && __builtin_popcount(bad)>=8)bad=REPAIR_ALL;
         for(unsigned i=0;bits && i<240;i++)octets[i/8]|=bits[240*half+i]<<(i%8);
         if(a->air && bits && (sure || good)){

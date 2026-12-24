@@ -6,10 +6,12 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-enum { LIVE_ROOM=1024 };                // samples, a power of two
-struct live_ring { atomic_uint in,out; int16_t pcm[LIVE_ROOM]; };
+enum { LIVE_PLAY=2048, LIVE_RECORD=1024 };      // samples, powers of two. 128 and 64 ms at 16 kHz.
+struct live_ring { atomic_uint in,out; unsigned room; int16_t *pcm; };
 struct live_audio {
     struct live_ring play,record;
+    int16_t play_pcm[LIVE_PLAY],record_pcm[LIVE_RECORD];
+    unsigned rate;                      // samples a second, both ways
     atomic_bool stop,talking,forget;    // forget: drop what waits to be played
     int last;                           // of the samples played
     int end;                            // enum br_headset_end
@@ -17,13 +19,22 @@ struct live_audio {
     unsigned sent,confirmed,due,heard;
     unsigned codecs;                    // offered by the headset
 };
+// Between calls, when nothing waits to be played: 128 ms of room at either rate.
+static inline void live_rate(struct live_audio *a,unsigned rate){
+    a->rate=rate;a->play.room=rate==16000?LIVE_PLAY:LIVE_PLAY/2;
+}
+static inline void live_init(struct live_audio *a){
+    a->play.pcm=a->play_pcm;
+    a->record.room=LIVE_RECORD;a->record.pcm=a->record_pcm;
+    live_rate(a,8000);
+}
 static inline unsigned live_held(const struct live_ring *r){
     return atomic_load_explicit(&r->in,memory_order_acquire)-atomic_load_explicit(&r->out,memory_order_acquire);
 }
 static inline size_t live_put(struct live_ring *r,const int16_t *from,size_t n){
-    const unsigned at=atomic_load_explicit(&r->in,memory_order_relaxed),room=LIVE_ROOM-live_held(r);
+    const unsigned at=atomic_load_explicit(&r->in,memory_order_relaxed),room=r->room-live_held(r);
     if(n>room)n=room;
-    for(size_t i=0;i<n;i++)r->pcm[(at+i)%LIVE_ROOM]=from[i];
+    for(size_t i=0;i<n;i++)r->pcm[(at+i)%r->room]=from[i];
     atomic_store_explicit(&r->in,at+(unsigned)n,memory_order_release);
     return n;
 }
@@ -31,7 +42,7 @@ static inline size_t live_put(struct live_ring *r,const int16_t *from,size_t n){
 static inline size_t live_get(struct live_ring *r,int16_t *to,size_t n){
     const unsigned at=atomic_load_explicit(&r->out,memory_order_relaxed),held=live_held(r);
     if(n>held)n=held;
-    for(size_t i=0;i<n;i++){to[i]=r->pcm[(at+i)%LIVE_ROOM];r->pcm[(at+i)%LIVE_ROOM]=0;}
+    for(size_t i=0;i<n;i++){to[i]=r->pcm[(at+i)%r->room];r->pcm[(at+i)%r->room]=0;}
     atomic_store_explicit(&r->out,at+(unsigned)n,memory_order_release);
     return n;
 }
@@ -44,7 +55,7 @@ static inline void live_drop(struct live_ring *r){
 static inline bool live_quiet(const struct live_ring *r,unsigned n){
     const unsigned at=atomic_load_explicit(&r->out,memory_order_relaxed),held=live_held(r);
     for(unsigned i=0;i<n && i<held;i++){
-        const int x=r->pcm[(at+i)%LIVE_ROOM];
+        const int x=r->pcm[(at+i)%r->room];
         if(x>128 || x<-128)return false;
     }
     return true;

@@ -22,6 +22,8 @@ bb=components/bt_br/src
 "$work/hfp"
 "${CC:-cc}" "${flags[@]}" -D_GNU_SOURCE components/br_headset/src/msbc.c tests/msbc_test.c -lm -o "$work/hfp"
 "$work/hfp"
+"${CC:-cc}" "${flags[@]}" -D_GNU_SOURCE components/br_headset/src/msbc.c tests/msbc_link_test.c -lm -o "$work/hfp"
+"$work/hfp"
 "${CC:-cc}" "${flags[@]}" tests/turn_test.c -o "$work/hfp"
 "$work/hfp"
 "${CC:-cc}" "${flags[@]}" tests/live_test.c -o "$work/hfp"
@@ -44,7 +46,7 @@ echo '#define SOC_ECC_SUPPORTED 0' > "$work/soc/soc_caps.h"
 "${CC:-cc}" "${flags[@]}" -DBRLAB_SSP_TRIAL=1 -DuECC_SUPPORTS_secp192r1=1 \
   -I"$work" -I"$tc/port" -I"$tc/include" components/br_headset/src/{ssp,br_auth,br_cipher}.c tests/{ssp,br_auth}_test.c \
   "$tc"/src/{hmac,sha256,utils,ecc,ecc_dh,aes_encrypt,ccm_mode}.c "$bb/bt_bb.c" \
-  components/br_headset/src/{headset_sdp,headset_rf,hfp_ag,cvsd}.c -o "$work/security"
+  components/br_headset/src/{headset_sdp,headset_rf,hfp_ag,cvsd,msbc}.c -o "$work/security"
 "$work/security"
 if [[ "${BTBB_CHECK:-0}" == 1 ]]; then
     "${CC:-cc}" "${flags[@]}" -I"$work" -I"$tc/port" -I"$tc/include" \

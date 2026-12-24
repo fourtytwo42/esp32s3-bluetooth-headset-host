@@ -13,7 +13,7 @@ br_headset_connect();                       // returns at once
 struct br_headset_status s;
 br_headset_status(&s);
 if (s.state == BR_HEADSET_TALKING) {
-    br_headset_play(reply, count);          // mono, 16 bits, 8 kHz
+    br_headset_play(reply, count);          // mono, 16 bits, s.rate samples a second
     count = br_headset_record(speech, 160); // the microphone stays live during replies
 }
 br_headset_disconnect();
@@ -26,6 +26,17 @@ br_headset_disconnect();
 idf.py -B build-example -D SDKCONFIG=build-example/sdkconfig \
   -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.example" build
 ```
+
+## Two sound qualities
+
+A headset that offers wideband speech (mSBC) and takes voice packets of double size gets a call at 16000 samples a second,
+which carries speech up to 7 kHz. All others get CVSD at 8000, which ends below 4 kHz. `br_headset_status.rate` tells which
+one it is, from the moment the call is open. Both codecs are whole-number code. Per 7.5 ms on an ESP32-S3, measured on
+core 0 beside a running application, wideband takes 0.18 ms to pack and 0.25 ms to unpack, and CVSD 0.18 and 0.40 ms.
+
+If the headset refuses double packets, the call is set up again with CVSD. Tried with the bench headset so far: with frames
+that start anywhere in a packet, and with a headset that refuses. [msbc_test.c](../tests/msbc_test.c) also compares the
+codec with the one that comes with ESP-IDF, when built with it.
 
 ## Steps
 
@@ -46,7 +57,7 @@ idf.py -B build-example -D SDKCONFIG=build-example/sdkconfig \
 | | |
 | --- | --- |
 | Reserved bank | 64 KiB |
-| Static memory of the four components | mostly 30 KB for samples, 8 KB for tables, 4 KB for your sound |
+| Static memory of the four components | mostly 30 KB for samples, 8 KB for tables, 6 KB for your sound |
 | Heap, from `br_headset_start()` | 21 KB for two tasks |
 | Core 1 | all of it while connecting or talking |
 

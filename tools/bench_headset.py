@@ -7,14 +7,17 @@ Hands-Free Profile and takes a voice link. A profile gives it the habits of one 
 device. Everything it sees goes to a JSON file. Use a test link key only: it ends up there.
 
   bench_headset.py <profile> <seconds> <output.json> [link key in hex, or none] [keep] [sound] [say=FILE] [drop=SECONDS] [vanish=SECONDS]
+                   [wide=LIBRARY] [say16=FILE] [shift=BYTES]
   bench_headset.py list
 
 With 'keep' the adapter is not reset, so its clock runs on from one call to the next, as a headset's does.
 With 'say=FILE' its microphone speaks that file instead of a tone: 16 bits, 8000 samples a second, mono, repeated.
 With 'drop=' or 'vanish=' it hangs up or disappears that long after the voice link opened.
+With 'wide=' it speaks wideband to a gateway that chooses it. The library is built from msbc_peer.c. 'say16=' is the
+file to speak then, at 16000 samples a second, and 'shift=' starts its frames that many bytes into a packet.
 With 'sound' every profile decodes ordinary sound, as 'tones' does, instead of taking the bits as they are.
 """
-import base64, collections, json, math, select, signal, socket, struct, sys, time
+import base64, collections, ctypes, json, math, select, signal, socket, struct, sys, time
 from air_peer import BYTES, Adapter, match
 
 BLUETOOTH, DEFER, VOICE = 274, 7, 11
@@ -66,6 +69,8 @@ PROFILES = {
     'long-answers': dict(about='splits service discovery into short answers', split_sdp=12),
     'hidden': dict(about='already paired, so it takes calls but cannot be found', hidden=True),
     'tones': dict(about='like hidden, but decodes ordinary sound and lists the beeps', hidden=True, air=0x60, window=POWER, packets=NO_EDR & ~0x40 | EV3 | HV3),
+    'double-wideband': dict(about='like double, and offers wideband speech', hidden=True, codecs='1,2', packets=NO_EDR & ~0x40 | EV3 | HV3),
+    'double-wideband-single': dict(about='offers wideband speech, but refuses packets of double size', hidden=True, codecs='1,2'),
     'double': dict(about='like hidden, and takes voice packets of double size', hidden=True, packets=NO_EDR & ~0x40 | EV3 | HV3),
     'sleepy': dict(about='listens for a call only every 2.56 seconds', scan=(0x1000, 0x12)),
     'quitter': dict(about='hangs up two seconds into the call', drop_after=2.0, expect='drop'),
@@ -103,40 +108,52 @@ def place(stream, period=16384, chunk=12000):
 WAVE = [round(3000 * math.sin(math.pi * i / 4)) for i in range(8)]
 
 
-def beeps(stream):
+def beeps(stream, rate=8000):
     """Start, length in ms, pitch and level of each beep in 16-bit sound. Pieces under 50 ms apart are one beep."""
     pcm = struct.unpack(f'<{len(stream) // 2}h', stream[:len(stream) // 2 * 2])
-    out = []
-    for at in range(0, len(pcm) - 79, 80):
-        block = pcm[at:at + 80]
-        level = sum(map(abs, block)) / 80
+    out, n, ms = [], rate // 100, rate // 1000
+    for at in range(0, len(pcm) - n + 1, n):
+        block = pcm[at:at + n]
+        level = sum(map(abs, block)) / n
         if level < 200:
             continue
         crossings = sum((a < 0) != (b < 0) for a, b in zip(block, block[1:]))
-        if out and at - out[-1][1] < 400:
-            out[-1][1] = at + 80
+        if out and at - out[-1][1] < 50 * ms:
+            out[-1][1] = at + n
         else:
-            out.append([at, at + 80, 0, 0, 0])
+            out.append([at, at + n, 0, 0, 0])
         out[-1][2] += crossings
         out[-1][3] += level
         out[-1][4] += 1
-    return [dict(start_ms=a // 8, ms=(b - a) // 8, hz=round(c * 50 / n), level=round(v / n), filled=round(80 * n / (b - a), 2))
-            for a, b, c, v, n in out]
+    return [dict(start_ms=a // ms, ms=(b - a) // ms, hz=round(c * 50 / k), level=round(v / k), filled=round(n * k / (b - a), 2))
+            for a, b, c, v, k in out]
 
 
 class Headset:
     def __init__(self, profile, seconds, key):
         self.p = dict(BASE, **PROFILES[profile])
         self.words = WAVE
+        self.words16 = [round(3000 * math.sin(math.pi * i / 8)) for i in range(16)]
+        self.lib, self.wideband, self.shift = None, False, 0
+        self.inbox, self.outbox, self.frames, self.holes = bytearray(), bytearray(), 0, 0
         for option in sys.argv[5:]:
             for name in 'drop', 'vanish':
                 if option.startswith(name + '='):
                     self.p[name + '_after'] = float(option.split('=')[1])
+            if option.startswith('wide='):
+                self.lib = ctypes.CDLL(option[5:])
+            if option.startswith('shift='):
+                self.shift = int(option[6:])
+            if option.startswith('say16='):
+                said = open(option[6:], 'rb').read()
+                self.words16 = struct.unpack(f'<{len(said) // 2}h', said[:len(said) // 2 * 2])
             if option.startswith('say='):
                 said = open(option[4:], 'rb').read()
                 self.words = struct.unpack(f'<{len(said) // 2}h', said[:len(said) // 2 * 2])
         if 'sound' in sys.argv[5:]:
             self.p['air'] = 0x60
+        if self.lib:                    # Linux wants to know before anyone calls
+            self.p['air'] = 0x63
         self.profile, self.seconds, self.key = profile, seconds, key
         self.t0, self.events, self.lines = time.time(), [], []
         self.stream, self.sent, self.spoken = bytearray(), 0, 0
@@ -240,7 +257,10 @@ class Headset:
                 self.steps = (['AT+BAC=' + self.p['codecs']] if negotiate else []) + [
                     'AT+CIND=?', 'AT+CIND?', 'AT+CMER=3,0,0,1', 'AT+VGS=9']
             elif line.startswith('+BCS:'):
-                self.say('AT+BCS=' + line[5:].strip())
+                codec = line[5:].strip()
+                self.wideband = codec == '2'
+                self.note('codec', codec)
+                self.say('AT+BCS=' + codec)
             elif line in ('OK', 'ERROR') and not self.ready:
                 self.next_step()
 
@@ -253,7 +273,7 @@ class Headset:
             self.hci.send(1, 0x2A, address + b'\x0d')
             return
         latency, effort = self.p['window']
-        terms = struct.pack('<IIHHBH', 8000, 8000, latency, self.p['air'], effort, self.p['packets'])
+        terms = struct.pack('<IIHHBH', 8000, 8000, latency, 0x63 if self.wideband else self.p['air'], effort, self.p['packets'])
         self.later(self.p['answer_after'], lambda: self.hci.send(1, 0x29, address + terms))
 
     def on_voice(self):
@@ -266,6 +286,8 @@ class Headset:
         if not data:
             self.voice = None
             return
+        if self.wideband and self.lib:
+            return self.on_wideband(data)
         self.stream += data
         try:
             if self.p['air'] == 0x60:       # speak a steady 1 kHz tone, for the board's `echo` to play back
@@ -274,6 +296,30 @@ class Headset:
                 self.spoken += n
             else:
                 self.voice.send(b'\x5a' * len(data))
+        except OSError:
+            self.wire['send failed'] += 1
+
+    def on_wideband(self, data):
+        self.inbox += data
+        while len(self.inbox) >= 60:
+            pcm = ctypes.create_string_buffer(240)
+            self.holes += not self.lib.peer_unpack(bytes(self.inbox[:60]), pcm)
+            self.frames += 1
+            self.stream += pcm.raw
+            del self.inbox[:60]
+        while len(self.outbox) < len(data) + self.shift:
+            words = self.words16
+            pcm = struct.pack('<120h', *(words[(self.spoken + i) % len(words)] for i in range(120)))
+            self.spoken += 120
+            packed = ctypes.create_string_buffer(60)
+            self.lib.peer_pack(pcm, packed)
+            if self.shift:
+                self.outbox += bytes(self.shift)
+                self.shift = 0
+            self.outbox += packed.raw
+        try:
+            self.voice.send(bytes(self.outbox[:len(data)]))
+            del self.outbox[:len(data)]
         except OSError:
             self.wire['send failed'] += 1
 
@@ -376,13 +422,14 @@ class Headset:
             self.hci.setup(3, 0x1A, b'\0')
         except SystemExit:
             pass
-        decoded = self.p['air'] == 0x60
+        decoded = self.p['air'] == 0x60 or self.wideband
         good = {i for i, n in place(bytes(self.stream)) if not n} if self.stream and not decoded else set()
         longest = run = 0
         for i in range(min(good, default=0), max(good, default=-1) + 1):
             run = 0 if i in good else run + 1
             longest = max(longest, run)
-        return {'beeps': beeps(bytes(self.stream)) if decoded else [], 'sound': base64.b64encode(self.stream).decode() if decoded else '', 'longest_gap': longest, 'profile': self.profile, 'expect': self.p['expect'], 'about': self.p['about'], 'events': self.events, 'at': self.lines,
+        return {'rate': 16000 if self.wideband else 8000, 'wideband_frames': self.frames, 'wideband_holes': self.holes,
+                'beeps': beeps(bytes(self.stream), 16000 if self.wideband else 8000) if decoded else [], 'sound': base64.b64encode(self.stream).decode() if decoded else '', 'longest_gap': longest, 'profile': self.profile, 'expect': self.p['expect'], 'about': self.p['about'], 'events': self.events, 'at': self.lines,
                 'key': self.key.hex() if self.key else '', 'voice_bytes': len(self.stream),
                 'first': min(good, default=0), 'last': max(good, default=-1), 'clean': len(good)}
 

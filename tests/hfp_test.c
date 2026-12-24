@@ -53,6 +53,15 @@ int main(void){
     a.selecting=true;
     const uint8_t reply[]="AT+BCS=2\rAT+BCS=1\r";
     assert(ag_feed(&a,reply,sizeof reply-1,collect,&c) && c.error==6 && a.selected && !a.selecting);
+    // Wideband if both can, and back to CVSD after a link that came to nothing. Only the codec asked for is confirmed.
+    assert(!strcmp(ag_choose(&a,true),"\r\n+BCS: 2\r\n") && a.selecting && !a.selected);
+    const uint8_t wrong[]="AT+BCS=1\r",right[]="AT+BCS=2\r";
+    assert(ag_feed(&a,wrong,sizeof wrong-1,collect,&c) && c.error==7 && !a.selected);
+    assert(ag_feed(&a,right,sizeof right-1,collect,&c) && c.error==7 && a.selected && a.codec==2);
+    assert(!strcmp(ag_choose(&a,false),"\r\n+BCS: 1\r\n") && !a.selected);
+    assert(ag_feed(&a,right,sizeof right-1,collect,&c) && c.error==8 && !a.selected);
+    assert(ag_feed(&a,wrong,sizeof wrong-1,collect,&c) && c.error==8 && a.selected && a.codec==1);
+    a.requests=0;
     const uint8_t gain[]="AT+VGS=4\rAT+VGM=3\r";
     assert(ag_feed(&a,gain,sizeof gain-1,collect,&c) && a.requests==3);
     const uint8_t more[]="AT+BAC=1,3,200\r",again[]="AT+BRSF=191\r";

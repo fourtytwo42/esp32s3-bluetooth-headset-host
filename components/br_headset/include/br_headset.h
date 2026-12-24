@@ -8,7 +8,10 @@
 //   br_headset_record()      sound from its microphone
 //   br_headset_disconnect()
 //
-// Sound is mono, 16 bits, 8000 samples a second. All calls return at once.
+// Sound is mono, 16 bits, at br_headset_status.rate. All calls return at once.
+//
+// A headset that offers wideband speech gets it, at 16000 samples a second, if it also takes voice packets of double
+// size. Every other call has 8000. The rate is settled before the state becomes BR_HEADSET_TALKING.
 //
 // While a headset is searched for or connected, a task holds core 1 without a pause. Everything else that has to
 // run then belongs on core 0. Do not scan, change the Wi-Fi channel or stop Wi-Fi between start and a restart.
@@ -47,7 +50,8 @@ struct br_headset_status {
     unsigned due,heard;         // the headset's, and how many arrived
     unsigned play_missed;       // samples the headset had to do without, because br_headset_play() was late
     unsigned record_lost;       // samples thrown away, because br_headset_record() was late
-    unsigned codecs;            // offered by the headset: 1 CVSD, 2 mSBC (wideband), 4 LC3-SWB, or 0 if it gave no list. Calls use CVSD.
+    unsigned codecs;            // offered by the headset: 1 CVSD, 2 mSBC (wideband), 4 LC3-SWB, or 0 if it gave no list
+    unsigned rate;              // samples a second in this call or the last one: 8000, or 16000 with wideband speech
 };
 
 // Reserves 21 KB of internal memory for its two tasks, on top of its static memory. False if there is not enough.
@@ -57,7 +61,7 @@ bool br_headset_connect(void);
 void br_headset_disconnect(void);
 // Takes as many samples as fit, up to 128 ms ahead, and returns how many. None before the call is open.
 size_t br_headset_play(const int16_t *samples,size_t count);
-// Returns how many samples it wrote. Up to 128 ms wait for you.
+// Returns how many samples it wrote. Up to 64 ms wait for you (128 ms at 8000 a second).
 size_t br_headset_record(int16_t *samples,size_t count);
 // Forget sound that is not played yet, as when the user interrupts.
 void br_headset_play_clear(void);

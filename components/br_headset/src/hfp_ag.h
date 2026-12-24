@@ -12,6 +12,7 @@ struct hfp_ag {
     uint8_t call_step;
     uint8_t requests;
     uint16_t hf_features;
+    uint8_t codec;              // the one asked for with ag_choose()
     uint16_t codecs;            // what the headset offers: bit 0 for codec 1 (CVSD), bit 1 for codec 2 (mSBC)
     uint8_t speaker,mic,used;
     char line[96];
@@ -23,4 +24,7 @@ bool ag_open(struct hfp_ag *ag,bool authenticated,bool encrypted,bool owner_appr
 typedef bool (*ag_emit)(void *,const char *);
 bool ag_local_event(struct hfp_ag *a,bool end,ag_emit emit,void *ctx);
 bool ag_set_speaker(struct hfp_ag *a,unsigned value,ag_emit emit,void *ctx);
+// The +BCS record that asks for a codec the headset offers: wideband if both can, else CVSD. Also asks again after a
+// link with the first choice came to nothing. The headset confirms, and `selected` is set.
+const char *ag_choose(struct hfp_ag *a,bool wideband);
 bool ag_feed(struct hfp_ag *ag,const uint8_t *p,size_t n,ag_emit emit,void *ctx);
