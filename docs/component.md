@@ -55,8 +55,12 @@ over 262 bytes are split. The old value returns when the call ends.
    This includes tasks that use floating point: they stay on the core where they first did so.
 4. Keep Wi-Fi's power saving off during a call. The component turns it off at the start, but does not notice when your
    application turns it on again.
-5. Save a headset with the lab's `pair` command first. The component does not pair, and cannot choose between headsets yet.
-   Its key is sealed with `.local/private_wrap.h` of the project that paired. An application needs the same file, and sets
+5. Put the headset in pairing mode. `br_headset_search(30)` looks for headsets, `br_headset_found()` lists them, and
+   `br_headset_pair()` pairs with one and saves it. Up to four are kept: see `br_headset_saved()`, `br_headset_use()`
+   and `br_headset_forget()`. Calls go to the chosen one. A search or pairing needs the radio like a call does, so only one runs at a time.
+   Search for 30 seconds: 15 missed our test headset in 2 of 5 searches. Some headsets send no name, and speakers
+   without a microphone are listed too. Always let the owner choose, never pair by name alone.
+   The key is sealed with `.local/private_wrap.h` of the project that paired. An application needs the same file, and sets
    its folder with `BR_HEADSET_KEY_DIR` in CMake.
 
 ## What it costs

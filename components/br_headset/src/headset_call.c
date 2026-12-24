@@ -64,8 +64,9 @@ static bool ready,used;
 static bool persist,resume;
 static bool voice,calltest,scotest,long_trial,talk_trial;
 #else
-enum { voice=1,calltest=1,scotest=1,long_trial=1,talk_trial=1,resume=1 };     // a call with the saved headset
-static bool persist;            // the switches below keep the value they start with
+enum { voice=1,calltest=1,scotest=1,long_trial=1,talk_trial=1 };
+static bool resume=true,persist;            // a call with the saved headset, or pairing with a new one
+// The switches below keep the value they start with.
 #endif
 static bool refresh;
 static bool air;            // bench peer with a known bit pattern. Its key is never stored.
@@ -137,6 +138,7 @@ static int radio_start(bool wifi){
     return 0;
 }
 
+static bool eir_name(uint64_t when,uint8_t seed,char *name,size_t cap);
 // The averages of a capture, and room for a raw copy that turns into averages in place. A call with double packets
 // makes no such copy, and keeps its transmit table there, behind the averages.
 enum { FAST_WORDS=6480 };
@@ -1675,6 +1677,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     if(air)P("RAW AIR frames=%u clean=%u wrong_bits=%u filler=%u fixed_step=%d\n",
         stats_sco.air_frames,stats_sco.air_clean,stats_sco.air_bits,stats_sco.air_filler,air_fixed);
     bool stored=persist && proof->phase==AUTH_FINISHED && lm.issue!=7 && bond_commit(s);
+    if(live && stored)live->end=BR_HEADSET_END_PAIRED;
     P("RAW SCAN heard=%u busy=%u first_map=%u\n",scan_n,scan_busy,scan_used);
     P("RAW MAP changes=%u split=%u waiting=%d early=%d heard",map_n,map_split,plan.waiting,plan.early);
     for(unsigned i=0;i<heard_n;i++)P(" %u%%",heard[i]);
@@ -1922,18 +1925,41 @@ static void connect_trial(void) {
         !!(c.remote_features[1]&8),!!(c.remote_features[2]&1),
         !!(c.remote_features[3]&128),!!(c.remote_features[6]&8));
 }
+// The name in the packet that follows an answer to an inquiry.
+static unsigned eir_late,eir_missed,eir_unheard,eir_header,eir_types[16];   // why names went unread
+static bool eir_name(uint64_t when,uint8_t seed,char *name,size_t cap) {
+    uint8_t bits[400];
+    uint64_t armed=0;
+    struct esp_sdr_rx_burst b;
+    if(sdr_cycles64()>=when-10*240){eir_late++;return false;}
+    if(esp_sdr_rx_capture_at(ESP_SDR_RATE_16MSPS,6752,&b,when-10*240,1400,&armed) ||
+       armed>when){eir_missed++;return false;}
+    if(!br_channel_rx(b.words,b.count,20,id,400,bits,sizeof(bits),NULL,&rx_iq)){eir_unheard++;return false;}
+    struct bt_header h;
+    bool ok=false;
+    bt_decode_header(bits+72,seed,BT_DCI,&h,&ok,NULL);
+    if(ok)eir_types[h.type&15]++;
+    else eir_header++;
+    return short_eir_name(bits,sizeof(bits),seed,name,cap);
+}
 #ifdef CONFIG_BR_HEADSET_LAB
 #include "lab_trials.h"
 #else
+#include "headset_find.h"
 bool headset_call_reserve(void){return sound_make();}
-// One attempt, and the whole call if the headset answers. Runs on the radio's own core, and returns when it is over.
+// One attempt, and the whole call if the headset answers. Or a search, or pairing. Runs on the radio's own core, and
+// returns when it is over.
 int headset_call(struct live_audio *l){
     static uint32_t home;               // Wi-Fi's channel when the radio was started, 0 without Wi-Fi
     static bool started;
     const uint32_t mhz=wifi_air_mhz();
     if(started && mhz!=home)return BR_HEADSET_END_WIFI;
-    if(!sound_make() || pairing_resume())return BR_HEADSET_END_RADIO;
-    if(!bond_known()){pairing_end();return BR_HEADSET_END_UNKNOWN;}
+    const bool pair=l->job==LIVE_PAIR,search=l->job==LIVE_SEARCH;
+    struct found *new=pair?found_get(l->address):NULL;
+    if(pair && !new)return BR_HEADSET_END_UNKNOWN;
+    if(!sound_make() || (pair?pairing_fresh():pairing_resume()))return BR_HEADSET_END_RADIO;
+    if(pair && !bond_new(l->address,new->name)){pairing_end();return BR_HEADSET_END_FULL;}
+    if(!pair && !search && !bond_known()){pairing_end();return BR_HEADSET_END_UNKNOWN;}
     if(!started){
         if(radio_start(mhz!=0)){pairing_end();return BR_HEADSET_END_RADIO;}
         home=mhz;started=true;
@@ -1941,21 +1967,27 @@ int headset_call(struct live_audio *l){
     live=l;
     l->end=BR_HEADSET_END_SILENT;
     static uint64_t last;               // whose clock is in clock_base. The one in flash is for after a restart.
-    const uint64_t peer=bond_address();
+    const uint64_t peer=pair?l->address:bond_address();
     clock_recalled=peer==last;
     linked=clock_heard=false;
     observed=0;answer_n=0;page_answer=0;page_x=0;
     gain=30;sco_step=SCO_RF_STEP_MAX;
     memset(&fast,0,sizeof fast);
     esco_trial=true;
-    wide_trial=!bt_tx_edr_init(WIDE_TABLE,BT_TX_EDR_WORDS);        // the last call wiped it
+    persist=pair;resume=!pair;
+    wide_trial=!pair && !search && !bt_tx_edr_init(WIDE_TABLE,BT_TX_EDR_WORDS);        // the last call wiped it
     if(wide_trial)edr_init(&wide_filter);
     audio=(struct bt_fhs){.nap=peer>>32,.uap=peer>>24,.lap=peer&0xffffff,.sr=1};
     paged=true;
     esp_sdr_hold(true);
     code_lock_begin();
-    if(select_sco_power())connect_trial();
-    else l->end=BR_HEADSET_END_RADIO;
+    if(!select_sco_power() || ((pair || search) && esp_sdr_rx_set_gain(gain)))l->end=BR_HEADSET_END_RADIO;
+    else if(search){
+        found_n=0;
+        l->end=find(0,l->patience)?BR_HEADSET_END_RADIO:BR_HEADSET_END_NONE;
+    }else if(pair)find_and_pair(l);
+    else connect_trial();
+    persist=false;resume=true;
     ESP_LOGI("br_headset","%u lines of code were kept in the cache",code_lock_end());
     esp_sdr_hold(false);
     if(l->end==BR_HEADSET_END_SILENT)l->end=stopped()?BR_HEADSET_END_US:linked?BR_HEADSET_END_REFUSED:l->end;

@@ -41,8 +41,8 @@ static void sound(void *arg){
     }
 }
 static void report(void){
-    static const char *const states[]={"off","idle","connecting","talking"};
-    static const char *const ends[]={"none","us","peer","lost","silent","refused","unknown","wifi","radio","gone"};
+    static const char *const states[]={"off","idle","connecting","talking","searching","pairing"};
+    static const char *const ends[]={"none","us","peer","lost","silent","refused","unknown","wifi","radio","gone","paired","full"};
     struct br_headset_status s;
     br_headset_status(&s);
     P("BLOCK state=%s end=%s sent=%u confirmed=%u due=%u heard=%u missed=%u lost=%u codecs=%u rate=%u loudest=%d free=%u least=%u\n",states[s.state],ends[s.end],
@@ -67,10 +67,27 @@ static void talk(unsigned seconds){
     P("BLOCK closed after_ms=%u\n",(unsigned)((esp_timer_get_time()-end)/1000));
     report();
 }
+static void list(const char *what,const struct br_headset_device *d,unsigned n){
+    P("BLOCK %s=%u\n",what,n);
+    for(unsigned i=0;i<n;i++)P("BLOCK %s %u chosen=%d class=%06x name=%.31s\n",what,i,d[i].chosen,(unsigned)d[i].class_of_device,d[i].name);
+}
+// Numbers are places in the last list.
+static bool manage(const char *what,unsigned at){
+    struct br_headset_device d[8];
+    const bool pair=!strcmp(what,"pair");
+    const unsigned n=pair?br_headset_found(d,8):br_headset_saved(d,8);
+    if(at>=n)return false;
+    return pair?br_headset_pair(d[at].address):!strcmp(what,"use")?br_headset_use(d[at].address):br_headset_forget(d[at].address);
+}
 static bool run(char **w,int n){
+    struct br_headset_device d[8];
     if(n==1 && !strcmp(w[0],"wifi"))P("BLOCK wifi rc=%d\n",wifi_link_start(3));
     else if(n==3 && !strcmp(w[0],"load")){wifi_load_start(w[1]);wifi_load_mode(atoi(w[2]));}
     else if(n==1 && !strcmp(w[0],"connect"))P("BLOCK connect=%d\n",br_headset_connect());
+    else if(n==2 && !strcmp(w[0],"search"))P("BLOCK search=%d\n",br_headset_search(atoi(w[1])));
+    else if(n==1 && !strcmp(w[0],"found"))list("found",d,br_headset_found(d,8));
+    else if(n==1 && !strcmp(w[0],"saved"))list("saved",d,br_headset_saved(d,8));
+    else if(n==2 && (!strcmp(w[0],"pair") || !strcmp(w[0],"use") || !strcmp(w[0],"forget")))P("BLOCK %s=%d\n",w[0],manage(w[0],atoi(w[1])));
     else if(n==1 && !strcmp(w[0],"disconnect"))br_headset_disconnect();
     else if(n==1 && !strcmp(w[0],"status"))report();
     else if(n==1 && !strcmp(w[0],"echo"))mode=ECHO;

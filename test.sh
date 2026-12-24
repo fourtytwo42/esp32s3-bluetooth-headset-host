@@ -3,9 +3,9 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 work="$(mktemp -d)"
-trap 'rm -f "$work"/{voice,central,hfp,security,sdkconfig.h,soc/soc_caps.h}; rmdir "$work/soc" "$work"' EXIT
+trap 'rm -f "$work"/{voice,central,hfp,security,sdkconfig.h,private_wrap.h,soc/soc_caps.h}; rmdir "$work/soc" "$work"' EXIT
 mkdir "$work/soc"
-flags=(-O2 -std=c11 -Wall -Wextra -Werror -Icomponents/br_headset/src -Itests -Icomponents/bt_br/include)
+flags=(-O2 -std=c11 -Wall -Wextra -Werror -Icomponents/br_headset/src -Icomponents/br_headset/include -Itests -Icomponents/bt_br/include)
 bb=components/bt_br/src
 "${CC:-cc}" "${flags[@]}" components/br_headset/src/{voice_packet,voice_pcm,cvsd}.c tests/loopback.c \
   "$bb"/{bt_bb,bt_rx,bt_gfsk}.c -lm -o "$work/voice"
@@ -42,11 +42,16 @@ if [[ -z "${IDF_PATH:-}" ]]; then
 fi
 tc="$IDF_PATH/components/bt/common/tinycrypt"
 touch "$work/sdkconfig.h"
+echo 'static const uint8_t bond_wrap[16]={1,2,3};' > "$work/private_wrap.h"          # for tests only
 echo '#define SOC_ECC_SUPPORTED 0' > "$work/soc/soc_caps.h"
 "${CC:-cc}" "${flags[@]}" -DBRLAB_SSP_TRIAL=1 -DuECC_SUPPORTS_secp192r1=1 \
   -I"$work" -I"$tc/port" -I"$tc/include" components/br_headset/src/{ssp,br_auth,br_cipher}.c tests/{ssp,br_auth}_test.c \
   "$tc"/src/{hmac,sha256,utils,ecc,ecc_dh,aes_encrypt,ccm_mode}.c "$bb/bt_bb.c" \
   components/br_headset/src/{headset_sdp,headset_rf,hfp_ag,cvsd,msbc}.c -o "$work/security"
+"$work/security"
+"${CC:-cc}" "${flags[@]}" -D_GNU_SOURCE -DBRLAB_SSP_TRIAL=1 -Itests/idf -Icomponents/br_headset/lab \
+  -I"$work" -I"$tc/port" -I"$tc/include" components/br_headset/src/{ssp,br_auth,br_cipher,bond_store}.c tests/bond_test.c \
+  "$tc"/src/{hmac,sha256,utils,aes_encrypt,ccm_mode}.c "$bb/bt_bb.c" -o "$work/security"
 "$work/security"
 if [[ "${BTBB_CHECK:-0}" == 1 ]]; then
     "${CC:-cc}" "${flags[@]}" -I"$work" -I"$tc/port" -I"$tc/include" \

@@ -129,22 +129,9 @@ static void hold_trial(const char *host,unsigned runs){
 // One 68-bit inquiry per slot pair. Use the other half of the TX slot
 // to retune. Each 40 ms sweep visits all 32 scan frequencies. The step
 // between sweeps moves the time of a visit relative to periodic scanners.
-static unsigned eir_late,eir_missed,eir_unheard,eir_header,eir_types[16];   // why names went unread
 static bool eir(uint64_t when,uint8_t seed,const char *wanted) {
-    uint8_t bits[400];
     char name[28];
-    uint64_t armed=0;
-    struct esp_sdr_rx_burst b;
-    if(sdr_cycles64()>=when-10*240){eir_late++;return false;}
-    if(esp_sdr_rx_capture_at(ESP_SDR_RATE_16MSPS,6752,&b,when-10*240,1400,&armed) ||
-       armed>when){eir_missed++;return false;}
-    if(!br_channel_rx(b.words,b.count,20,id,400,bits,sizeof(bits),NULL,&rx_iq)){eir_unheard++;return false;}
-    struct bt_header h;
-    bool ok=false;
-    bt_decode_header(bits+72,seed,BT_DCI,&h,&ok,NULL);
-    if(ok)eir_types[h.type&15]++;
-    else eir_header++;
-    return short_eir_name(bits,sizeof(bits),seed,name,sizeof(name)) && !strcasecmp(name,wanted);
+    return eir_name(when,seed,name,sizeof name) && !strcasecmp(name,wanted);
 }
 enum {SEARCHES=6};
 static void probe(uint32_t wanted_class,const char *wanted) {

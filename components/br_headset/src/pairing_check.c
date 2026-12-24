@@ -11,6 +11,8 @@
 #include "ssp.h"
 #include "bond_store.h"
 #include "esp_wifi.h"
+#include "esp_heap_caps.h"
+#include <stdlib.h>
 #include <string.h>
 
 // Single connection per boot. Only the worker can read the private key
@@ -18,6 +20,10 @@
 static struct ssp session;
 static uint8_t priv[24],peer[48],shared[24];
 static TaskHandle_t task;
+// Its stack is only used for a second, so it may lie in external memory.
+enum { DH_STACK=8192 };
+static StackType_t *stack;
+static StaticTask_t task_memory;
 enum { DH_IDLE,DH_RUNNING,DH_OK,DH_FAILED };
 static unsigned state;
 static unsigned dh_us;
@@ -30,7 +36,16 @@ static void agree(void *unused){
     ssp_clear(priv,sizeof priv);
     dh_us=(unsigned)(esp_timer_get_time()-t);
     __atomic_store_n(&state,ok?DH_OK:DH_FAILED,__ATOMIC_RELEASE);
-    vTaskDelete(NULL);
+    vTaskSuspend(NULL);             // pairing_end() deletes it
+}
+static bool agree_start(void){
+#ifdef CONFIG_FREERTOS_TASK_CREATE_ALLOW_EXT_MEM
+    stack=heap_caps_malloc(DH_STACK,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
+#endif
+    if(!stack)stack=heap_caps_malloc(DH_STACK,MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
+    __atomic_store_n(&state,DH_IDLE,__ATOMIC_RELEASE);
+    task=stack?xTaskCreateStaticPinnedToCore(agree,"ssp_dh",DH_STACK,NULL,4,stack,&task_memory,0):NULL;
+    return task!=NULL;
 }
 void pairing_start_dh(void){
     if(!task || __atomic_load_n(&state,__ATOMIC_ACQUIRE)!=DH_IDLE)return;
@@ -48,8 +63,14 @@ bool pairing_result(struct lmp_packet *out){
 void pairing_end(void){
     unsigned phase=session.phase;
     while(__atomic_load_n(&state,__ATOMIC_ACQUIRE)==DH_RUNNING)vTaskDelay(1);
-    if(task && __atomic_load_n(&state,__ATOMIC_ACQUIRE)==DH_IDLE)vTaskDelete(task);
-    task=NULL;
+    if(task){
+        if(__atomic_load_n(&state,__ATOMIC_ACQUIRE)!=DH_IDLE)while(eTaskGetState(task)!=eSuspended)vTaskDelay(1);
+        vTaskDelete(task);
+        task=NULL;
+    }
+    if(stack)ssp_clear(stack,DH_STACK);         // it has seen the private key
+    free(stack);
+    stack=NULL;
     uECC_set_rng(NULL);
     ssp_clear(priv,sizeof priv);
     ssp_clear(shared,sizeof shared);
@@ -86,6 +107,22 @@ int pairing_resume(void){
     if(!ok)pairing_end();
     return ok?0:-1;
 }
+// For pairing with a new headset, beside a running Wi-Fi: a key pair and a task for the agreement.
+int pairing_fresh(void){
+    wifi_mode_t mode;
+    const bool radio=esp_wifi_get_mode(&mode)==ESP_OK && mode!=WIFI_MODE_NULL;
+    if(!ssp_kat())return -2;
+    if(!radio)bootloader_random_enable();
+    uECC_set_rng(rng);
+    const uECC_Curve curve=uECC_secp192r1();
+    const bool ok=bond_prepare() && curve && uECC_make_key(session.pub,priv,curve)==TC_CRYPTO_SUCCESS &&
+                  uECC_valid_public_key(session.pub,curve)==0;
+    if(ok)esp_fill_random(session.nonce,sizeof session.nonce);
+    if(!radio)bootloader_random_disable();
+    if(ok && agree_start())return 0;
+    pairing_end();
+    return -1;
+}
 int pairing_check(void) {
     if(!ssp_kat())return -2;
     struct {
@@ -120,7 +157,7 @@ int pairing_check(void) {
        uECC_make_key(session.pub,priv,curve)==TC_CRYPTO_SUCCESS &&
        uECC_valid_public_key(session.pub,curve)==0){
         esp_fill_random(session.nonce,sizeof session.nonce);
-        if(xTaskCreatePinnedToCore(agree,"ssp_dh",8192,NULL,4,&task,0)==pdPASS)status=0;
+        if(agree_start())status=0;
     }
 cleanup:
     if(status)pairing_end();

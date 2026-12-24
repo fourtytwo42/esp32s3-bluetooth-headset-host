@@ -8,6 +8,7 @@
 #include <stdint.h>
 enum { LIVE_PLAY=2048, LIVE_RECORD=1024 };      // samples, powers of two. 128 and 64 ms at 16 kHz.
 struct live_ring { atomic_uint in,out; unsigned room; int16_t *pcm; };
+enum live_job { LIVE_CALL,LIVE_SEARCH,LIVE_PAIR };
 struct live_audio {
     struct live_ring play,record;
     int16_t play_pcm[LIVE_PLAY],record_pcm[LIVE_RECORD];
@@ -19,6 +20,8 @@ struct live_audio {
     unsigned sent,confirmed,due,heard;
     unsigned codecs;                    // offered by the headset
     unsigned patience;                  // seconds to look for it
+    enum live_job job;
+    uint64_t address;                   // to pair with
 };
 // Between calls, when nothing waits to be played: 128 ms of room at either rate.
 static inline void live_rate(struct live_audio *a,unsigned rate){
