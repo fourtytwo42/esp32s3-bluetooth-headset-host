@@ -572,14 +572,14 @@ static int esco_send(struct esco_again *a){
 // A peer with a window of two slots takes a repeat only 1.25 ms after the frame, 240 us after its own reply ends.
 // That is too soon to read the reply first. So send every frame twice while there is sound, and read the reply,
 // copied out of the radio's memory, while the second one is on the air.
-enum { FAST_FROM=704, FAST_WORDS=6480, FAST_COUNT=FAST_FROM+FAST_WORDS, FAST_USUAL=57, FAST_SIDE=8 };
+// Times in us from the start of the capture, 16 samples each. If Wi-Fi delays that, it is shorter by as much.
+enum { FAST_FROM=45, FAST_WORDS=6480, FAST_COUNT=FAST_FROM*16+FAST_WORDS, FAST_USUAL=57, FAST_SIDE=8, FAST_DELAY=40 };
 static struct {
     uint32_t *copy;
-    const uint32_t *symbols[FAST_WORDS/40];
     const uint8_t *ac;
     uint8_t *reply;
     size_t capacity;
-    unsigned first,sample;
+    unsigned from,first,count,sample;
     bool done,average,hit;
     struct br_read read;
     unsigned sent,late,unready,slow,copied,staged,begun;        // the last three are the longest, in us from the frame
@@ -587,16 +587,23 @@ static struct {
 extern void bt_tx_copy_symbols(uint32_t *to,const uint32_t **symbols,unsigned count);
 static bool fast_begin(void){
     if(fast.copy)return true;
-    size_t words=0;
-    const uint32_t *bank=esp_sdr_tx_loop_buf(0,&words);
     fast.copy=heap_caps_aligned_alloc(16,FAST_WORDS*4,MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
-    if(!bank || !fast.copy)return false;
-    for(unsigned i=0;i<FAST_WORDS/40;i++)fast.symbols[i]=bank+FAST_FROM+i*40;
-    return true;
+    return fast.copy!=NULL;
+}
+static void fast_copy(const uint32_t *words,unsigned from){
+    const uint32_t *symbols[FAST_WORDS/40];
+    for(unsigned i=0;i<FAST_WORDS/40;i++)symbols[i]=words+from+i*40;
+    bt_tx_copy_symbols(fast.copy,symbols,FAST_WORDS/40);
+}
+// Runs while the first frame is on the air.
+struct fast_frame { const struct sco_stats *stats; const struct acl_security *sec; uint32_t lap,clk; uint8_t uap,*bits; bool ready; };
+static void fast_prepare(void *arg){
+    struct fast_frame *f=arg;
+    f->ready=esco_repeat(f->stats,f->sec,f->lap,f->uap,f->clk,true,f->bits) && !bt_tx_prepare(f->bits,382);
 }
 static void fast_read(void *arg){
     (void)arg;
-    fast.average=br_average(fast.copy+fast.first*16-FAST_FROM,FAST_COUNT-fast.first*16,4*(2*FAST_SIDE+382)+4,&rx_iq);
+    fast.average=br_average(fast.copy+fast.first*16-fast.from,fast.count-fast.first*16,4*(2*FAST_SIDE+382)+4,&rx_iq);
     fast.hit=fast.average && br_filtered_rx(&rx_iq,2*FAST_SIDE,fast.ac,382,fast.reply,fast.capacity,&fast.sample,&fast.read);
     fast.done=true;
 }
@@ -1126,14 +1133,12 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         const unsigned again_ticks=esco_trial && !esco_once?esco_again(lm.voice_request[7]):0;
         const bool want_fast=again_ticks==ESCO_AGAIN_FAST && fast.copy && lm.sco_active && lm.extended_voice && !lm.removing &&
                              h.type==7 && !ack_slot && !close && stats_sco.received && (pattern || !sco_quiet(&stats_sco));
-        if((again_ticks==ESCO_AGAIN || want_fast) && lm.sco_active && !lm.removing && h.type==7 && !ack_slot &&
+        if(again_ticks==ESCO_AGAIN && lm.sco_active && !lm.removing && h.type==7 && !ack_slot &&
            sdr_cycles64()+(tx_lead(180)+ESP_SDR_SHARE_GUARD_US+350)*240<at){
             again_clk=(clk+again_ticks)&0xfffffff;
             again_ready=esco_repeat(&stats_sco,sec,c->local.lap,c->local.uap,again_clk,true,again_bits)!=0;
-            if(want_fast)again_ready=again_ready && !bt_tx_prepare(again_bits,382);
         }
-        const bool use_fast=want_fast && again_ready;
-        fast.unready+=want_fast && !again_ready;
+        struct fast_frame twice={&stats_sco,sec,c->local.lap,(clk+ESCO_AGAIN_FAST)&0xfffffff,c->local.uap,again_bits,false};
         // Already past the start time here means the previous exchange ran long.
         bool entry_late=sdr_cycles64()+(tx_lead(180)+(esp_sdr_share_active() && !holding?ESP_SDR_SHARE_GUARD_US:0))*240>at;
         if(esp_sdr_share_active() && !holding){
@@ -1141,7 +1146,9 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             esp_sdr_share_take();
         }
         while(sdr_cycles64()+tx_lead(180)*240<at){}
+        if(want_fast)esp_sdr_tx_during(fast_prepare,&twice);
         rc=sdr_cycles64()+110*240>=at?-ETIME:bt_tx_send((uint32_t)at,freq,&t);
+        esp_sdr_tx_during(NULL,NULL);
         unsigned begin=(unsigned)((t.t_begin_done-t.t_begin_start)/240);
         if(begin>slowest_begin)slowest_begin=begin;
         // A late slot costs one exchange. The peer saw nothing, and control PDUs stay queued.
@@ -1188,22 +1195,29 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         bool diagnostic=lm.sco_active;
         // Listen on past the reply while connecting, to start the call on quiet channels.
         bool scan=talk_trial && !diagnostic && !switch_tick;
-        rc=esp_sdr_rx_capture_at(ESP_SDR_RATE_16MSPS,use_fast?FAST_COUNT:diagnostic?(long_trial && !talk_trial && h.type==voice_type?14400:8960):scan?8960:(width+22)*16,&b,
+        const uint64_t listen=at+569*240,ready_at=sdr_cycles64();
+        const unsigned wait=ready_at>listen?(unsigned)((ready_at-listen)/240)+1:0;
+        const bool use_fast=want_fast && twice.ready && wait<=FAST_DELAY;
+        fast.unready+=want_fast && !use_fast;
+        fast.count=FAST_COUNT-16*wait;
+        rc=esp_sdr_rx_capture_at(ESP_SDR_RATE_16MSPS,use_fast?fast.count:diagnostic?(long_trial && !talk_trial && h.type==voice_type?14400:8960):scan?8960:(width+22)*16,&b,
                                  at+(diagnostic?569:615)*240,650,&armed);
         fast.done=false;
-        if(use_fast && !rc && armed<=at+573*240){
+        const unsigned delay_us=armed>listen?(unsigned)((armed-listen)/240):0;
+        if(use_fast && !rc && delay_us<=wait+3 && delay_us+1>=wait && delay_us<=FAST_DELAY){
             const uint64_t at2=at+ESCO_AGAIN_FAST*75000;
             const uint8_t *map2=esco_slot?channel_esco(&plan,&channels,tick+ESCO_AGAIN_FAST,true):map;
-            const uint32_t f2=2402+(adapted?bt_hop_adapted(addr,again_clk,map2):bt_hop_connection(addr,again_clk));
+            const uint32_t f2=2402+(adapted?bt_hop_adapted(addr,twice.clk,map2):bt_hop_connection(addr,twice.clk));
             struct bt_tx_report t2={0};
-            bt_tx_copy_symbols(fast.copy,fast.symbols,FAST_WORDS/40);
+            fast.from=(FAST_FROM-delay_us)*16;
+            fast_copy(b.words,fast.from);
             const unsigned copied=(unsigned)((sdr_cycles64()-at)/240);
             if(copied>fast.copied)fast.copied=copied;
-            b.words=fast.copy-FAST_FROM;
+            b.words=fast.copy-fast.from;
             if(bt_tx_stage_prepared(f2,&t2) || t2.power_step!=expected_step()){rc=-56;break;}
             const unsigned staged=(unsigned)((sdr_cycles64()-at)/240);
             if(staged>fast.staged)fast.staged=staged;
-            fast.first=FAST_USUAL-FAST_SIDE-(armed>at+569*240?(unsigned)((armed-at-569*240)/240):0);
+            fast.first=FAST_USUAL-FAST_SIDE-delay_us;
             fast.ac=ac;fast.reply=reply;fast.capacity=sizeof reply;
             if(sdr_cycles64()+110*240<at2){
                 esp_sdr_tx_during(fast_read,NULL);
