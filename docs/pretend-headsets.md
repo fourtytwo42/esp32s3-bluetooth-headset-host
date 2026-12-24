@@ -34,6 +34,18 @@ Save the console output, then
 python3 tools/bench_score.py run.json console.log
 ```
 
+## Wideband speech
+
+The profiles `double-wideband` and `double-wideband-single` offer mSBC. The second refuses packets of double size, so the
+board has to fall back to CVSD. The adapter passes mSBC through untouched, so the script needs the codec as a library:
+
+```sh
+cc -O2 -shared -fPIC -Icomponents/br_headset/src tools/msbc_peer.c components/br_headset/src/msbc.c -o libmsbc_peer.so
+sudo python3 tools/bench_headset.py double-wideband 60 run.json <key> sound wide=./libmsbc_peer.so
+```
+
+`say16=speech.raw` plays your own file, at 16000 samples a second. `shift=23` starts the frames 23 bytes into a packet.
+
 ## First results
 
 One run each, adapter and board in the same room, transmit step 12. *Sent undamaged* counts frames that
