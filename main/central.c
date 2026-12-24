@@ -53,7 +53,7 @@ static unsigned x_input(const struct br_central *c,unsigned half) {
         const unsigned turn=(c->elapsed>>(c->blind?3:2))&3;
         return (k+(turn==1?1:turn==3?31:0))&31;
     }
-    if(c->focus && c->blind && c->state==BR_PAGE && c->elapsed<BR_RECALL_FOR)return ((c->elapsed>>3)+(c->elapsed>>12)*10)&31;
+    if(c->focus && c->blind && c->state==BR_PAGE && c->elapsed<BR_RECALL_FOR)return ((c->elapsed>>3)+(c->elapsed>>12)*BR_PAGE_STEP)&31;
     if(c->blind && c->state==BR_PAGE)return br_page_step(c->elapsed);
     unsigned repetitions=c->state==BR_INQUIRY || c->peer.sr==1 ? 128 : 256;
     unsigned b=(c->elapsed/(TRAIN_TICKS*repetitions))&1;

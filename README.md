@@ -108,7 +108,7 @@ The current parser accepts a single name token up to 26 bytes.
 | `inquire` | Count discovery replies without connecting |
 | `headset CLASS NAME` | Exercise setup before saving a first bond, without committing one |
 | `pair CLASS NAME` | Authenticate and store the first matching peer |
-| `resume` | Call the stored peer directly for up to 30 s and attempt encrypted HFP control. It does not have to be discoverable. |
+| `resume` | Call the stored peer directly for up to 40 s and attempt encrypted HFP control. It does not have to be discoverable. |
 | `refresh` | Refresh the stored peer's clock through discovery |
 | `repair CLASS NAME` | Re-pair only the saved headset after fresh authentication |
 | `repairtone CLASS NAME` | Same-peer repair plus one simulated SCO call test in that session. Keep the headset off your ears. |

@@ -250,7 +250,7 @@ static void called(void) {
         for(unsigned from=0;from<intervals[i];from+=33)for(unsigned k=0;k<32;k++,n++){
             bool heard=false;
             for(unsigned at=from;!heard && at<200000;at+=intervals[i])for(unsigned t=(at+3)&~3u;!heard && t+1<=at+36;t+=4){
-                if((shared && br_page_pause(t)) || br_page_step(t)!=((k+(at>>12))&31))continue;
+                if((shared && br_page_gentle(t)) || br_page_step(t)!=((k+(at>>12))&31))continue;
                 heard=true;sum+=t;
                 if(t>worst)worst=t;
             }
@@ -258,7 +258,7 @@ static void called(void) {
         }
         printf("Synthetic direct page, peer listens every %u ms%s: heard after %.1f s on average, %.1f at worst\n",
                intervals[i]*5/16,shared?", Wi-Fi on":"",sum/n/3200,worst/3200.);
-        assert(worst<(shared?80000u:52000u)*(i<2?1:2));
+        assert(worst<(i<2?60000u:125000u));
     }
     for(unsigned k=0;k<32;k++){
         const uint32_t listens=k*4096+1000;         // its clock when the window opens
@@ -283,10 +283,9 @@ static void recalled(void) {
     assert(br_clock_heard(0,false,7)==7*4096+2048 && br_clock_heard(7*4096+99,true,7)==7*4096+99);
     assert(br_clock_heard(6*4096+4000,true,7)==7*4096+256 && br_clock_heard(8*4096+9,true,7)==8*4096-256);
     assert(br_clock_heard(31*4096,true,0)==256 && br_clock_heard(5,true,31)==32*4096-256 && br_clock_heard(20*4096,true,7)==7*4096+2048);
-    static const unsigned share[][2]={{212,276},{136,276},{68,140},{92,276}};
     struct bt_fhs local={.lap=0x140883,.uap=0x15},peer={.lap=0x233445,.uap=0x41,.sr=1};
     const uint32_t a=((peer.uap&15u)<<24)|peer.lap;
-    for(unsigned s=0;s<4;s++)for(int wrong=0;wrong<2;wrong++){
+    for(int wrong=0;wrong<2;wrong++){
         unsigned worst=0,n=0,lost=0;
         double sum=0;
         for(unsigned from=0;from<4096;from+=133)for(unsigned k=wrong?2:0;k<(wrong?31u:3u);k++,n++){
@@ -297,8 +296,7 @@ static void recalled(void) {
             c.focus=c.blind=true;
             bool heard=false;
             while(!heard && c.elapsed<95000){
-                const bool rest=c.elapsed>=BR_RECALL_FOR?br_page_rest(c.elapsed,share[s][0],share[s][1]):br_page_pause(c.elapsed);
-                if(!rest && (c.elapsed+4096-from)%4096<36){
+                if(!br_page_gentle(c.elapsed) && (c.elapsed+4096-from)%4096<36){
                     assert(br_plan(&c,&r));
                     // The peer keeps one frequency for a whole window.
                     if(r.tx[br_page_half(c.elapsed)]==bt_hop_page_scan(a,clock+c.elapsed-(c.elapsed+4096-from)%4096))heard=true;
@@ -308,9 +306,9 @@ static void recalled(void) {
             lost+=!heard;sum+=c.elapsed;
             if(c.elapsed>worst)worst=c.elapsed;
         }
-        printf("Recalled clock, %s, paging %u of %u: heard after %.1f s on average, %.1f at worst, %u of %u not in 30 s\n",
-               wrong?"wrong":"right",share[s][0],share[s][1],sum/n/3200,worst/3200.,lost,n);
-        assert(wrong || worst<=2*4096+40);
+        printf("Recalled clock, %s, Wi-Fi on: heard after %.1f s on average, %.1f at worst, %u of %u not in 30 s\n",
+               wrong?"wrong":"right",sum/n/3200,worst/3200.,lost,n);
+        assert(worst<=(wrong?80000u:2u*4096+40));
     }
 }
 static void focused(void) {

@@ -1968,7 +1968,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
 }
 
 // Never page an inquiry hit by class alone. Use a fresh clock sample.
-enum { DIRECT_SLOTS=48000 };         // 30 s
+enum { DIRECT_SLOTS=64000 };         // 40 s
 static void connect_trial(void) {
     uint8_t a[6],peer_id[68],my_id[68],packet[366];
     if(esp_read_mac(a,ESP_MAC_BT)!=ESP_OK)return;
@@ -2010,7 +2010,8 @@ static void connect_trial(void) {
         enum br_state state=c.state;
         bool page=state==BR_PAGE;
         if(page && esp_sdr_share_active()){
-            if(pace_on && c.elapsed>=BR_RECALL_FOR?br_page_rest(c.elapsed,pace_on,pace_period):br_page_pause(c.elapsed)){
+            if(pace_on && c.elapsed>=BR_PAGE_KEEN?br_page_rest(c.elapsed,pace_on,pace_period,BR_PAGE_MOVE):
+               c.blind?br_page_gentle(c.elapsed):br_page_pause(c.elapsed)){
                 esp_sdr_share_give();
                 while(sdr_cycles64()<start+(uint64_t)c.elapsed*75000){}
                 br_finish(&c,false,NULL);
