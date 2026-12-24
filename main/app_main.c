@@ -207,13 +207,14 @@ static void rx_report(void){
           rx_count[i].plain,rx_count[i].both,rx_count[i].us/rx_count[i].n,rx_count[i].peak);
     memset(rx_count,0,sizeof rx_count);
 }
-static unsigned eir_missed,eir_unheard,eir_header,eir_types[16];   // why names went unread
+static unsigned eir_late,eir_missed,eir_unheard,eir_header,eir_types[16];   // why names went unread
 static bool eir(uint64_t when,uint8_t seed,const char *wanted) {
     uint8_t bits[400];
     char name[28];
     uint64_t armed=0;
     struct esp_sdr_rx_burst b;
-    if(sdr_cycles64()>=when || esp_sdr_rx_capture_at(ESP_SDR_RATE_16MSPS,6752,&b,when-10*240,1400,&armed) ||
+    if(sdr_cycles64()>=when-10*240){eir_late++;return false;}
+    if(esp_sdr_rx_capture_at(ESP_SDR_RATE_16MSPS,6752,&b,when-10*240,1400,&armed) ||
        armed>when){eir_missed++;return false;}
     if(!br_channel_rx(b.words,b.count,20,id,400,bits,sizeof(bits),NULL,&rx_iq)){eir_unheard++;return false;}
     struct bt_header h;
@@ -319,7 +320,7 @@ static void probe(uint32_t wanted_class,const char *wanted) {
     rx_report();
     if(wanted_class){
         P("RAW audio=%u extended=%u name_match=%d\n",audioHits,extended,named);
-        P("RAW EIR missed=%u unheard=%u header=%u types",eir_missed,eir_unheard,eir_header);
+        P("RAW EIR late=%u missed=%u unheard=%u header=%u types",eir_late,eir_missed,eir_unheard,eir_header);
         for(unsigned i=0;i<16;i++)if(eir_types[i])P(" %u:%u",i,eir_types[i]);
         P("\n");
     }
@@ -1645,14 +1646,14 @@ static bool command(char **w,int n){
     if(n==1 && !strcmp(w[0],"once") && ready && !used && esco_trial){esco_once=true;P("RAW once\n");return true;}
     if(n==1 && !strcmp(w[0],"pattern") && ready && !used){pattern=true;P("RAW pattern\n");return true;}
     if(n==1 && !strcmp(w[0],"brief") && ready && !used){brief=true;P("RAW brief\n");return true;}
-    // bench <address> [key]: a test peer until the next restart. The saved headset is left alone.
+    // bench <address> [key in HCI order]: a test peer until the next restart. The saved headset is left alone.
     if((n==2 || n==3) && !strcmp(w[0],"bench") && ready && !used && strlen(w[1])==12 &&
        strspn(w[1],"0123456789ABCDEFabcdef")==12 &&
        (n==2 || (strlen(w[2])==32 && strspn(w[2],"0123456789ABCDEFabcdef")==32))){
         uint8_t key[16];
         for(unsigned i=0;n==3 && i<16;i++){
             const char digits[3]={w[2][2*i],w[2][2*i+1],0};
-            key[i]=strtoul(digits,NULL,16);
+            key[15-i]=strtoul(digits,NULL,16);
         }
         bond_bench(strtoull(w[1],NULL,16),n==3?key:NULL);
         ssp_clear(key,sizeof key);

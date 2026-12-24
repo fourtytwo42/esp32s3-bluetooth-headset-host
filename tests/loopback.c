@@ -353,7 +353,34 @@ static void eir_test(void) {
         n=bt_encode_packet(BT_LAP_GIAC,BT_DCI,seed,&h,NULL,2,raw,sizeof(raw),bits);
         assert(!short_eir_name(bits,n,seed,name,sizeof(name)));
     }
-    puts("64 short EIR name and rejection tests passed");
+    // Long packets, cut off at the end of the capture: 240 bytes, the name first.
+    static const uint8_t types[]={10,11,14,15};
+    for(unsigned t=0;t<4;t++)for(int seed=32;seed<=63;seed++){
+        const bool fec=types[t]==10 || types[t]==14;
+        uint8_t body[34]={2|4|((240&31)<<3),240>>5,10,9,'B','R','H','e','a','d','s','e','t',5,3,0x1e,0x11,8,0x11,30,9,'x'};
+        uint8_t raw[272],bits[400],coded[420];
+        struct bt_header h={.type=types[t]};
+        struct bt_whitener w;
+        char name[28];
+        for(unsigned i=0;i<272;i++)raw[i]=body[i/8]>>(i%8)&1;
+        bt_whitener_init(&w,seed);
+        uint8_t skip[18]={0};
+        bt_whitener_apply(&w,skip,18);
+        bt_whitener_apply(&w,raw,272);
+        bt_encode_packet(BT_LAP_GIAC,BT_DCI,seed,&h,NULL,2,raw,0,bits);     // access code and header
+        if(fec){bt_fec23_encode(raw,190,coded);memcpy(bits+126,coded,274);}
+        else memcpy(bits+126,raw,272);
+        const unsigned n=fec?400:398;
+        assert(short_eir_name(bits,n,seed,name,sizeof name) && !strcmp(name,"BRHeadset"));
+        assert(!short_eir_name(bits,n,seed^1,name,sizeof name));
+        if(fec){
+            bits[150]^=1;                   // corrected
+            assert(short_eir_name(bits,n,seed,name,sizeof name) && !strcmp(name,"BRHeadset"));
+        }
+        for(unsigned i=126;i<142;i++)bits[i]^=1;
+        assert(!short_eir_name(bits,n,seed,name,sizeof name) || strcmp(name,"BRHeadset"));
+    }
+    puts("64 short and 128 long EIR name and rejection tests passed");
 }
 static double pcm_roundtrip(int frequency,int gaps) {
     struct voice_output speaker={0};
