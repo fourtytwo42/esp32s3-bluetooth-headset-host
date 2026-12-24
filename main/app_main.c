@@ -955,7 +955,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             if(ready>pace_peak && ready<3750)pace_peak=ready;
         }
         again_ready=false;
-        if(esco_trial && !esco_once && lm.sco_active && !lm.removing && h.type==7 && !ack_slot &&
+        if(esco_trial && !esco_once && lm.voice_request[7]>=ESCO_WINDOW && lm.sco_active && !lm.removing && h.type==7 && !ack_slot &&
            sdr_cycles64()+(tx_lead(180)+ESP_SDR_SHARE_GUARD_US+350)*240<at){
             again_clk=(clk+ESCO_AGAIN)&0xfffffff;
             again_ready=esco_repeat(&stats_sco,sec,c->local.lap,c->local.uap,again_clk,true,again_bits)!=0;
@@ -1099,7 +1099,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         if(esco_trial && ev_slot && !lm.removing){
             const bool acked=checked && hdr.lt_addr==VOICE_ADDR && hdr.arqn;
             esco_n++;esco_acked+=acked;esco_nacked+=checked && hdr.lt_addr==VOICE_ADDR && !hdr.arqn;
-            if(!acked && !esco_once && stats_sco.received){     // nothing to repeat before the peer opens its audio
+            if(!acked && !esco_once && stats_sco.received && lm.voice_request[7]>=ESCO_WINDOW){     // nothing to repeat before the peer opens its audio
                 const uint32_t clk2=(clk+ESCO_AGAIN)&0xfffffff;
                 const uint64_t at2=at+ESCO_AGAIN*75000;
                 const uint8_t *map2=esco_slot?channel_esco(&plan,&channels,tick+ESCO_AGAIN,true):map;
@@ -1165,7 +1165,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             }
             // Before voice, silence is often the headset's choice, but it hits all channels alike.
             if(adapted && !ack_slot && h.type==voice_type && !unsettled){
-                channel_seen(&channels,freq-2402,checked && hdr.lt_addr==target);
+                channel_seen(&channels,freq-2402,checked && hdr.lt_addr==target && (!ev_slot || hdr.arqn || !stats_sco.received));
                 channel_heard(&channels,freq-2402,event.noise);
             }
         }
@@ -1411,7 +1411,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     P("RAW SCO negotiate=%d cvsd=%d selecting=%d selected=%d\n",sd.rf.ag.negotiate,sd.rf.ag.cvsd,sd.rf.ag.selecting,sd.rf.ag.selected);
     P("RAW SCO echo=%d passive=%u/%u/%u voice=%u/%u/%u\n",sd.echo,listen_hits[0],listen_hits[1],listen_hits[2],listen_voice[0],listen_voice[1],listen_voice[2]);
     P("RAW SCO polls=%u/%u header_errors=%u acl_ack=%u data=%u removed=%u wait=%u\n",ev_poll_rx,ev_polls,ev_bad,acl_acks,post_data,lm.removed,remove_wait);
-    P("RAW SCO hf=%x bvra=%d extended=%u offer=%u window=%u crc_errors=%u acl=%u/%u\n",sd.rf.ag.hf_features,announced,lm.extended_voice,lm.voice_offer,lm.voice_window,stats_sco.crc_errors,acl_returns,acl_checks);
+    P("RAW SCO hf=%x bvra=%d extended=%u offer=%u window=%u/%u counters=%u crc_errors=%u acl=%u/%u\n",sd.rf.ag.hf_features,announced,lm.extended_voice,lm.voice_offer,lm.voice_window,lm.voice_request[7],lm.voice_counters,stats_sco.crc_errors,acl_returns,acl_checks);
     P("RAW SCO start=%u pre=%u ack=%u types",voice_start,pre_voice,voice_ack);
     for(unsigned j=0;j<16;j++)if(voice_types[j])P(" %u=%u",j,voice_types[j]);
     P("\n");

@@ -274,6 +274,37 @@ static void link_replay(void){
     assert(trial.phase==SSP_TX1 && m.ack && lm_request(&m,data)==17);
     // The acknowledgement of the start of encryption is lost, and the peer's answer follows.
     // It proves the request arrived. Anything else has to wait for the acknowledgement.
+    // A headset that prefers a shorter retransmission window is asked once more, then followed.
+    {
+        struct lm_setup v;
+        struct bt_header vh={.type=BT_TYPE_DM1,.lt_addr=1,.arqn=1,.seqn=0};
+        lm_start(&v,false,1);
+        v.step=LM_ACCEPTED;v.security.phase=ENC_VERIFIED;v.extended_voice=v.sco_pending=true;
+        struct lmp_packet ask=esco_setup(48),reply;
+        ask.p[7]=ESCO_WINDOW;
+        lm_queue(&v,&ask);
+        reply=ask;reply.p[7]=2;reply.p[15]=1;
+        vh.arqn=0;
+        lm_rx(&v,&vh,reply.p,16);               // before it has acknowledged our request
+        assert(v.step==LM_ACCEPTED && !v.ack && !v.voice_counters && v.length==16);
+        vh.arqn=1;
+        lm_rx(&v,&vh,reply.p,16);
+        assert(v.ack && v.sco_pending && lm_request(&v,data)==16 && data[7]==ESCO_WINDOW && data[15]==1 && data[5]==ask.p[5]);
+        vh.seqn=1;
+        lm_rx(&v,&vh,reply.p,16);
+        assert(lm_request(&v,data)==16 && data[7]==2 && v.voice_request[7]==2 && !memcmp(data,ask.p,7));
+        const uint8_t yes[4]={254,1,127,12};
+        vh.seqn=0;
+        lm_rx(&v,&vh,yes,4);
+        assert(v.sco_active && !v.sco_pending && v.step==LM_ACCEPTED);
+        // Another interval or packet length is not ours to give.
+        lm_start(&v,false,1);
+        v.step=LM_ACCEPTED;v.security.phase=ENC_VERIFIED;v.extended_voice=v.sco_pending=true;
+        lm_queue(&v,&ask);
+        reply.p[6]=12;vh.seqn=0;
+        lm_rx(&v,&vh,reply.p,16);
+        assert(v.step==LM_STOP);
+    }
     const enum auth_phase proved=auth_session()->phase;
     trial.phase=SSP_KEY_READY;auth_session()->phase=AUTH_FINISHED;
     lm_start(&m,false,1);
