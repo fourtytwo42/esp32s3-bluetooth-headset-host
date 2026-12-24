@@ -7,7 +7,7 @@
 #pragma GCC optimize("O2")
 // Reads the 2 Mbit/s part of a packet, after br_filtered_rx found its start. The samples are averages of 4, so 4 in
 // a symbol. A matched filter gives one value per symbol, and the turn from the last one gives two bits.
-enum { EDR_TAPS=25, EDR_STEPS=4 };          // steps: positions between two samples
+enum { EDR_TAPS=17, EDR_STEPS=4 };          // steps: positions between two samples
 struct edr_filter { int16_t tap[EDR_STEPS][EDR_TAPS]; bool ready; };
 struct edr_read { int offset,turn; unsigned weak; };    // timing in quarter samples from the header, tuning error in 1/256 turn
 static inline void edr_init(struct edr_filter *f){
@@ -41,7 +41,7 @@ static inline float edr_fit(const struct edr_filter *f,const struct br_iq *d,int
 // doubt: per 8 bits, how many were close to a border or far too strong.
 static inline bool edr_rx(const struct edr_filter *f,const struct br_iq *d,int match,uint8_t *bits,unsigned nbits,
                           uint8_t *doubt,struct edr_read *read){
-    enum {SEARCH=6*4};
+    enum {SEARCH=3*4};         // 0.75 us either way. The guard time may be off by a quarter.
     if(!f->ready || !d || !bits || !doubt || nbits%8 || nbits>BT_EDR_MAX_BITS)return false;
     // The middle of the reference symbol. A decision on symbol j of the header looks at match+4j and 3 later.
     const int due=4*(match+4*(BT_EDR_HEAD+BT_EDR_GUARD))+6;

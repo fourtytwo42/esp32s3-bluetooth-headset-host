@@ -592,10 +592,12 @@ static unsigned late_every,late_close=1000;     // the access point is told to s
 struct next_frame { struct sco_stats *stats; const struct acl_security *sec; uint32_t clk; uint8_t uap; };
 static void next_prepare(void *arg){ struct next_frame *n=arg; sco_prepare(n->stats,n->sec,n->uap,n->clk); }
 static struct repeat_risk risk;
+struct wide_next { const struct sco_stats *stats; const struct acl_security *sec; uint32_t clk; uint8_t uap,*bits; bool ready; };
+static void wide_prepare(void *arg){ struct wide_next *n=arg; n->ready=wide_repeat(n->stats,n->sec,n->uap,n->clk,n->bits); }
 static bool wide_trial;         // `double`: two frames of sound in one packet at 2 Mbit/s, if the headset can
-static unsigned wide_close=1000;
+static unsigned wide_close=1000,wide_window=WIDE_WINDOW;
 static struct edr_filter wide_filter;
-static struct { unsigned n,found,good,rescued,weak,prep_us,read_us,offset[5]; int turn; } wide_log;
+static struct { unsigned n,found,good,rescued,again,again_acked,again_heard,mic_lost,stage_us,weak,prep_us,read_us,offset[5]; int turn; } wide_log;
 static bool edges_trial;        // `edges`: abrupt beeps, then faded ones
 static bool second_trial;       // `second`: beeps that depend on the second copy
 static bool repeat_all;         // `always`: every frame twice, even while Wi-Fi shares the radio
@@ -690,6 +692,12 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     bool wide=wide_trial && esco_trial && talk_trial && (c->remote_features[5]&32);
     const bool wide_asked=wide;
     memset(&wide_log,0,sizeof wide_log);
+    wide_window=WIDE_WINDOW;
+    static struct wide_wait wide_first;
+    memset(&wide_first,0,sizeof wide_first);
+    static uint8_t wide_twice[WIDE_BITS];
+    bool redo_due=false,redo_ready=false,map_due=false,map_change=false;
+    uint8_t map_next[10];
     static uint8_t wide_out[WIDE_BITS],wide_in[WIDE_BITS],wide_doubt[WIDE_BYTES+2];
     lm.power=expected_step();
     lm.power_min=lm.power_max=lm.power;
@@ -809,6 +817,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
            !lm.sco_pending && !lm.sco_active && (!sd.started || !sd.pending))extra+=36;
         bool observe=false;
         unsigned offset=0,slide=0;
+        bool redo=false;            // the second exchange for a double packet
         // Verify control after LMP_ACCEPTED. If early EV3 attempts
         // fail, sample all three return phases without transmitting.
         if(lm.sco_active && !done){
@@ -847,7 +856,12 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             unsigned wide_slots=0;
             if(wide){
                 const uint32_t base=c->start+c->elapsed-4+12*k+extra+(int)sco_start_delay(pos)-SCO_PERIOD;
-                wide_slots=wide_wait((wide_slot(base,sco_init)+2*WIDE_SLOTS-anchor-shift)%WIDE_SLOTS,&poll,!pos || lm.removing);
+                const unsigned from=(wide_slot(base,sco_init)+2*WIDE_SLOTS-anchor-shift)%WIDE_SLOTS;
+                redo=redo_due && pos && !lm.removing && from && from<=WIDE_SLOTS/2;
+                redo_due=false;
+                poll|=redo;
+                wide_slots=wide_wait(from,&poll,!pos || lm.removing);
+                if(redo)poll=false;
                 poll_place=ESCO_PLACES;
             }
             if(hear_trial && stats_sco.received && !lm.removing){
@@ -920,16 +934,17 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         const uint8_t *other=channel_due(&plan,&channels,tick,k);
         if(other)map_split++;
         const bool esco_slot=esco_trial && adapted && lm.sco_active && !ack_slot && !other;
-        const uint8_t *map=other?other:esco_slot?channel_esco(&plan,&channels,tick,slide):channels.used;
+        const uint8_t *map=other?other:esco_slot?channel_esco(&plan,&channels,tick,slide || redo):channels.used;
         const uint32_t channel=adapted?bt_hop_adapted(addr,clk,map):bt_hop_connection(addr,clk);
-        const bool unsettled=esco_slot && !slide && channel_between(&plan,tick) &&
+        const bool unsettled=esco_slot && !slide && !redo && channel_between(&plan,tick) &&
             channel!=bt_hop_adapted(addr,clk,channel_esco(&plan,&channels,tick,true));
         const uint64_t at=start+(uint64_t)tick*75000;
         if(lm.voice_refused!=voice_refused){
             voice_refused=lm.voice_refused;
             voice_again=tick+(voice_refused==2?0:1600);         // half a second for a busy headset
-            if(wide){                       // ask again for ordinary frames before anything else
-                wide=false;voice_type=7;channels.every=0;
+            if(wide){                       // ask for less time to repeat, then for ordinary frames, before anything else
+                if(wide_window>ESCO_WINDOW)wide_window=ESCO_WINDOW;
+                else{wide=false;voice_type=7;channels.every=0;}
                 lm.voice_refused=voice_refused=0;voice_again=tick;
             }
             if(voice_refused>=2 && ev && can_sco)ev=esco_trial=lm.extended_voice=stats_sco.ev=false;
@@ -974,7 +989,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                             if(ev)out.p[7]=esco_window;
                             out.p[at]=sco_init;
                             out.p[at+1]=sco_slot(first,sco_init);
-                            if(wide)wide_setup(&out,first);
+                            if(wide){wide_setup(&out,first);out.p[7]=wide_window;}
                             if(air_raw())out.p[ev?14:6]=3;   // transparent: the peer hands over the bits as received
                             anchor=out.p[at+1];
                             lm.sco_pending=true;
@@ -1040,7 +1055,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                                     if(air_raw())out.p[ev?14:6]=3;
                                     out.p[ev?4:2]=sco_init;
                                     out.p[ev?5:3]=sco_slot(first,sco_init);
-                                    if(wide)wide_setup(&out,first);
+                                    if(wide){wide_setup(&out,first);out.p[7]=wide_window;}
                                 }
                                 if(ev && calltest && !esco_trial)out.p[5]=2;
                                 anchor=out.p[ev?5:3];
@@ -1060,11 +1075,18 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             lm.user_llid=sdp_next(&sd,&out);
             lm_queue(&lm,&out);
         }
+        // Choosing takes 0.6 ms. Before a double packet there is time for that, before a control message there is not.
+        if(wide && adapted && afh_ack && !plan.waiting && !map_due && lm.sco_active && !ack_slot && !redo &&
+           sdr_cycles64()+3000*240<at && channel_ready(&channels,stats_sco.received)){
+            map_change=channel_next(&channels,map_next);
+            map_due=true;
+        }
         // The headset has to agree on each change, so spend a control slot on it.
         if(talk_trial && adapted && afh_ack && !plan.waiting && lm.sco_active && ack_slot &&
-           !lm.removing && lm.delivered && !lm.length && !done && channel_ready(&channels,stats_sco.received)){
+           !lm.removing && lm.delivered && !lm.length && !done && (wide?map_due:channel_ready(&channels,stats_sco.received))){
             uint8_t next[10];
-            bool change=channel_next(&channels,next);
+            bool change=wide?map_change:channel_next(&channels,next);
+            if(wide){memcpy(next,map_next,10);map_due=false;}
             if(heard_n<sizeof heard)heard[heard_n++]=channels.percent;
             if(change){
                 struct lmp_packet out=sco_afh(clk,next);
@@ -1142,6 +1164,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             if(!select_sco_power()){rc=-50;break;}
         }
         size_t n=lm_request(&lm,data);
+        if(wide && lm.sco_active && !ack_slot)n=0;           // control waits for its own slot, and never takes a voice slot
         if(again.at){
             STAGE(3);
             // Too late to prepare the next frame first: send the repeat now, and prepare it afterwards.
@@ -1155,7 +1178,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                             .flow=1,.arqn=lm.ack,.seqn=lm_tx_seq(&lm,n!=0)};
         size_t len;
         if(lm.sco_active && !ack_slot && !stats_sco.short_ev &&
-           (wide?wide_slot(clk,sco_init)!=(anchor+shift)%WIDE_SLOTS:(hv2_trial?((clk>>1)&3):scotest?sco_slot(clk,sco_init):((clk&0x7ffffff)>>1)%6)!=(anchor+shift+slide/2)%6)){
+           (wide?wide_slot(clk,sco_init)!=(anchor+shift+(redo?WIDE_SLOTS/2:0))%WIDE_SLOTS:(hv2_trial?((clk>>1)&3):scotest?sco_slot(clk,sco_init):((clk&0x7ffffff)>>1)%6)!=(anchor+shift+slide/2)%6)){
             off_slot++;rc=-55;break;
         }
         if(lm.sco_active && lm.extended_voice && !ack_slot){
@@ -1170,8 +1193,14 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             ev_polls++;
         }else if(wide && lm.sco_active && !ack_slot && !close && !n){
             const uint64_t begin=sdr_cycles64();
-            len=wide_generate(&stats_sco,sec,c->local.lap,c->local.uap,clk,&h,bits,wide_out)?126:0;
-            wide_log.n++;wide_log.prep_us+=(unsigned)((sdr_cycles64()-begin)/240);
+            if(redo){
+                len=redo_ready && wide_repeat_head(&stats_sco,c->local.lap,c->local.uap,clk,!wide_first.waiting,&h,bits)?126:0;
+                wide_log.again++;
+            }else{
+                wide_settle(&stats_sco,&wide_first);
+                len=wide_generate(&stats_sco,sec,c->local.lap,c->local.uap,clk,&h,bits,wide_out)?126:0;
+                wide_log.n++;wide_log.prep_us+=(unsigned)((sdr_cycles64()-begin)/240);
+            }
         }else if(lm.sco_active && !ack_slot && !close && !n){
             len=sco_generate(&stats_sco,sec,c->local.lap,c->local.uap,clk,&h,bits);
         }else if(n && sec->phase>=ENC_ACTIVE){
@@ -1190,8 +1219,9 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         holding=again.held || radio_kept;radio_kept=false;                 // no time to hand the radio over in between
         again.held=false;
         const bool wide_now=wide && h.type==WIDE_TYPE && h.lt_addr==VOICE_ADDR;
-        if(!len || (wide_now?bt_tx_stage_edr(bits,wide_out,WIDE_BITS,2402+channel,&t):bt_tx_stage(bits,len,2402+channel,&t)) ||
+        if(!len || (wide_now?bt_tx_stage_edr(bits,redo?wide_twice:wide_out,WIDE_BITS,2402+channel,&t):bt_tx_stage(bits,len,2402+channel,&t)) ||
            t.power_step!=expected_step() || t.air_cycles>(wide_now?410:400)*240){rc=-50;break;}
+        if(wide_now)wide_log.stage_us+=(unsigned)((t.t_stage_done-t.t_stage_start)/240);
         uint32_t freq=2402+(adapted?channel:bt_hop_connection(addr,reply_hop_clock(clk,false)));
         const uint64_t mark_ready=sdr_cycles64();
         if(lm.sco_active && stats_sco.received && mark_at){
@@ -1223,6 +1253,9 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         if(want_fast)esp_sdr_tx_during(fast_prepare,&twice);
         struct next_frame following={&stats_sco,sec,(clk+12-slide)&0xfffffff,c->local.uap};
         if(slide)esp_sdr_tx_during(next_prepare,&following);
+        struct wide_next second={&stats_sco,sec,(clk+WIDE_AGAIN)&0xfffffff,c->local.uap,wide_twice,false};
+        const bool can_redo=wide_now && !redo && !esco_once && !lm.removing && stats_sco.received && lm.voice_request[7]>=WIDE_WINDOW;
+        if(can_redo)esp_sdr_tx_during(wide_prepare,&second);
         rc=sdr_cycles64()+110*240>=at?-ETIME:bt_tx_send((uint32_t)at,freq,&t);
         esp_sdr_tx_during(NULL,NULL);
         unsigned begin=(unsigned)((t.t_begin_done-t.t_begin_start)/240);
@@ -1256,9 +1289,10 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             if(k==voice_start)ack_tx=h.arqn && h.type==BT_TYPE_POLL;
             if(h.type==voice_type){
                 if(!first_tick){first_tick=tick;first_ack=h.arqn;}
-                if(last_tick && tick-slide-last_tick!=(hv2_trial?8:wide?2*SCO_PERIOD:SCO_PERIOD)){gaps++;run=0;}
-                last_tick=tick-slide;
-                if(++run>longest)longest=run;
+                if(redo){
+                }else if(last_tick && tick-slide-last_tick!=(hv2_trial?8:wide?2*SCO_PERIOD:SCO_PERIOD)){gaps++;run=0;}
+                if(!redo){last_tick=tick-slide;run++;}
+                if(run>longest)longest=run;
             }
         }
         sent++;
@@ -1428,7 +1462,8 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         }
         // The peer acknowledges each EV3 frame. Without that, send it again in the window.
         bool resent=false;
-        if(esco_trial && ev_slot && !lm.removing){
+        if(redo)wide_log.again_acked+=checked && hdr.lt_addr==VOICE_ADDR && hdr.arqn;
+        else if(esco_trial && ev_slot && !lm.removing){
             const bool acked=checked && hdr.lt_addr==VOICE_ADDR && hdr.arqn;
             const bool known=checked && hdr.lt_addr==VOICE_ADDR;
             risk_learn(&risk,sent_on,known,known && !acked);
@@ -1439,7 +1474,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             if(known && !acked){risk_lost++;risk_hit+=want_fast;}
             if(slide){late_acked+=acked;late_heard+=known && hdr.type==voice_type;}
             esco_n++;esco_acked+=acked;esco_nacked+=checked && hdr.lt_addr==VOICE_ADDR && !hdr.arqn;
-            // Packets of double size are not repeated yet.
+            // Packets of double size have their own second exchange.
             if(!acked && !wide && !esco_once && stats_sco.received && lm.voice_request[7]>=ESCO_WINDOW){     // nothing to repeat before the peer opens its audio
                 const uint32_t clk2=(clk+ESCO_AGAIN)&0xfffffff;
                 const uint64_t at2=at+ESCO_AGAIN*75000;
@@ -1532,18 +1567,36 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             if(armed>at+625*240)late_capture++;
             if(checked && hdr.lt_addr!=target)other_header++;
         }
+        if(wide && ev_slot){
+            const bool known=checked && hdr.lt_addr==VOICE_ADDR,any=wide_read || (blind && !checked);
+            const bool good=any && wide_open(sec,(clk+2)&0xfffffff,c->local.uap,wide_in);
+            if(redo){
+                if(wide_first.waiting && good){
+                    wide_first.waiting=false;
+                    wide_deliver(&stats_sco,wide_in,wide_doubt,true,known);
+                    wide_log.again_heard++;
+                }else wide_log.mic_lost+=wide_first.waiting;
+                wide_settle(&stats_sco,&wide_first);
+            }else{
+                const bool idle=known && hdr.type==BT_TYPE_NULL;          // it had nothing to say
+                wide_log.good+=good && known;wide_log.rescued+=good && !known;
+                redo_ready=second.ready;
+                redo_due=can_redo && redo_ready && (!known || !hdr.arqn || (!good && !idle));
+                if(redo_due && !good){
+                    wide_first.waiting=true;wide_first.any=any;wide_first.sure=known;
+                    memcpy(wide_first.bits,wide_in,WIDE_BITS);memcpy(wide_first.doubt,wide_doubt,sizeof wide_doubt);
+                }else{
+                    wide_log.mic_lost+=stats_sco.received && !good;
+                    wide_deliver(&stats_sco,any?wide_in:NULL,wide_doubt,good,known);
+                }
+            }
+        }
         // A voice frame without a valid header still holds sound.
         if(talk_trial && lm.sco_active && !ack_slot && (!lm.extended_voice || esco_trial) && h.type==voice_type &&
-           stats_sco.received && !(checked && hdr.lt_addr==target && hdr.type==voice_type)){
+           !wide && stats_sco.received && !(checked && hdr.lt_addr==target && hdr.type==voice_type)){
             const uint64_t begin=sdr_cycles64();
             const uint32_t bad=!checked && (hit || blind)?repair_mask(read.doubt):REPAIR_ALL;
-            if(wide){
-                const unsigned errors=stats_sco.crc_errors;
-                const bool heard=blind && !checked;
-                wide_level(&stats_sco,sec,(clk+2)&0xfffffff,c->local.uap,heard?wide_in:NULL,wide_doubt,false);
-                wide_log.rescued+=heard && stats_sco.crc_errors==errors;
-            }
-            else sco_partial(&stats_sco,sec,(clk+2)&0xfffffff,reply+126,bad,hit?1:2);
+            sco_partial(&stats_sco,sec,(clk+2)&0xfffffff,reply+126,bad,hit?1:2);
             const unsigned us=(unsigned)((sdr_cycles64()-begin)/240);
             repaired++;repair_us+=us;if(us>repair_peak)repair_peak=us;
         }
@@ -1566,11 +1619,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             bool crc=false;
             if(lm.sco_active && hdr.type==voice_type){
                 if(lm.extended_voice && !ev_slot)done=true;
-                else if(wide){
-                    const unsigned errors=stats_sco.crc_errors;
-                    if(!wide_level(&stats_sco,sec,(clk+2)&0xfffffff,c->local.uap,wide_read?wide_in:NULL,wide_doubt,true))done=true;
-                    wide_log.good+=wide_read && stats_sco.crc_errors==errors;
-                }else{
+                else if(!wide){
                     const unsigned kept=stats_sco.kept_samples[0],missed=stats_sco.kept_wrong[0];
                     const unsigned clean=stats_sco.air_clean,frames=stats_sco.air_frames,bits=stats_sco.air_bits;
                     stats_sco.bad=talk_trial?repair_mask(read.doubt):0;
@@ -1662,6 +1711,11 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     }
     esp_sdr_share_give();
     sound_stop(&stats_sco);
+    // Nothing said in the call outlives it.
+    ssp_clear(&wide_first,sizeof wide_first);ssp_clear(wide_in,sizeof wide_in);
+    ssp_clear(wide_out,sizeof wide_out);ssp_clear(wide_twice,sizeof wide_twice);
+    ssp_clear(stats_sco.wide_last,sizeof stats_sco.wide_last);ssp_clear(stats_sco.last,sizeof stats_sco.last);
+    ssp_clear(&rx_iq,sizeof rx_iq);
     wifi_mark(1);
     if(turn_hold)wifi_hold_default(false);
     print_trace(anchor);
@@ -1677,8 +1731,9 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         }
         P("RAW HEAR step=%u polls=%u answers=%u frames=%u replies=%u\n",hear_steps[i],sum[0],sum[1],sum[2],sum[3]);
     }
-    if(wide_trial)P("RAW DOUBLE on=%d sent=%u found=%u good=%u rescued=%u weak=%u turn=%d offsets=%u,%u,%u,%u,%u prepare_us=%u read_us=%u\n",wide,wide_log.n,wide_log.found,
-        wide_log.good,wide_log.rescued,wide_log.weak,wide_log.found?wide_log.turn/(int)wide_log.found:0,wide_log.offset[0],wide_log.offset[1],wide_log.offset[2],wide_log.offset[3],
+    if(wide_trial)P("RAW DOUBLE on=%d sent=%u found=%u good=%u rescued=%u again=%u acked=%u heard=%u mic_lost=%u stage_us=%u weak=%u turn=%d offsets=%u,%u,%u,%u,%u prepare_us=%u read_us=%u\n",wide,wide_log.n,wide_log.found,
+        wide_log.good,wide_log.rescued,wide_log.again,wide_log.again_acked,wide_log.again_heard,wide_log.mic_lost,
+        wide_log.n?wide_log.stage_us/(wide_log.n+wide_log.again):0,wide_log.weak,wide_log.found?wide_log.turn/(int)wide_log.found:0,wide_log.offset[0],wide_log.offset[1],wide_log.offset[2],wide_log.offset[3],
         wide_log.offset[4],wide_log.n?wide_log.prep_us/wide_log.n:0,wide_log.found?wide_log.read_us/wide_log.found:0);
     if(late_every)P("RAW LATER planned=%u forced=%u acked=%u heard=%u followed=%u least_us=%u\n",late_planned,late_forced,late_acked,
         late_heard,after_late,late_spare);

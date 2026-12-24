@@ -334,3 +334,37 @@ bt_timed_slice:
 .Lsliceend:
 	retw.n
 	.size bt_timed_slice, . - bt_timed_slice
+
+/* void bt_edr_sum_pie(uint32_t *out, const int32_t *const *pieces, const uint32_t *mask);
+ * out[m] = (pieces[0][m] + ... + pieces[5][m]) & *mask for 40 words. In internal memory: a packet waits for it. */
+	.section .iram1.bt_edr_sum_pie, "ax"
+	.align 4
+	.global bt_edr_sum_pie
+	.type bt_edr_sum_pie, @function
+bt_edr_sum_pie:
+	entry	a1, 32
+	ee.vldbc.32	q7, a4
+	l32i.n	a5, a3, 0
+	l32i.n	a6, a3, 4
+	l32i.n	a7, a3, 8
+	l32i.n	a8, a3, 12
+	l32i.n	a9, a3, 16
+	l32i.n	a10, a3, 20
+	movi.n	a4, 10
+	loopnez	a4, .Ledrend
+	ee.vld.128.ip	q0, a5, 16
+	ee.vld.128.ip	q1, a6, 16
+	ee.vld.128.ip	q2, a7, 16
+	ee.vld.128.ip	q3, a8, 16
+	ee.vld.128.ip	q4, a9, 16
+	ee.vld.128.ip	q5, a10, 16
+	ee.vadds.s32	q0, q0, q1
+	ee.vadds.s32	q2, q2, q3
+	ee.vadds.s32	q4, q4, q5
+	ee.vadds.s32	q0, q0, q2
+	ee.vadds.s32	q0, q0, q4
+	ee.andq	q0, q0, q7
+	ee.vst.128.ip	q0, a2, 16
+.Ledrend:
+	retw.n
+	.size	bt_edr_sum_pie, . - bt_edr_sum_pie

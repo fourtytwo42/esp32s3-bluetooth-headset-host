@@ -42,6 +42,9 @@ static inline unsigned hv2_delay(uint32_t previous,unsigned anchor,bool control)
 }
 // 2-EV3: two frames of sound in one packet at 2 Mbit/s, every 12 slots.
 enum { WIDE_SLOTS=12, WIDE_BYTES=60, WIDE_BITS=WIDE_BYTES*8+16, WIDE_TYPE=6 };
+// A retransmission window of 6 slots holds a second exchange halfway to the next packet. That leaves time to
+// check both directions first, and for Wi-Fi in between.
+enum { WIDE_WINDOW=6, WIDE_AGAIN=12 };
 static inline unsigned wide_slot(uint32_t clock,unsigned init){
     return (((clock^((init&2u)<<26))&0xfffffff)>>1)%WIDE_SLOTS;
 }
@@ -82,6 +85,7 @@ struct sco_stats {
     uint8_t ahead[256];         // see sco_prepare
     unsigned ahead_width,ahead_sent;
     uint32_t ahead_clk;
+    uint8_t wide_last[WIDE_BYTES];      // the outgoing double packet, for the same reason
     uint8_t last[30];           // the outgoing EV3 frame, in case the peer missed it
     // Two-way check: frame clock since the first inbound HV3, block levels only.
     bool talk,mix,air;
@@ -163,6 +167,7 @@ static inline bool wide_generate(struct sco_stats *a,const struct acl_security *
     for(unsigned half=0;half<2;half++){
         uint8_t octets[30];
         sco_octets(a,30,octets);
+        memcpy(a->wide_last+30*half,octets,30);
         for(unsigned i=0;i<240;i++)out[240*half+i]=(octets[i/8]>>(i%8))&1;
         a->sent++;
     }
@@ -171,6 +176,18 @@ static inline bool wide_generate(struct sco_stats *a,const struct acl_security *
     if(!br_crypt_payload(sec->key,sec->addr,clk,out,WIDE_BITS))return false;
     acl_whiten(out,WIDE_BITS,clk);
     return true;
+}
+// Once more, for the clock of another slot. The payload can be prepared before it is known whether it is needed.
+static inline bool wide_repeat(const struct sco_stats *a,const struct acl_security *sec,uint8_t uap,uint32_t clk,uint8_t *out){
+    for(unsigned i=0;i<WIDE_BYTES*8;i++)out[i]=(a->wide_last[i/8]>>(i%8))&1;
+    bt_crc16(out,WIDE_BYTES*8,uap,out+WIDE_BYTES*8);
+    if(sec->phase!=ENC_VERIFIED || !br_crypt_payload(sec->key,sec->addr,clk,out,WIDE_BITS))return false;
+    acl_whiten(out,WIDE_BITS,clk);
+    return true;
+}
+static inline bool wide_repeat_head(const struct sco_stats *a,uint32_t lap,uint8_t uap,uint32_t clk,bool ack,struct bt_header *h,uint8_t *bits){
+    *h=(struct bt_header){.type=WIDE_TYPE,.lt_addr=VOICE_ADDR,.flow=1,.arqn=ack,.seqn=a->sequence&1};
+    return bt_encode_packet(lap,uap,(clk>>1)&63,h,NULL,0,NULL,0,bits)==126;
 }
 // The same, encrypted and whitened for the clock of its slot. Returns the bits written.
 static inline unsigned sco_payload(struct sco_stats *a,const struct acl_security *sec,uint8_t uap,uint32_t clk,uint8_t *out){
@@ -327,21 +344,22 @@ static inline bool sco_partial(struct sco_stats *a,const struct acl_security *se
     ssp_clear(octets,sizeof octets);
     return true;
 }
-// Both frames of a packet, or of one that never came: then bits is NULL.
-// sure: its header was read. Otherwise the peer may have sent nothing, and only the CRC can vouch for much. doubt has a count for every byte.
-static inline bool wide_level(struct sco_stats *a,const struct acl_security *sec,uint32_t clk,uint8_t uap,uint8_t *bits,const uint8_t *doubt,bool sure){
-    if(sec->phase!=ENC_VERIFIED || !a->talk || a->sent<2)return false;
-    bool good=false;
-    if(bits){
-        acl_whiten(bits,WIDE_BITS,clk);
-        if(!br_crypt_payload(sec->key,sec->addr,clk,bits,WIDE_BITS))return false;
-        good=bt_crc16_check(bits,WIDE_BYTES*8,bits+WIDE_BYTES*8,uap);
-        a->crc_errors+=!good;a->ack|=good;
-        if(!a->received){
-            if(!good)return true;
-            a->first_rx=a->sent-1;
-        }
-    }else if(!a->received)return true;
+// Decrypts a payload in place. True if it is undamaged.
+static inline bool wide_open(const struct acl_security *sec,uint32_t clk,uint8_t uap,uint8_t *bits){
+    if(sec->phase!=ENC_VERIFIED)return false;
+    acl_whiten(bits,WIDE_BITS,clk);
+    return br_crypt_payload(sec->key,sec->addr,clk,bits,WIDE_BITS) && bt_crc16_check(bits,WIDE_BYTES*8,bits+WIDE_BYTES*8,uap);
+}
+// Both frames of an opened packet, or of one that never came: then bits is NULL. doubt has a count for every byte.
+// sure: its header was read. Otherwise the peer may have sent nothing, and only the CRC can vouch for much.
+static inline void wide_deliver(struct sco_stats *a,uint8_t *bits,const uint8_t *doubt,bool good,bool sure){
+    if(!a->talk || a->sent<2)return;
+    a->crc_errors+=bits && sure && !good;
+    a->ack|=good;
+    if(!a->received){
+        if(!good)return;
+        a->first_rx=a->sent-1;
+    }
     for(unsigned half=0;half<2;half++){
         uint8_t octets[30]={0};
         uint32_t bad=good?0:bits?repair_mask(doubt+30*half):REPAIR_ALL;
@@ -360,7 +378,12 @@ static inline bool wide_level(struct sco_stats *a,const struct acl_security *sec
         ssp_clear(octets,sizeof octets);
     }
     if(bits)ssp_clear(bits,WIDE_BITS);
-    return true;
+}
+// What came of the first exchange, while the second may still bring something better.
+struct wide_wait { bool waiting,any,sure; uint8_t bits[WIDE_BITS],doubt[WIDE_BYTES+2]; };
+static inline void wide_settle(struct sco_stats *a,struct wide_wait *w){
+    if(w->waiting)wide_deliver(a,w->any?w->bits:NULL,w->doubt,false,w->sure);
+    ssp_clear(w,sizeof *w);
 }
 static inline bool sco_level(struct sco_stats *a,const struct acl_security *sec,
                              uint32_t clk,uint8_t uap,uint8_t *bits){

@@ -54,10 +54,14 @@ static inline void bt_edr_init(int32_t pieces[BT_EDR_PIECES][8][40], int sign)
 				pieces[k][ph][m] = (int32_t)lroundf(a * sinf(w)) * 1024 + (int32_t)lroundf(a * cosf(w));
 			}
 }
+#ifdef __XTENSA__
+/* 40 sums of six, all on 16-byte boundaries. */
+extern void bt_edr_sum_pie(uint32_t *out, const int32_t *const *pieces, const uint32_t *mask);
+#endif
 /* From BT_EDR_REACH symbols before the middle of the first symbol to as much after the last: n+5 pieces of 40. */
 static inline unsigned bt_edr_shape(int32_t pieces[BT_EDR_PIECES][8][40], const uint8_t *phase, unsigned n, uint32_t *out)
 {
-	static const int32_t none[40];
+	static const int32_t none[40] __attribute__((aligned(16)));
 	const unsigned count = n + BT_EDR_PIECES - 1;
 	for (unsigned s = 0; s < count; s++) {
 		const int32_t *p[BT_EDR_PIECES];
@@ -65,8 +69,14 @@ static inline unsigned bt_edr_shape(int32_t pieces[BT_EDR_PIECES][8][40], const 
 			const int at = (int)s - (BT_EDR_PIECES - 1) + k;
 			p[k] = at >= 0 && at < (int)n ? pieces[k][phase[at]] : none;
 		}
+#ifdef __XTENSA__
+		static const uint32_t mask = 0xfffffu;
+		bt_edr_sum_pie(out, p, &mask);
+		out += 40;
+#else
 		const int32_t *a = p[0], *b = p[1], *c = p[2], *d = p[3], *e = p[4], *f = p[5];
 		for (unsigned m = 0; m < 40; m++) *out++ = (uint32_t)(a[m] + b[m] + c[m] + d[m] + e[m] + f[m]) & 0xfffffu;
+#endif
 	}
 	return count * 40;
 }

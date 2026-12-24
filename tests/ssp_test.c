@@ -133,8 +133,21 @@ static void sco_trial(void){
             acl_whiten(wide,WIDE_BITS,26);
             if(pass==1){wide[250]^=1;doubt[31]=4;}
             in.ack=false;
-            assert(wide_level(&in,&sec,26,42,pass<2?wide:NULL,doubt,true) && in.ack==!pass);
+            const bool good=pass<2 && wide_open(&sec,26,42,wide);
+            assert(good==!pass);
+            wide_deliver(&in,pass<2?wide:NULL,doubt,good,pass<2);
+            assert(in.ack==!pass);
             in.sent+=2;
+        }
+        // The second exchange carries the same sound and sequence bit under another clock.
+        uint8_t again[WIDE_BITS],plain[WIDE_BITS];
+        assert(wide_repeat(&out,&sec,42,36,again) && wide_repeat_head(&out,0x123456,42,36,false,&h,head));
+        assert(h.type==6 && !h.arqn && h.seqn==(out.sequence&1) && out.sent==2);
+        memcpy(plain,again,sizeof plain);
+        assert(wide_open(&sec,36,42,plain) && !wide_open(&sec,24,42,again));
+        for(unsigned frame=0;frame<2;frame++){
+            air_frame(frame,octets);
+            for(unsigned i=0;i<240;i++)assert(plain[240*frame+i]==((octets[i/8]>>(i%8))&1));
         }
         assert(in.received==4 && in.first_rx==1 && in.crc_errors==1 && in.air_clean==3 && in.air_bits==1);
         assert(in.kept_samples[0]==119 && in.kept_wrong[0]==0 && in.lost_frames==2);
