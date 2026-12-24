@@ -3,7 +3,7 @@
 // over raw SCO data can count each wrong bit. See tools/air_peer.py.
 #pragma once
 #include <stdint.h>
-enum { AIR_BYTES=30, AIR_REPLY=0x5a };      // the peer sends this byte back all the time
+enum { AIR_BYTES=30, AIR_REPLY=0x5a, AIR_PERIOD=16384 };      // the peer sends this byte back all the time
 static inline void air_frame(uint32_t index,uint8_t *out){
     uint32_t x=(index+1)*2654435761u;
     for(unsigned i=0;i<AIR_BYTES;i++){

@@ -30,6 +30,7 @@ Headset calls now start at that step. The first such call still had static. The 
 These observations came from the development hardware. The generic port
 removes board-specific power control and uses its own partition table.
 See [bench notes](docs/bench.md) for measurements and open questions.
+[Pretend headsets](docs/pretend-headsets.md) let a spare adapter stand in for many kinds of device.
 The [engineering handover](docs/agent-handoff.md) describes the next tests
 and the plan for hands-free and playback-only devices. To use the radio
 sharing in another project, start with [Wi-Fi and Bluetooth](docs/wifi-sharing.md).
@@ -125,6 +126,8 @@ The current parser accepts a single name token up to 26 bytes.
 | `esco` | Type before `freshtalk`, `echo` or `air` to use eSCO, which checks each frame and repeats lost ones. Follow it with `once` to leave out the repeats, or with `short` to ask for a two-slot window, which leaves no time for them. |
 | `hear` | Type before `freshtalk` to count how often the headset answers a POLL, by channel and at three transmit steps. It answers only when it heard one, so this shows the direction a headset does not report. |
 | `fixgain` | Keep the receive gain of the setup for the whole call. Normally it follows the level of the voice frames. |
+| `bench ADDRESS [KEY]` | Use a [pretend headset](docs/pretend-headsets.md) until the next restart. Leaves the saved headset alone. |
+| `pattern`, `brief` | Type before `freshtalk` to send known bits, and to end the call after 6 s of audio. |
 | `airfind <address> <step>` | Like `air`, after searching for the peer as for a headset. |
 | `compare`, `answers`, `sweep`, `wide` | Type before a trial. Count what the plain decoder reads too, record page answers without connecting, page without the clock a search found, or connect with the widest receive filter. |
 | `repairtalk CLASS NAME` | Same-peer repair followed by the two-way trial. |
@@ -156,7 +159,7 @@ reports aggregate input levels. It does not record speech.
 ## Security and scope
 
 The experimental implementation targets legacy BR/EDR SSP Just Works with
-P-192 and full-size link encryption. It declines peers requiring Secure
+P-192 and full-size link encryption. It declines peers whose controller supports Secure
 Connections. Just Works provides no user-verified identity check. Pair in
 a controlled setting. The single stored peer record is sealed using
 AES-CCM in NVS. The firmware contains its wrapping key, so this design

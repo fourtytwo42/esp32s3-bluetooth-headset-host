@@ -372,6 +372,9 @@ static bool echo_begin(void){
 // The bench peer gets known bits, unless the trial sends CVSD audio.
 static bool pattern;             // `pattern`: send the known bits of air_pattern.h in a headset call too
 static bool brief;               // `brief`: end the call after 6 s of audio
+static unsigned minutes;         // `minutes`: or after this many
+static int fixed_step=-1;        // `step`: transmit at this step whatever the peer asks
+static unsigned talk_frames(void){return minutes?minutes*16000:brief?1600:TALK_FRAMES;}
 static bool air_raw(void){return (air || pattern) && !mix_trial && !echo.ready;}
 static void trace_window(struct sco_event *e,const uint32_t *iq,unsigned words){
     uint16_t bin[112];
@@ -537,6 +540,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     lm.power=expected_step();
     lm.power_min=lm.power_max=lm.power;
     if(scotest || persist){lm.power_min=SCO_RF_STEP_MIN;lm.power_max=SCO_RF_STEP_MAX;}
+    if(fixed_step>=0)lm.power_min=lm.power_max=lm.power;
     struct { uint16_t frame; uint8_t step; } steps[24];      // when a headset moved the power
     unsigned step_n=0;
     struct ssp *s=pairing_session();
@@ -562,7 +566,8 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     bool afh_peer=(c->remote_features[4]&8)!=0,afh_ack=false,adapted=false;
     unsigned switch_tick=0,adapted_tx=0,adapted_rx=0;
     struct channel_plan plan={0};
-    struct { unsigned frame,percent; bool voice; uint8_t map[10]; } maps[16];
+    enum {MAPS=16};
+    struct { unsigned frame,percent; bool voice; uint8_t map[10]; } maps[MAPS];
     unsigned map_n=0,map_split=0,heard_n=0;
     uint8_t heard[40];      // percent of voice replies in each window
     channel_start(&channels);
@@ -604,7 +609,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     enum { MAX_ROUNDS=10000, LINK_LOSS=1600, LOSS_TICKS=6*3200, SETUP_ROUNDS=3000, CODEC_POLLS=600 };
     uint32_t heard_tick=c->elapsed;
     unsigned block_loss[(MAX_ROUNDS+31)/32]={0};
-    const unsigned limit=can_voice?(long_trial?MAX_ROUNDS:max_trial?1952:scotest?1280:1024):384;
+    const unsigned limit=can_voice?(long_trial?MAX_ROUNDS+minutes*16000:max_trial?1952:scotest?1280:1024):384;
     int32_t extra=0;
     unsigned reached[18]={0};
     struct pair_stats stats={0};
@@ -662,7 +667,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             // link alive for the two quiet bursts even if it returns NULL.
             bool no_audio=!stats_sco.received && !voice_ack && (ev || !scotest || voice_types[0]<16);
             if((!air && (sd.rf.ag.hangup || sd.failed || sd.rf.ag.stage!=AG_READY)) ||
-               stats_sco.sent>=(talk_trial?(stats_sco.received?stats_sco.first_rx+(brief?1600:TALK_FRAMES):TALK_WAIT):
+               stats_sco.sent>=(talk_trial?(stats_sco.received?stats_sco.first_rx+talk_frames():TALK_WAIT):
                                long_trial?SCO_LONG_FRAMES:640) || (!long_trial && stats_sco.sent>=96 && no_audio))lm.removing=true;
             bool probe=!esco_trial && !lm.removing && lm.extended_voice && !stats_sco.short_ev && pos>=48 && pos<144 &&
                        !stats_sco.received && !voice_ack;
@@ -852,7 +857,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             lm_queue(&lm,&out);
         }
         // The headset has to agree on each change, so spend a control slot on it.
-        if(talk_trial && adapted && afh_ack && !plan.waiting && map_n<16 && lm.sco_active && ack_slot &&
+        if(talk_trial && adapted && afh_ack && !plan.waiting && lm.sco_active && ack_slot &&
            !lm.removing && lm.delivered && !lm.length && !done && channels.seen>=(stats_sco.received?CHANNEL_WINDOW:CHANNEL_SETUP)){
             uint8_t next[10];
             bool change=channel_next(&channels,next);
@@ -862,10 +867,12 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                 channel_plan(&plan,next,tick+2*AFH_DELAY);
                 lm.user_llid=0;
                 lm_queue(&lm,&out);
-                maps[map_n].frame=stats_sco.sent-stats_sco.first_rx;
-                maps[map_n].voice=stats_sco.received!=0;
-                maps[map_n].percent=channels.percent;
-                memcpy(maps[map_n++].map,next,10);
+                const unsigned at=map_n<MAPS?map_n:MAPS-1;      // keep the last one of a long call
+                maps[at].frame=stats_sco.sent-stats_sco.first_rx;
+                maps[at].voice=stats_sco.received!=0;
+                maps[at].percent=channels.percent;
+                memcpy(maps[at].map,next,10);
+                map_n++;
             }
         }
         if(!scotest && lm.sco_active && ack_slot && !echo_sent && lm.delivered && !lm.length && !done){
@@ -1216,7 +1223,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         if(connected){
             arm_counts[was_parked]++;
             if(checked && hdr.lt_addr==target)arm_good[was_parked]++;
-            else block_loss[(connected-1)/32]++;
+            else if(connected<=MAX_ROUNDS)block_loss[(connected-1)/32]++;
             if(armed>at+625*240)late_capture++;
             if(checked && hdr.lt_addr!=target)other_header++;
         }
@@ -1418,7 +1425,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     P("RAW MAP changes=%u split=%u waiting=%d early=%d heard",map_n,map_split,plan.waiting,plan.early);
     for(unsigned i=0;i<heard_n;i++)P(" %u%%",heard[i]);
     P("\n");
-    for(unsigned i=0;i<map_n;i++){
+    for(unsigned i=0;i<map_n && i<MAPS;i++){
         unsigned used=0;
         for(unsigned x=0;x<79;x++)used+=channel_used(maps[i].map,x);
         P("RAW MAP voice=%d frame=%u replies=%u%% used=%u map=",maps[i].voice,maps[i].frame,maps[i].percent,used);
@@ -1488,7 +1495,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     P("RAW park_ch11=%u max_tune_us=%u min_before_tx_setup_us=%u wifi=%s\n",parks,slowest,parks?least:0,esp_sdr_share_active()?"on":"off");
     P("RAW stay=%u/%u retune=%u/%u late_capture=%u other_header=%u loss_by_32",
         arm_good[0],arm_counts[0],arm_good[1],arm_counts[1],late_capture,other_header);
-    for(unsigned i=0;i<(connected+31)/32;i++)P(" %u",block_loss[i]);
+    for(unsigned i=0;i<(connected+31)/32 && i<(MAX_ROUNDS+31)/32;i++)P(" %u",block_loss[i]);
     P("\n");
     P("RAW cadence rc=%d rounds=%u replies=%u data_type=%u last_us=%u peak_us=%u detach_sent=%u\n",
       rc,sent,ok,firstData,worst,peak,detach);
@@ -1661,6 +1668,12 @@ static bool command(char **w,int n){
     if(n==1 && !strcmp(w[0],"short") && ready && !used && esco_trial){esco_window=2;P("RAW short\n");return true;}
     if(n==1 && !strcmp(w[0],"once") && ready && !used && esco_trial){esco_once=true;P("RAW once\n");return true;}
     if(n==1 && !strcmp(w[0],"pattern") && ready && !used){pattern=true;P("RAW pattern\n");return true;}
+    if(n==2 && !strcmp(w[0],"minutes") && ready && !used && atoi(w[1])>=1 && atoi(w[1])<=10){
+        minutes=atoi(w[1]);P("RAW minutes=%u\n",minutes);return true;
+    }
+    if(n==2 && !strcmp(w[0],"step") && ready && !used && atoi(w[1])>=0 && atoi(w[1])<=SCO_RF_STEP_MAX){
+        fixed_step=sco_step=atoi(w[1]);P("RAW step=%d\n",sco_step);return true;
+    }
     if(n==1 && !strcmp(w[0],"brief") && ready && !used){brief=true;P("RAW brief\n");return true;}
     // bench <address> [key in HCI order]: a test peer until the next restart. The saved headset is left alone.
     if((n==2 || n==3) && !strcmp(w[0],"bench") && ready && !used && strlen(w[1])==12 &&

@@ -116,7 +116,7 @@ static inline size_t sco_generate(struct sco_stats *a,const struct acl_security 
     }else if((a->sent>=344 && a->sent<408) || (a->sent>=472 && a->sent<536))
         for(unsigned i=0;i<samples;i++)pcm[i]=tone[(a->sent*samples+i)%8];
     uint8_t octets[30];
-    if(a->air)air_frame(a->sent,octets);
+    if(a->air)air_frame(a->sent%AIR_PERIOD,octets);
     else cvsd_encode(&a->tx,pcm,octets,samples);
     if(a->ev)memcpy(a->last,octets,30);
     for(unsigned i=0;i<samples*8;i++)bits[126+i]=(octets[i/8]>>(i%8))&1;

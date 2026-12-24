@@ -10,7 +10,7 @@ device. Everything it sees goes to a JSON file. Use a test link key only: it end
   bench_headset.py list
 """
 import collections, json, select, socket, struct, sys, time
-from air_peer import Adapter, match
+from air_peer import BYTES, Adapter, match
 
 BLUETOOTH, DEFER, VOICE = 274, 7, 11
 NAME = b'BRHeadset'
@@ -69,6 +69,22 @@ def service_record(channel):
         return bytes([0x35, len(b)]) + b
     protocols = seq(seq(b'\x19\x01\x00') + seq(b'\x19\x00\x03\x08' + bytes([channel])))
     return seq(seq(b'\x09\x00\x04' + protocols))
+
+
+def place(stream, period=16384, chunk=12000):
+    """Which frame each piece of the call is, and its wrong bits. The pattern repeats in long calls."""
+    if len(stream) < 9000 * BYTES:
+        return [(i, n) for i, n, _ in match(stream) if i is not None]
+    out, last = [], 0
+    for at in range(0, len(stream), chunk * BYTES):
+        expected = last
+        for i, n, offset in match(stream[at:at + (chunk + 1) * BYTES], period):
+            if i is not None:
+                near = expected + offset // BYTES
+                i += period * round((near - i) / period)
+                out.append((i, n))
+                last = i
+    return out
 
 
 class Headset:
@@ -296,8 +312,7 @@ class Headset:
             self.hci.setup(3, 0x1A, b'\0')
         except SystemExit:
             pass
-        placed = match(bytes(self.stream)) if self.stream else []
-        good = {i for i, n, _ in placed if i is not None and not n}
+        good = {i for i, n in place(bytes(self.stream)) if not n} if self.stream else set()
         longest = run = 0
         for i in range(min(good, default=0), max(good, default=-1) + 1):
             run = 0 if i in good else run + 1
