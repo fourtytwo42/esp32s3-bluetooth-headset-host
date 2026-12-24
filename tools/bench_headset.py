@@ -6,10 +6,12 @@ It can be found and paired, answers service discovery, runs the headset side of 
 Hands-Free Profile and takes a voice link. A profile gives it the habits of one kind of
 device. Everything it sees goes to a JSON file. Use a test link key only: it ends up there.
 
-  bench_headset.py <profile> <seconds> <output.json> [link key in hex, or none] [keep] [sound]
+  bench_headset.py <profile> <seconds> <output.json> [link key in hex, or none] [keep] [sound] [say=FILE] [drop=SECONDS] [vanish=SECONDS]
   bench_headset.py list
 
 With 'keep' the adapter is not reset, so its clock runs on from one call to the next, as a headset's does.
+With 'say=FILE' its microphone speaks that file instead of a tone: 16 bits, 8000 samples a second, mono, repeated.
+With 'drop=' or 'vanish=' it hangs up or disappears that long after the voice link opened.
 With 'sound' every profile decodes ordinary sound, as 'tones' does, instead of taking the bits as they are.
 """
 import base64, collections, json, math, select, signal, socket, struct, sys, time
@@ -125,6 +127,14 @@ def beeps(stream):
 class Headset:
     def __init__(self, profile, seconds, key):
         self.p = dict(BASE, **PROFILES[profile])
+        self.words = WAVE
+        for option in sys.argv[5:]:
+            for name in 'drop', 'vanish':
+                if option.startswith(name + '='):
+                    self.p[name + '_after'] = float(option.split('=')[1])
+            if option.startswith('say='):
+                said = open(option[4:], 'rb').read()
+                self.words = struct.unpack(f'<{len(said) // 2}h', said[:len(said) // 2 * 2])
         if 'sound' in sys.argv[5:]:
             self.p['air'] = 0x60
         self.profile, self.seconds, self.key = profile, seconds, key
@@ -260,7 +270,7 @@ class Headset:
         try:
             if self.p['air'] == 0x60:       # speak a steady 1 kHz tone, for the board's `echo` to play back
                 n = len(data) // 2
-                self.voice.send(struct.pack(f'<{n}h', *(WAVE[(self.spoken + i) % 8] for i in range(n))))
+                self.voice.send(struct.pack(f'<{n}h', *(self.words[(self.spoken + i) % len(self.words)] for i in range(n))))
                 self.spoken += n
             else:
                 self.voice.send(b'\x5a' * len(data))
