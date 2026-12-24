@@ -17,6 +17,7 @@ void wifi_hold_read(struct hold_counts *out);
 // rate, and how many of all were repeats.
 struct rate_counts { unsigned slow,old,low,high,ht[8],repeats,frames; };
 bool wifi_rates_start(void);
+bool wifi_slow(void);           // an 802.11b frame came for us within the last half second
 void wifi_rates_read(struct rate_counts *out);
 // Numbered datagrams from tools/wifi_peer.py. With `talk`, ours go out every 60 ms as speech would.
 struct stream_counts { unsigned expected,received,twice,while_held,latest; bool done; };

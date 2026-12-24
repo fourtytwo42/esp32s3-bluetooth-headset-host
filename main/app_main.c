@@ -806,6 +806,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             if(turns.every && talk_trial && !again.at && !poll && !observe && !lm.removing && stats_sco.received &&
                !stats_sco.short_ev && !hv2_trial && !hear_trial && esp_sdr_share_active()){
                 const uint64_t due=start+(uint64_t)(c->elapsed-4+12*k+extra)*75000,now=sdr_cycles64();
+                turns.hurry=turn_hold && wifi_slow();
                 if(turn_due(&turns,stats_sco.sent,wifi_link_beacon(esp_timer_get_time()+((int64_t)(due-now))/240))){
                     extra+=SCO_PERIOD;
                     stats_sco.sent++;
@@ -1555,7 +1556,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     P("RAW SCO negotiate=%d cvsd=%d selecting=%d selected=%d\n",sd.rf.ag.negotiate,sd.rf.ag.cvsd,sd.rf.ag.selecting,sd.rf.ag.selected);
     P("RAW SCO echo=%d passive=%u/%u/%u voice=%u/%u/%u\n",sd.echo,listen_hits[0],listen_hits[1],listen_hits[2],listen_voice[0],listen_voice[1],listen_voice[2]);
     P("RAW SCO polls=%u/%u header_errors=%u unfit=%u acl_ack=%u data=%u removed=%u wait=%u\n",ev_poll_rx,ev_polls,ev_bad,unfit,acl_acks,post_data,lm.removed,remove_wait);
-    P("RAW TURNS every=%u count=%u aimed=%u\n",turns.every,turns.count,turns.aimed);
+    P("RAW TURNS every=%u count=%u aimed=%u hurried=%u\n",turns.every,turns.count,turns.aimed,turns.hurried);
     P("RAW DECLINED %u last=%u\n",lm.declined,lm.declined_last);
     P("RAW VOICE refused=%u reason=%02x extended=%d\n",lm.voice_refused,lm.voice_reason,lm.extended_voice);
     P("RAW SCO hf=%x bvra=%d extended=%u offer=%u window=%u/%u counters=%u crc_errors=%u acl=%u/%u\n",sd.rf.ag.hf_features,announced,lm.extended_voice,lm.voice_offer,lm.voice_window,lm.voice_request[7],lm.voice_counters,stats_sco.crc_errors,acl_returns,acl_checks);

@@ -28,5 +28,8 @@ int main(void){
     n=0;
     for(unsigned i=0;i<16000;i++)n+=turn_due(&blind,i,-1);
     assert(n==39 && !blind.aimed);
+    struct wifi_turn fast={.every=32};
+    for(unsigned i=0;i<16000;i++){fast.hurry=i>=8000 && i<8800;turn_due(&fast,i,-1);}
+    assert(fast.hurried>=95 && fast.hurried<=100 && fast.count>=570 && fast.count<=580);
     printf("Synthetic Wi-Fi turns: at least %u%% aimed ones meet a beacon, at most %u frames apart\n",worst,longest);
 }
