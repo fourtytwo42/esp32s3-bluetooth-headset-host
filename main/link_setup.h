@@ -248,7 +248,7 @@ static inline void lm_rx(struct lm_setup *l,const struct bt_header *h,
         }
         lm_queue(l,&out);
     }else if(l->step==LM_ACCEPTED && l->delivered && h->type==BT_TYPE_DM1 &&
-             l->security.phase<=ENC_MODE &&
+             (l->security.phase<=ENC_MODE || (l->security.phase==ENC_VERIFIED && (p[0]>>1)==11)) &&
              pairing_session()->phase==SSP_KEY_READY && ((p[0]>>1)==11 || (p[0]>>1)==12)){
         struct lmp_packet out;
         if(!auth_rx(auth_session(),pairing_session(),p,n,&out)){

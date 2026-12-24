@@ -80,17 +80,29 @@ static void wifi_report(const struct wifi_counts *n,unsigned ms){
 static struct wifi_counts wifi_saved[2];
 static unsigned wifi_ms[2];
 static uint64_t wifi_from;
+static struct chat_counts chat_saved;
 static void wifi_mark(int phase){
     if(!esp_sdr_share_active())return;
     struct wifi_counts n;
     wifi_load_read(&n);
     uint64_t now=sdr_cycles64();
+    struct chat_counts talk;
+    wifi_chat_read(&talk);
+    if(phase==1)chat_saved=talk;
     if(phase>=0){wifi_saved[phase]=n;wifi_ms[phase]=(unsigned)((now-wifi_from)/240000);}
     wifi_from=now;
 }
 static void wifi_print(void){
     static const char *const names[]={"search","link"};
     for(int i=0;i<2;i++)if(wifi_ms[i]){P("RAW WIFI %s",names[i]);wifi_report(&wifi_saved[i],wifi_ms[i]);wifi_ms[i]=0;}
+    if(chat_saved.turns || chat_saved.missing){
+        P("RAW CHAT replies=%u missing=%u wait",chat_saved.turns,chat_saved.missing);
+        for(unsigned i=0;i<chat_saved.turns && i<CHAT_TURNS;i++)P(" %u",chat_saved.wait[i]);
+        P(" need");
+        for(unsigned i=0;i<chat_saved.turns && i<CHAT_TURNS;i++)P(" %u",chat_saved.need[i]);
+        P("\n");
+        chat_saved=(struct chat_counts){0};
+    }
 }
 static int prepare(bool wifi,unsigned options) {
     if(pairing_check())return -9;

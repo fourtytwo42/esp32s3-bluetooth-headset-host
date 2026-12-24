@@ -211,6 +211,73 @@ static void echo(void *arg){
         close(s);
     }
 }
+// 24 kbit/s in 60 ms packets, the size of compressed speech. We ask for 3 s. The peer thinks for 1 s and
+// answers for 6 s: five packets at once and then one every 60 ms. The microphone never stops, so that the
+// user can interrupt. Packets are 180 bytes: kind, reply number, then our clock.
+enum { CHAT_BYTES=180, CHAT_MS=60, CHAT_ASK=50, CHAT_REPLY=100, CHAT_THINK=1000, CHAT_PATIENCE=15000 };
+static struct chat_counts chat_log;
+static bool chat_take(int s,uint8_t *in,unsigned *have){
+    int n=recv(s,in+*have,CHAT_BYTES-*have,MSG_DONTWAIT);
+    if(n==0 || (n<0 && errno!=EAGAIN && errno!=EWOULDBLOCK))return false;
+    if(n>0){moved[0]+=n;*have+=n;}
+    return true;
+}
+static void chat(void *arg){
+    static uint8_t out[CHAT_BYTES],in[CHAT_BYTES];
+    for(;;){
+        if(load_mode!=4){vTaskDelay(pdMS_TO_TICKS(20));continue;}
+        int s=socket(AF_INET,SOCK_STREAM,0),one=1;
+        struct timeval wait={.tv_sec=1};
+        if(s<0){vTaskDelay(pdMS_TO_TICKS(200));continue;}
+        setsockopt(s,IPPROTO_TCP,TCP_NODELAY,&one,sizeof one);
+        setsockopt(s,SOL_SOCKET,SO_SNDTIMEO,&wait,sizeof wait);
+        bool ok=!connect(s,(struct sockaddr *)&peer,sizeof peer) && send(s,"C",1,0)==1;
+        unsigned have=0,said=0,got_n=0;
+        uint32_t next=(uint32_t)(esp_timer_get_time()/1000),asked=0,first=0,need=0;
+        while(ok && load_mode==4){
+            const uint32_t now=(uint32_t)(esp_timer_get_time()/1000);
+            if((int32_t)(now-next)>=0){
+                next+=CHAT_MS;
+                if(said<CHAT_ASK)said++;
+                const bool last=said==CHAT_ASK && !asked;
+                if(last){asked=now;first=need=got_n=0;}
+                out[0]=last;                    // 1: the question is complete
+                memcpy(out+4,&now,4);
+                // A full queue means Wi-Fi is far behind. Then this packet is lost, not the connection.
+                int n=send(s,out,sizeof out,MSG_DONTWAIT);
+                if(n>0)moved[1]+=n;
+                if(n>0 && n<(int)sizeof out)ok=send(s,out+n,sizeof out-n,0)==(int)sizeof out-n;
+                else if(n<0 && last){asked=0;said--;}
+                else if(n<0 && errno!=EAGAIN && errno!=EWOULDBLOCK)ok=false;
+            }
+            for(int i=0;ok && i<8;i++){
+                const unsigned before=have;
+                ok=chat_take(s,in,&have);
+                if(have<CHAT_BYTES){if(have==before)break;continue;}
+                have=0;
+                if(!asked)continue;
+                const uint32_t t=(uint32_t)(esp_timer_get_time()/1000);
+                const unsigned at=chat_log.turns<CHAT_TURNS?chat_log.turns:CHAT_TURNS-1;
+                if(!got_n){
+                    first=t;
+                    chat_log.wait[at]=t-asked>CHAT_THINK?t-asked-CHAT_THINK:0;
+                }
+                const int32_t late=(int32_t)(t-first-got_n*CHAT_MS);
+                if(late>(int32_t)need)need=late;
+                if(++got_n==CHAT_REPLY){
+                    chat_log.need[at]=need;chat_log.turns++;asked=0;said=0;
+                }
+            }
+            if(asked && now-asked>CHAT_THINK+CHAT_REPLY*CHAT_MS+CHAT_PATIENCE){
+                chat_log.missing+=CHAT_REPLY-got_n;ok=false;        // give up and connect again
+            }
+            vTaskDelay(1);
+        }
+        close(s);
+        vTaskDelay(pdMS_TO_TICKS(200));
+    }
+}
+void wifi_chat_read(struct chat_counts *o){*o=chat_log;memset(&chat_log,0,sizeof chat_log);}
 void wifi_load_mode(int mode){load_mode=mode;}
 void wifi_load_start(const char *host){
     esp_ping_config_t c=ESP_PING_DEFAULT_CONFIG();
@@ -227,6 +294,7 @@ void wifi_load_start(const char *host){
         xTaskCreatePinnedToCore(stream,"down",4096,(void *)0,5,NULL,0);
         xTaskCreatePinnedToCore(stream,"up",4096,(void *)1,5,NULL,0);
         xTaskCreatePinnedToCore(echo,"echo",4096,NULL,5,NULL,0);
+        xTaskCreatePinnedToCore(chat,"chat",4096,NULL,5,NULL,0);
     }
 }
 void wifi_load_read(struct wifi_counts *o){

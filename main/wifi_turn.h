@@ -6,8 +6,8 @@
 // frame, or a beacon at 1 Mbit/s, does not fit. Leaving out one voice frame opens a gap of over 5 ms.
 enum { TURN_PERIOD=3750, BEACON_US=102400,
        // The gap runs from 2.4 ms before the skipped frame to 3.2 ms after its start. A beacon due this
-       // long before that frame fits, with up to 3 ms on the air and some delay by other traffic.
-       TURN_FROM=500, TURN_TO=2300 };
+       // long before that frame fits. Measured, one had arrived 4.0 to 4.2 ms after it was due.
+       TURN_FROM=1100, TURN_TO=2700 };
 struct wifi_turn {
     unsigned every;             // voice frames between turns, 0 for none
     bool aim;                   // wait for a beacon to fall into the gap

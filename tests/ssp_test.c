@@ -417,6 +417,28 @@ static void link_replay(void){
     h.arqn=1;
     lm_rx(&m,&h,(uint8_t[]){6,17},2);
     assert(m.step==LM_ACCEPTED && m.ack && m.delivered && m.security.phase==ENC_ACTIVE);
+    // A challenge on the encrypted link gets its answer, more than once. Our own one sent back does not.
+    {
+        const struct br_proof saved=*auth_session();
+        for(int pass=0;pass<4;pass++){
+            lm_start(&m,false,1);
+            m.step=LM_ACCEPTED;m.security.phase=pass==2?ENC_ACTIVE:ENC_VERIFIED;m.delivered=true;m.length=0;
+            auth_session()->phase=pass?AUTH_FINISHED:AUTH_WAIT_CHALLENGE;
+            memset(auth_session()->challenge,0x5a,16);
+            uint8_t ask[17]={23},r[16];
+            memset(ask+1,pass==3?0x5a:0x30+pass,16);
+            auth_compute(&trial,true,ask+1,r);
+            h=(struct bt_header){.type=BT_TYPE_DM1,.lt_addr=1,.seqn=0};
+            lm_rx(&m,&h,ask,17);
+            if(pass>=2){assert(m.step==LM_STOP);continue;}
+            assert(m.step==LM_ACCEPTED && m.ack && lm_request(&m,data)==5 && data[0]==25 && !memcmp(data+1,r,4));
+            h.type=BT_TYPE_NULL;h.arqn=1;
+            lm_rx(&m,&h,NULL,0);
+            assert(auth_session()->phase==AUTH_FINISHED && m.delivered);
+        }
+        *auth_session()=saved;
+        puts("SSP SIG: repeated identity checks answered, a reflected one refused");
+    }
     auth_session()->phase=proved;
     ssp_clear(&trial,sizeof trial);
 }

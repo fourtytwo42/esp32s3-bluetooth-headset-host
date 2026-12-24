@@ -20,6 +20,14 @@ int wifi_link_beacon(int64_t us);
 int wifi_link_save(const char *ssid,const char *password);
 // mode 0: pings only, 1: also download, 2: also upload,
 // 3: also 64 kbit/s each way, echoed by the peer, like a voice service.
+// 4: also a conversation with a voice service. See chat() in wifi_link.c.
 void wifi_load_start(const char *host);
+enum { CHAT_TURNS=12 };
+struct chat_counts {
+    unsigned turns,missing;             // replies heard in full, and packets short in the others
+    uint16_t wait[CHAT_TURNS];          // ms from the end of a question to the first sound, without the thinking time
+    uint16_t need[CHAT_TURNS];          // ms of buffer the reply would have needed to play without a gap
+};
+void wifi_chat_read(struct chat_counts *out);
 void wifi_load_mode(int mode);
 void wifi_load_read(struct wifi_counts *out);

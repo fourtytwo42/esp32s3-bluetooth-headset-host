@@ -41,7 +41,8 @@ static inline bool auth_rx(struct br_proof *a,const struct ssp *s,const uint8_t 
             a->phase=AUTH_WAIT_CHALLENGE;
             return true;
         }
-    }else if(s->phase==SSP_KEY_READY && a->phase==AUTH_WAIT_CHALLENGE &&
+    // The peer may check us again at any time, also after it has already done so.
+    }else if(s->phase==SSP_KEY_READY && (a->phase==AUTH_WAIT_CHALLENGE || a->phase==AUTH_FINISHED) &&
              n==17 && (p[0]>>1)==11 && memcmp(p+1,a->challenge,16)){
         uint8_t r[16];
         auth_compute(s,true,p+1,r);
