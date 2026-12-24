@@ -754,7 +754,7 @@ Two attempts were needed to get there:
   **With two slots there is no time for repeats**, so this call had none.
 - Before its audio opened, the headset answered nothing at all when control polls came two slots after
   the audio slot, which is inside its window. The link timed out after 6 s. Four slots after it,
-  131 of 218 were answered. This probably also explains the silent EV3 trials below, which were too short.
+  129 of 218 were answered. This probably also explains the silent EV3 trials below, which were too short.
 
 EV3 replies acknowledge each frame, so for the first time they show what the headset missed. It refused
 203 of the 4,817 frames that we have an answer for, **4.2%, about eleven per second**. In the
