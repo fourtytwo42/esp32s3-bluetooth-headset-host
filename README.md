@@ -23,7 +23,7 @@ Headset calls now start at that step. The first such call still had static. The 
 | Pairing and reconnect | Secure Simple Pairing, mutual authentication and encrypted reconnect worked. The headset sometimes lost its bond after powering off. |
 | SDP and RFCOMM | Discovered the HFP channel dynamically and exchanged AT commands |
 | SCO voice (HV3) | 4,417 of 5,601 incoming packets (79%) over 21 s, starting about 6 s after setup. Tones audible with crackle. |
-| eSCO (EV3) | Headset accepted setup. No valid incoming voice packets. |
+| eSCO (EV3) | Works both ways with the bench peer, repeating lost outgoing frames, also beside Wi-Fi. A headset accepted setup in early short trials. Not yet tried in a full headset call. |
 | Wi-Fi sharing | Station stayed connected through a 28 s headset link. Voice reception was about 92% at first and fell when the signal weakened. Without a headset, bulk transfers fell to about 0.4 to 0.5 Mbit/s. |
 | Codec and payload tests | CVSD and encrypted voice frames pass synthetic loopback |
 
@@ -122,6 +122,7 @@ The current parser accepts a single name token up to 26 bytes.
 | `replay` | Type after `echo` to hear one recording twice. Faults at the same places both times are in the recording. Those that move arise on the way back. |
 | `filters` | Type before `air` to compare receive filter settings within one call. |
 | `gains` | The same for receive gain settings. |
+| `esco` | Type before `freshtalk`, `echo` or `air` to use eSCO, which checks each frame and repeats lost ones. Follow it with `once` to leave out the repeats. |
 | `hear` | Type before `freshtalk` to count how often the headset answers a POLL, by channel and at three transmit steps. It answers only when it heard one, so this shows the direction a headset does not report. |
 | `fixgain` | Keep the receive gain of the setup for the whole call. Normally it follows the level of the voice frames. |
 | `airfind <address> <step>` | Like `air`, after searching for the peer as for a headset. |

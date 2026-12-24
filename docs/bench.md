@@ -704,8 +704,42 @@ Nobody listened to this call.
   three frames per second, and HV3 cannot repeat any of them. Damage to the payload alone does not show here.
 
 An eSCO link repeats lost packets. The EV3 trials below ended within seconds,
-before the headset opens its audio, so they do not show that it fails. That is the next
-thing to try, first with the bench peer.
+before the headset opens its audio, so they do not show that it fails.
+
+### eSCO with retransmission, bench peer
+
+`esco` before `air`, `echo` or `freshtalk` uses 30-byte EV3 frames every 3.75 ms, with a
+four-slot retransmission window. The board repeats a frame that was not acknowledged, once,
+in the third even slot. `once` leaves the repeats out. **No headset has tried this yet.**
+
+Frames of a known pattern that reached the bench peer undamaged, in calls of about 5,600 frames:
+
+| Link | Wi-Fi off | Wi-Fi with traffic |
+| --- | --- | --- |
+| HV3 | 99.6%, 99.7% | 99.0%, 99.2% |
+| EV3, no repeats | 99.9%, 99.8% | 99.1%, 99.2% |
+| EV3 with repeats | 99.9%, 100.0% | 99.5%, 99.8% |
+
+With Wi-Fi off the EV3 calls lost 3 and 1 frames and the HV3 calls had 18 and 15 missing.
+The Wi-Fi figures for repeats come from a later build that sent more of them in time.
+These are a few calls each at close range, so take the small differences as indicative.
+A two-way speech call with Wi-Fi traffic played back correctly.
+
+Three things had to be right:
+
+- **The window is the peer's choice.** The board asked for four slots and the peer accepted, but its
+  adapter reported two, and repeats in the third even slot were useless. Linux accepts such a call
+  without asking for retransmission. `tools/air_peer.py` now defers the call and accepts it itself,
+  which gives four. That holds only for the test pattern. With decoded audio the window stays at two.
+- **A new channel map can take effect early.** The peer acknowledged a map that was due
+  300 ms later and used it for eSCO frames at once, while its control packets waited. Between the
+  two, only channels in both maps worked: about 40 of 64 frames were lost per change. The board now
+  sends a repeat on the other map's channel, and follows the peer after three misses in a row.
+- **A repeat leaves little time.** It ends 2.9 ms into a 3.75 ms period. The payload is prepared before
+  the reply arrives, and the next frame before the repeat goes out if time allows. With Wi-Fi traffic
+  72 to 82% of the repeats went out in time, against 16 to 18% before. Up to 11 frames per call were skipped.
+
+The board does not yet listen for the peer's own repeats, so incoming voice gains nothing.
 
 Before its audio opens, the headset answers about ten polls in a row and then
 misses about six, every 60 ms. This happens on all channels, with Wi-Fi on or
