@@ -583,7 +583,7 @@ static int esco_send(struct esco_again *a){
 enum { FAST_FROM=45, FAST_WORDS=6480, FAST_COUNT=FAST_FROM*16+FAST_WORDS, FAST_USUAL=57, FAST_SIDE=8, FAST_DELAY=40, FAST_SLIP=14 };
 // `late N`: every Nth voice frame leaves its reserved slots empty and goes out in the retransmission window,
 // 1.25 ms later. No sound is lost, and Wi-Fi gets over 3 ms in one piece instead of 2.
-static unsigned late_every;
+static unsigned late_every,late_close=1000;     // the access point is told to stop this many us before the gap ends
 struct next_frame { struct sco_stats *stats; const struct acl_security *sec; uint32_t clk; uint8_t uap; };
 static void next_prepare(void *arg){ struct next_frame *n=arg; sco_prepare(n->stats,n->sec,n->uap,n->clk); }
 static struct repeat_risk risk;
@@ -1285,7 +1285,14 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             }else fast.slow++;
         }
         if(slide)radio_kept=true;          // too little time for Wi-Fi before the next frame
-        else esp_sdr_share_give();
+        else{
+            esp_sdr_share_give();
+            if(late_every && turn_hold && ev_slot && stats_sco.received && !lm.removing && stats_sco.sent-late_last>=late_every){
+                // The next voice frame goes out late, so this is the start of the long gap.
+                const int64_t left=(int64_t)(at+(SCO_PERIOD+ESCO_AGAIN_FAST)*75000-sdr_cycles64())/240-(int)tx_lead(180)-(int)ESP_SDR_SHARE_GUARD_US;
+                if(left>(int)late_close)wifi_hold_gap((unsigned)left,late_close);
+            }
+        }
         mark_at=at;mark_armed=armed;mark_captured=sdr_cycles64();
         if(rc)break;
         struct bt_header hdr;
@@ -1929,7 +1936,13 @@ static bool command(char **w,int n){
     if(n==1 && !strcmp(w[0],"short") && ready && !used && esco_trial){esco_window=2;P("RAW short\n");return true;}
     if(n==1 && !strcmp(w[0],"second") && ready && !used && esco_trial){second_trial=true;P("RAW second\n");return true;}
     if(n==1 && !strcmp(w[0],"edges") && ready && !used){edges_trial=true;P("RAW edges\n");return true;}
-    if(n==2 && !strcmp(w[0],"late") && ready && !used && esco_trial && atoi(w[1])>=2){late_every=atoi(w[1]);P("RAW late every=%u\n",late_every);return true;}
+    if(n>=2 && n<=4 && !strcmp(w[0],"late") && ready && !used && esco_trial && atoi(w[1])>=2){
+        late_every=atoi(w[1]);
+        if(n>2 && !strcmp(w[2],"hold") && esp_sdr_share_active() && wifi_hold_start(wifi_link_home()))turn_hold=true;
+        if(n>3 && atoi(w[3])>=300 && atoi(w[3])<=2500)late_close=atoi(w[3]);
+        P("RAW late every=%u hold=%d close=%u\n",late_every,turn_hold,late_close);
+        return true;
+    }
     if(n==1 && !strcmp(w[0],"always") && ready && !used && esco_trial){repeat_all=true;P("RAW always\n");return true;}
     if(n==1 && !strcmp(w[0],"once") && ready && !used && esco_trial){esco_once=true;P("RAW once\n");return true;}
     if(n==1 && !strcmp(w[0],"pattern") && ready && !used){pattern=true;P("RAW pattern\n");return true;}
