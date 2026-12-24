@@ -34,9 +34,10 @@ which carries speech up to 7 kHz. All others get CVSD at 8000, which ends below 
 one it is, from the moment the call is open. Both codecs are whole-number code. Per 7.5 ms on an ESP32-S3, measured on
 core 0 beside a running application, wideband takes 0.18 ms to pack and 0.25 ms to unpack, and CVSD 0.18 and 0.40 ms.
 
-If the headset refuses double packets, the call is set up again with CVSD. Tried over the air with the bench headset only so
-far: frames that start with the packet, frames that start 23 bytes into it, and a headset that refuses. Host tests cover
-all 60 places a frame can start. [msbc_test.c](../tests/msbc_test.c) also compares the
+If the headset refuses double packets, the call is set up again with CVSD. Tried over the air with the bench headset: frames
+that start with the packet, frames that start 23 bytes into it, and a headset that refuses. Host tests cover all 60 places
+a frame can start. One real headset, true wireless earbuds, took wideband in three calls of about four minutes each, with
+clear speech both ways. That is one model, so please report others. [msbc_test.c](../tests/msbc_test.c) also compares the
 codec with the one that comes with ESP-IDF, when built with it.
 
 ## Steps
