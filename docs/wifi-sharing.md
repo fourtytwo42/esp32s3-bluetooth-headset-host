@@ -145,6 +145,19 @@ repeated and one with none, the same listener heard no difference. Calls with fe
 damaged frames sounded better, with 2 of about 640 in the best one. One headset, one
 listener and single calls.
 
+## Late frames
+
+`esco,late 2` sends every second voice frame only in the retransmission window, 1.25 ms after
+its reserved slots. The peer still gets every frame, and sends its own there too. Wi-Fi gets
+3.3 ms in one piece instead of about 1.9, every 7.5 ms. The frame after a late one has to follow in
+2.5 ms, so it is prepared while the late one is on the air. `late 2 hold` also announces each
+long gap to the access point.
+
+With a computer's adapter as the headset, calls of 21 s with conversation traffic lost no more sound
+than without: 98.8 to 100% arrived undamaged. Wi-Fi gained little. Of 24 kbit/s sent, 4 to 12 arrived
+with `late 2 hold`, 0 with `late 2` and 6 with neither, one to three calls each. An access point at
+1 Mbit/s hardly fits a frame into 3.3 ms either. Not tried on a real headset yet.
+
 ## Limits
 
 - Plan for a voice stream, not bulk transfers. Pause large downloads during a

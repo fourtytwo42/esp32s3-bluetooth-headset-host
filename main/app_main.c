@@ -1905,6 +1905,9 @@ static void connect_trial(void) {
     P("RAW setup_us=%u missed=%d min_lead_us=%d nulls=%u types=%x requests=%u acked=%d\n",
       setup,missed,min_lead,nulls,types,requests,c.request_acked);
     rx_report();
+    // Core Vol 2 Part C 3.3, bits 31 to 33 and 45 to 47: which eSCO packets the peer can take.
+    if(c.remote_features[3]|c.remote_features[5])P("RAW voice packets ev3=%d ev4=%d ev5=%d 2ev3=%d 3ev3=%d edr3slot=%d\n",!!(c.remote_features[3]&128),
+        !!(c.remote_features[4]&1),!!(c.remote_features[4]&2),!!(c.remote_features[5]&32),!!(c.remote_features[5]&64),!!(c.remote_features[5]&128));
     P("RAW link rc=%d sent=%u id=%u ack=%u acl=%u feature=%d late=%u peak_us=%u state=%u\n",
       rc,sends,first,second,replies,c.response_ok,late,peak,(unsigned)c.state);
     if(c.response_ok)P("RAW peer sco=%d cvsd=%d esco=%d ssp=%d\n",
