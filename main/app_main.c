@@ -338,6 +338,7 @@ static bool gain_trial;
 // regardless. Two voice frames, then a POLL, at three transmit steps up to the cap.
 static bool hear_trial;
 static bool esco_once;          // `once`: acknowledged, but never sent again, for comparison
+static uint8_t esco_window=ESCO_WINDOW;    // slots to ask for
 static bool esco_trial;         // `esco`: use EV3 frames, which carry a CRC and are acknowledged
 enum { HEAR_STEPS=3 };
 static const uint8_t hear_steps[HEAR_STEPS]={SCO_RF_STEP_MAX,SCO_RF_STEP_MAX-2,SCO_RF_STEP_MAX-4};
@@ -627,7 +628,9 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         // fail, sample all three return phases without transmitting.
         if(lm.sco_active && !done){
             if(!voice_start)voice_start=k;
-            shift=long_trial && !talk_trial?sco_sweep(stats_sco.sent):0;
+            if(!esco_trial)shift=long_trial && !talk_trial?sco_sweep(stats_sco.sent):0;
+            else if(!air && !lm.removing && !esco_acked && !esco_nacked)shift=esco_sweep(stats_sco.sent);
+            const unsigned poll_slot=esco_trial?esco_poll_slot(lm.voice_request[7]):2;
             // Use a single POLL to ACK SCO setup before the first HV3.
             // The separate eSCO diagnostic still probes return phases.
             unsigned pos=k-voice_start;
@@ -674,7 +677,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                 }
                 extra+=(int)sco_start_delay(pos)-SCO_PERIOD;
                 unsigned current=sco_slot(c->start+c->elapsed-4+12*k+extra,sco_init);
-                extra+=sco_align(current,(anchor+shift+(observe?offset/2:poll?2:0))%6);
+                extra+=sco_align(current,(anchor+shift+(observe?offset/2:poll?poll_slot:0))%6);
             }else if(stats_sco.short_ev){
                 // Reserve slot zero modulo four. Keep ACL on slot two.
                 unsigned phase=(c->start+c->elapsed-4+12*k+extra)&7;
@@ -736,7 +739,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                             const unsigned at=ev?4:2;       // where the flags and the offset are
                             out=ev?esco_setup(first):sco_setup(first);
                             sco_init=clk>>27?2:0;
-                            if(ev)out.p[7]=ESCO_WINDOW;
+                            if(ev)out.p[7]=esco_window;
                             out.p[at]=sco_init;
                             out.p[at+1]=sco_slot(first,sco_init);
                             if(air_raw())out.p[ev?14:6]=3;   // transparent: the peer hands over the bits as received
@@ -800,7 +803,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                                 if(hv2_trial)out=hv2_setup(clk);
                                 else if(scotest){
                                     sco_init=clk>>27?2:0;
-                                    if(ev)out.p[7]=ESCO_WINDOW;
+                                    if(ev)out.p[7]=esco_window;
                                     out.p[ev?4:2]=sco_init;
                                     out.p[ev?5:3]=sco_slot(first,sco_init);
                                 }
@@ -1322,8 +1325,8 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         }
         P("RAW HEAR step=%u polls=%u answers=%u frames=%u replies=%u\n",hear_steps[i],sum[0],sum[1],sum[2],sum[3]);
     }
-    if(esco_n)P("RAW ESCO frames=%u acked=%u refused=%u no_answer=%u again=%u too_late=%u ready_peak=%u before_next=%u\n",esco_n,esco_acked,
-        esco_nacked,esco_n-esco_acked-esco_nacked,again.sent,again.late,again_peak,again_first);
+    if(esco_n)P("RAW ESCO frames=%u acked=%u refused=%u no_answer=%u again=%u too_late=%u ready_peak=%u before_next=%u window=%u shift=%u\n",esco_n,esco_acked,
+        esco_nacked,esco_n-esco_acked-esco_nacked,again.sent,again.late,again_peak,again_first,lm.voice_request[7],shift);
     if(air)for(unsigned i=0;i<again.sent && i<AGAIN_LOG;i+=20){
         P("RAW AGAIN");
         for(unsigned j=i;j<i+20 && j<again.sent && j<AGAIN_LOG;j++)P(" %u",again.log[j]);
@@ -1615,6 +1618,7 @@ static bool command(char **w,int n){
     }
     if(n==1 && !strcmp(w[0],"filters") && ready && !used){lpf_trial=true;gain_trial=false;P("RAW filters\n");return true;}
     if(n==1 && !strcmp(w[0],"esco") && ready && !used){esco_trial=true;P("RAW esco\n");return true;}
+    if(n==1 && !strcmp(w[0],"short") && ready && !used && esco_trial){esco_window=2;P("RAW short\n");return true;}
     if(n==1 && !strcmp(w[0],"once") && ready && !used && esco_trial){esco_once=true;P("RAW once\n");return true;}
     if(n==1 && !strcmp(w[0],"hear") && ready && !used){hear_trial=true;P("RAW hear\n");return true;}
     if(n==1 && !strcmp(w[0],"fixgain") && ready && !used){gain_fixed=true;P("RAW fixgain\n");return true;}

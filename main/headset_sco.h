@@ -152,6 +152,12 @@ static inline size_t esco_repeat(const struct sco_stats *a,const struct acl_secu
     acl_whiten(bits+126,256,clk);
     return 382;
 }
+// Slots from a voice frame to a control poll. A peer with a short window may ignore other
+// addresses inside it, so poll in the slot pair that follows.
+static inline unsigned esco_poll_slot(unsigned window){ return window>=ESCO_WINDOW?2:4; }
+// If the peer answers control polls but never an audio frame, try the two other slot pairs:
+// it may count the offset differently. Most headsets open their audio within six seconds.
+static inline unsigned esco_sweep(unsigned sent){ return sent<1300?0:sent<2000?2:4; }
 // Decode one incoming frame of a call, and any that were skipped before it.
 static inline void sco_decode(struct sco_stats *a,const struct sco_sound *in){
     static const uint8_t none[30];
