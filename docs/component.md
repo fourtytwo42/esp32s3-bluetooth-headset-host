@@ -68,6 +68,10 @@ kept losing its code from it, and missed the start of 200 to 400 replies in a 15
 | In that application, now | 0 to 10 | 94 to 99% | 94 to 99% |
 | Also with traffic, a changing display and 25 ms stops of the core | 1 to 6 | 84 to 96% | 91 to 97% |
 
+A 76 s call to a T10 also held in that application, with two spoken conversations with its cloud service. 99.5% of the
+microphone frames arrived, and 94.9% of ours were confirmed the first time. Keep some sound in reserve: an echo without
+one left the headset without sound for 1.6 s in total, which `play_missed` counts.
+
 At the end of a call the component logs how many exchanges were late and how long the longest took. If the radio ended the
 call, it logs why.
 
