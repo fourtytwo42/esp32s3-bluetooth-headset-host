@@ -8,6 +8,7 @@
 struct wifi_counts {
     unsigned drops,pings,replies,ping_sum,ping_max,down,up,echo_max;
     unsigned beacons,quiet;     // beacons heard, and the longest time without one in ms
+    unsigned first,mean;        // when they had been received, in us after they were due
 };
 // Bit 0 refuses the 802.11b rates, bit 1 turns frame aggregation off.
 int wifi_link_start(unsigned options);

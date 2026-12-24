@@ -72,9 +72,9 @@ static uint64_t addr48(const struct bt_fhs *f){
 
 extern int pairing_check(void);
 static void wifi_report(const struct wifi_counts *n,unsigned ms){
-    P(" ms=%u drops=%u up=%d rssi=%d ping=%u/%u avg=%u max=%u down_kbps=%u up_kbps=%u echo_max=%u beacons=%u quiet=%u\n",
+    P(" ms=%u drops=%u up=%d rssi=%d ping=%u/%u avg=%u max=%u down_kbps=%u up_kbps=%u echo_max=%u beacons=%u quiet=%u first=%u mean=%u\n",
       ms,n->drops,wifi_link_up(),wifi_link_rssi(),n->replies,n->pings,
-      n->replies?n->ping_sum/n->replies:0,n->ping_max,n->down*8/ms,n->up*8/ms,n->echo_max,n->beacons,n->quiet);
+      n->replies?n->ping_sum/n->replies:0,n->ping_max,n->down*8/ms,n->up*8/ms,n->echo_max,n->beacons,n->quiet,n->first,n->mean);
 }
 // Counts are kept during timed work and printed afterwards.
 static struct wifi_counts wifi_saved[2];

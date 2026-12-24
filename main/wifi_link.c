@@ -27,7 +27,7 @@ static uint32_t gateway;
 enum { BEACON_US=102400 };
 static volatile int beacon_phase=-1;
 static uint8_t home[6];
-static volatile unsigned beacons,quiet;
+static volatile unsigned beacons,quiet,first=BEACON_US,after,timed;
 static volatile uint32_t heard_ms;
 
 static void on_clock(void *arg){
@@ -41,10 +41,13 @@ int wifi_link_beacon(int64_t us){
 // Most access points put a vendor element, such as WMM, into each beacon.
 static void on_beacon(void *arg,wifi_vendor_ie_type_t type,const uint8_t from[6],const vendor_ie_data_t *ie,int rssi){
     if(type!=WIFI_VND_IE_TYPE_BEACON || memcmp(from,home,6))return;
-    const uint32_t now=(uint32_t)(esp_timer_get_time()/1000),since=now-heard_ms;
+    const int64_t us=esp_timer_get_time();
+    const uint32_t now=(uint32_t)(us/1000),since=now-heard_ms;
+    const int late=wifi_link_beacon(us);
     if(since<50)return;                 // another element of the same beacon
     if(heard_ms && since>quiet)quiet=since;
     heard_ms=now;beacons++;
+    if(late>=0 && late<20000){timed++;after+=late;if((unsigned)late<first)first=late;}
 }
 
 static void on_event(void *arg,esp_event_base_t base,int32_t id,void *data){
@@ -231,7 +234,8 @@ void wifi_load_read(struct wifi_counts *o){
     const uint32_t since=heard_ms?(uint32_t)(esp_timer_get_time()/1000)-heard_ms:0;
     *o=(struct wifi_counts){.drops=drops-old[0],.pings=sent,.replies=got,.ping_sum=sum,.ping_max=longest,
         .down=moved[0]-old[1],.up=moved[1]-old[2],.echo_max=echo_max,
-        .beacons=beacons,.quiet=quiet>since?quiet:since};
+        .beacons=beacons,.quiet=quiet>since?quiet:since,
+        .first=timed?first:0,.mean=timed?after/timed:0};
     old[0]+=o->drops;old[1]+=o->down;old[2]+=o->up;
-    sent=got=sum=longest=echo_max=beacons=quiet=0;
+    sent=got=sum=longest=echo_max=beacons=quiet=after=timed=0;first=BEACON_US;
 }
