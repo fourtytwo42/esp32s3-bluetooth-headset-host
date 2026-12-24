@@ -279,6 +279,15 @@ static ALWAYS_INLINE uint32_t staged_arm_at(uint32_t arm_at, uint32_t bank, uint
 	return a;
 }
 
+static void (*during_fn)(void *arg);
+static void *during_arg;
+
+void esp_sdr_tx_during(void (*fn)(void *arg), void *arg)
+{
+	during_fn = fn;
+	during_arg = arg;
+}
+
 /* The staged frame: bank i triggers at T_i = target_cycle + 20 us (+ the banks before and their seams) and is
  * armed 20 us before (the DAC starts at the arming write), so the first sample goes out at target_cycle. Each
  * coarse spin ends 2 us early, then interrupts are masked. target_cycle must be more than 2 us ahead. */
@@ -317,6 +326,12 @@ static int fire_frame_exact(const size_t counts[3], uint32_t target_cycle)
 		t += counts[i] * cps + (i < 2U ? ESP_SDR_SEAM_CYCLES : 0U);
 	}
 	/* The last bank plays with interrupts on; wait for its DONE. */
+	if (during_fn != NULL) {
+		void (*fn)(void *arg) = during_fn;
+
+		during_fn = NULL;
+		fn(during_arg);
+	}
 	do {
 		done = (REG_READ(DAC_TRIG_REG) & DUMP_CTRL_DONE) != 0U;
 	} while (!done && (int32_t)(sdr_cycles32() - fired[0] - timeout) < 0);

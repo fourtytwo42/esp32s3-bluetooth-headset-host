@@ -142,6 +142,10 @@ static inline bool sco_type_fits(bool extended,bool voice_slot,unsigned voice_ty
 // The last EV3 frame once more, in the retransmission window. The same sequence bit and sound,
 // but whitened and encrypted for the clock of its new slot.
 enum { ESCO_WINDOW=4, ESCO_AGAIN=8 };       // slots after the reserved pair, ticks after the first try
+enum { ESCO_WINDOW_FAST=2, ESCO_AGAIN_FAST=4 };     // a repeat that follows the reply at once, sent without reading it
+static inline unsigned esco_again(unsigned window){
+    return window>=ESCO_WINDOW?ESCO_AGAIN:window>=ESCO_WINDOW_FAST?ESCO_AGAIN_FAST:0;
+}
 // The payload can be prepared before the peer answers. This sets the acknowledgement afterwards.
 static inline size_t esco_repeat_ack(const struct sco_stats *a,uint32_t lap,uint8_t uap,uint32_t clk,bool ack,uint8_t *bits){
     struct bt_header h={.type=7,.lt_addr=VOICE_ADDR,.flow=1,.arqn=ack,.seqn=a->sequence&1};

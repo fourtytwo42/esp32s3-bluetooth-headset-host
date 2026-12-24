@@ -52,6 +52,11 @@ int bt_tx_get_sign(void);
  * precondition and fills counts/air_cycles and the stage timestamps in rep. No RF is keyed here. */
 int bt_tx_stage(const uint8_t *bits, size_t nbits, uint32_t mhz, struct bt_tx_report *rep);
 
+/* The same in two steps, for a packet that must follow a reception closely. The first does the work that needs no
+ * bank and may run while the bank is in use. */
+int bt_tx_prepare(const uint8_t *bits, size_t nbits);
+int bt_tx_stage_prepared(uint32_t mhz, struct bt_tx_report *rep);
+
 /* Send the staged packet: arm the 3 ms watchdog and start the 3 ms budget immediately before
  * esp_sdr_tx_loop_begin_on(), then begin -> fire -> end on rx_mhz back to back. target_cycle is the
  * first-sample cycle (32-bit CCOUNT), or 0 to fire 20 us after begin returns. Fills rep including

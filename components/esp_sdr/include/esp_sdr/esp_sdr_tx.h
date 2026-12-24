@@ -62,6 +62,9 @@ uint64_t esp_sdr_tx_last_off_cycle(void);
 /* Fire the three pre-filled banks of an open TX session with ESP_SDR_SEAM_CYCLES seams, first sample at
  * target_cycle (> 2 us ahead, else -ETIME). A late trigger still sends (returns 0). -EINVAL (counts),
  * -ETIMEDOUT (a bank did not finish). */
+/* Run fn once while the next frame is on the air, instead of only waiting for its end. A slow fn keeps the
+ * transmitter on for longer, so keep it below the frame's length. */
+void esp_sdr_tx_during(void (*fn)(void *arg), void *arg);
 int esp_sdr_tx_fire_frame(const size_t counts[3], uint32_t target_cycle);
 
 #ifdef __cplusplus

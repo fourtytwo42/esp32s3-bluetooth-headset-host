@@ -42,9 +42,8 @@ static void init_shapes(int sign)
 	}
 }
 
-static void render(const uint8_t *bits, unsigned n, uint32_t *out)
+static void choose(const uint8_t *bits, unsigned n, const uint32_t **symbols)
 {
-	const uint32_t *symbols[400];
 	unsigned phase = 0, pat = (bits[0]&1)*3;
 	for (unsigned i = 0; i < n; i++) {
 		pat = ((pat << 1) & 6) | (bits[i+1<n ? i+1 : i]&1);
@@ -52,7 +51,6 @@ static void render(const uint8_t *bits, unsigned n, uint32_t *out)
 		phase += (pat & 2) ? 1 : 5;
 		if (phase >= 6) phase -= 6;
 	}
-	bt_tx_copy_symbols(out, symbols, n);
 }
 
 
@@ -126,9 +124,36 @@ static bool tx_preconditions_ok(void)
 	return esp_sdr_fastlock_is_on() && esp_sdr_retune_settle_us() <= BT_TX_MAX_SETTLE_US;
 }
 
+static const uint32_t *prepared[400];
+static size_t prepared_n;
+static int stage(const uint32_t **symbols, size_t nbits, uint32_t mhz, struct bt_tx_report *rep);
+
+int bt_tx_prepare(const uint8_t *bits, size_t nbits)
+{
+	if (!g_tx_ready || !bits || nbits == 0 || nbits > 400) return -EINVAL;
+	choose(bits, nbits, prepared);
+	prepared_n = nbits;
+	return 0;
+}
+
+int bt_tx_stage_prepared(uint32_t mhz, struct bt_tx_report *rep)
+{
+	const size_t n = prepared_n;
+	if (!g_tx_ready || !n || !rep) return -EINVAL;
+	prepared_n = 0;
+	return stage(prepared, n, mhz, rep);
+}
+
 int bt_tx_stage(const uint8_t *bits, size_t nbits, uint32_t mhz, struct bt_tx_report *rep)
 {
-	if (!g_tx_ready || !bits || !rep) return -EINVAL;
+	if (!g_tx_ready || !bits || !rep || nbits == 0 || nbits > 400) return -EINVAL;
+	const uint32_t *symbols[400];
+	choose(bits, nbits, symbols);
+	return stage(symbols, nbits, mhz, rep);
+}
+
+static int stage(const uint32_t **symbols, size_t nbits, uint32_t mhz, struct bt_tx_report *rep)
+{
 	if (g_session_open) return -EBUSY;
 	if (!freq_allowed(mhz)) return -EINVAL;
 	if (!tx_preconditions_ok()) return -EINVAL;
@@ -153,7 +178,7 @@ int bt_tx_stage(const uint8_t *bits, size_t nbits, uint32_t mhz, struct bt_tx_re
 	rep->t_stage_start = sdr_cycles64();
 	/* CPU owns the DAC banks outside a session: make sure the dump engine has released them. */
 	esp_sdr_tx_cpu_own();
-	render(bits, nbits, b0);
+	bt_tx_copy_symbols(b0, symbols, nbits);
 	memset(b0 + nwords0, 0, (samples-nwords0)*sizeof(uint32_t));
 	
 	rep->t_stage_done = sdr_cycles64();

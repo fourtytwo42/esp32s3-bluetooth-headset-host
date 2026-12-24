@@ -2,6 +2,7 @@
 // Dedicated ESP32-S3 test. Only explicit pair and repair commands may store an
 // authenticated bond. Wi-Fi starts only on wifiprepare.
 #include <string.h>
+#include "esp_heap_caps.h"
 #include <stdint.h>
 #include <stdbool.h>
 #include "esp_log.h"
@@ -568,6 +569,37 @@ static int esco_send(struct esco_again *a){
     a->late++;
     return 0;
 }
+// A peer with a window of two slots takes a repeat only 1.25 ms after the frame, 240 us after its own reply ends.
+// That is too soon to read the reply first. So send every frame twice while there is sound, and read the reply,
+// copied out of the radio's memory, while the second one is on the air.
+enum { FAST_FROM=704, FAST_WORDS=6480, FAST_COUNT=FAST_FROM+FAST_WORDS, FAST_USUAL=57, FAST_SIDE=8 };
+static struct {
+    uint32_t *copy;
+    const uint32_t *symbols[FAST_WORDS/40];
+    const uint8_t *ac;
+    uint8_t *reply;
+    size_t capacity;
+    unsigned first,sample;
+    bool done,average,hit;
+    struct br_read read;
+    unsigned sent,late,unready,slow,copied,staged,begun;        // the last three are the longest, in us from the frame
+} fast;
+extern void bt_tx_copy_symbols(uint32_t *to,const uint32_t **symbols,unsigned count);
+static bool fast_begin(void){
+    if(fast.copy)return true;
+    size_t words=0;
+    const uint32_t *bank=esp_sdr_tx_loop_buf(0,&words);
+    fast.copy=heap_caps_aligned_alloc(16,FAST_WORDS*4,MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
+    if(!bank || !fast.copy)return false;
+    for(unsigned i=0;i<FAST_WORDS/40;i++)fast.symbols[i]=bank+FAST_FROM+i*40;
+    return true;
+}
+static void fast_read(void *arg){
+    (void)arg;
+    fast.average=br_average(fast.copy+fast.first*16-FAST_FROM,FAST_COUNT-fast.first*16,4*(2*FAST_SIDE+382)+4,&rx_iq);
+    fast.hit=fast.average && br_filtered_rx(&rx_iq,2*FAST_SIDE,fast.ac,382,fast.reply,fast.capacity,&fast.sample,&fast.read);
+    fast.done=true;
+}
 // Incoming sound goes to the core that runs Wi-Fi. This one only has time for the radio.
 enum { SOUND_QUEUE=32 };
 static struct {
@@ -1091,11 +1123,17 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             if(ready>pace_peak && ready<3750)pace_peak=ready;
         }
         again_ready=false;
-        if(esco_trial && !esco_once && lm.voice_request[7]>=ESCO_WINDOW && lm.sco_active && !lm.removing && h.type==7 && !ack_slot &&
+        const unsigned again_ticks=esco_trial && !esco_once?esco_again(lm.voice_request[7]):0;
+        const bool want_fast=again_ticks==ESCO_AGAIN_FAST && fast.copy && lm.sco_active && lm.extended_voice && !lm.removing &&
+                             h.type==7 && !ack_slot && !close && !sco_quiet(&stats_sco);
+        if((again_ticks==ESCO_AGAIN || want_fast) && lm.sco_active && !lm.removing && h.type==7 && !ack_slot &&
            sdr_cycles64()+(tx_lead(180)+ESP_SDR_SHARE_GUARD_US+350)*240<at){
-            again_clk=(clk+ESCO_AGAIN)&0xfffffff;
+            again_clk=(clk+again_ticks)&0xfffffff;
             again_ready=esco_repeat(&stats_sco,sec,c->local.lap,c->local.uap,again_clk,true,again_bits)!=0;
+            if(want_fast)again_ready=again_ready && !bt_tx_prepare(again_bits,382);
         }
+        const bool use_fast=want_fast && again_ready;
+        fast.unready+=want_fast && !again_ready;
         // Already past the start time here means the previous exchange ran long.
         bool entry_late=sdr_cycles64()+(tx_lead(180)+(esp_sdr_share_active() && !holding?ESP_SDR_SHARE_GUARD_US:0))*240>at;
         if(esp_sdr_share_active() && !holding){
@@ -1150,8 +1188,35 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         bool diagnostic=lm.sco_active;
         // Listen on past the reply while connecting, to start the call on quiet channels.
         bool scan=talk_trial && !diagnostic && !switch_tick;
-        rc=esp_sdr_rx_capture_at(ESP_SDR_RATE_16MSPS,diagnostic?(long_trial && !talk_trial && h.type==voice_type?14400:8960):scan?8960:(width+22)*16,&b,
+        rc=esp_sdr_rx_capture_at(ESP_SDR_RATE_16MSPS,use_fast?FAST_COUNT:diagnostic?(long_trial && !talk_trial && h.type==voice_type?14400:8960):scan?8960:(width+22)*16,&b,
                                  at+(diagnostic?569:615)*240,650,&armed);
+        fast.done=false;
+        if(use_fast && !rc && armed<=at+573*240){
+            const uint64_t at2=at+ESCO_AGAIN_FAST*75000;
+            const uint8_t *map2=esco_slot?channel_esco(&plan,&channels,tick+ESCO_AGAIN_FAST,true):map;
+            const uint32_t f2=2402+(adapted?bt_hop_adapted(addr,again_clk,map2):bt_hop_connection(addr,again_clk));
+            struct bt_tx_report t2={0};
+            bt_tx_copy_symbols(fast.copy,fast.symbols,FAST_WORDS/40);
+            const unsigned copied=(unsigned)((sdr_cycles64()-at)/240);
+            if(copied>fast.copied)fast.copied=copied;
+            b.words=fast.copy-FAST_FROM;
+            if(bt_tx_stage_prepared(f2,&t2) || t2.power_step!=expected_step()){rc=-56;break;}
+            const unsigned staged=(unsigned)((sdr_cycles64()-at)/240);
+            if(staged>fast.staged)fast.staged=staged;
+            fast.first=FAST_USUAL-FAST_SIDE-(armed>at+569*240?(unsigned)((armed-at-569*240)/240):0);
+            fast.ac=ac;fast.reply=reply;fast.capacity=sizeof reply;
+            if(sdr_cycles64()+110*240<at2){
+                esp_sdr_tx_during(fast_read,NULL);
+                const int r=bt_tx_send((uint32_t)at2,f2,&t2);
+                esp_sdr_tx_during(NULL,NULL);
+                const unsigned begun=t2.t_begin_done?(unsigned)((t2.t_begin_done-at)/240):0;
+                if(begun>fast.begun)fast.begun=begun;
+                if(!r)fast.sent++;
+                else if(r==-ETIME && (!t2.t_begin_start || tx_skipped(r,&t2)))fast.late++;
+                else{rc=-58;break;}
+                if(t2.watchdog_fired || t2.session_over_limit){rc=-57;break;}
+            }else fast.slow++;
+        }
         esp_sdr_share_give();
         mark_at=at;mark_armed=armed;mark_captured=sdr_cycles64();
         if(rc)break;
@@ -1178,11 +1243,13 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                 const uint64_t begin=sdr_cycles64();
                 // Replies start 57 us into a punctual capture, and sooner into one that Wi-Fi delayed.
                 // Search 20 us either side. A slot allows 10.
-                enum {USUAL=57,SIDE=20};
+                enum {USUAL=FAST_USUAL};
+                const unsigned SIDE=use_fast?FAST_SIDE:20;
                 const unsigned delay=armed>at+569*240?(unsigned)((armed-at-569*240)/240):0;
                 const unsigned first=USUAL>delay+SIDE?USUAL-delay-SIDE:0;
                 if(delay>4)delayed++;
-                hit=br_average(b.words+first*16,b.count-first*16,4*(2*SIDE+width)+4,&rx_iq) &&
+                if(fast.done){hit=fast.hit;sample=fast.sample;read=fast.read;}
+                else hit=br_average(b.words+first*16,b.count-first*16,4*(2*SIDE+width)+4,&rx_iq) &&
                     br_filtered_rx(&rx_iq,2*SIDE,ac,width,reply,sizeof(reply),&sample,&read);
                 // Groups of 4 samples at 16 MS/s take 60 cycles.
                 const int32_t from=(int32_t)(armed-at)+(int32_t)first*240;
@@ -1258,7 +1325,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                 again.at=at2;again.freq=f2;again.frame=stats_sco.sent-1;again.from=sdr_cycles64();
             }
         }
-        if(diagnostic && !resent)br_measure(&windows[ack_slot?0:ev_poll?1:2],b.words,b.count,hit,sample,checked);
+        if(diagnostic && !resent && !use_fast)br_measure(&windows[ack_slot?0:ev_poll?1:2],b.words,b.count,hit,sample,checked);
         if(ev_slot && unsettled)channel_esco_seen(&plan,checked && hdr.lt_addr==VOICE_ADDR);
         if(resent && adapted && !unsettled)channel_seen(&channels,freq-2402,false);
         if(diagnostic && !resent){
@@ -1269,10 +1336,10 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                    (checked && hdr.arqn?SCO_RX_ARQN:0)|(checked && hdr.seqn?SCO_RX_SEQN:0),
             .type=checked?hdr.type:0,.lt=checked?hdr.lt_addr:0,
             .head=sco_clip(br_magnitude(b.words,72)),.tail=sco_clip(br_magnitude(b.words,260)),
-            .noise=sco_clip(br_magnitude(b.words,480))};
+            .noise=use_fast?0:sco_clip(br_magnitude(b.words,480))};
             event.weak=sco_clip(read.weak);
             if(event.kind==SCO_EV_VOICE && !talk_trial)trace_window(&event,b.words,b.count);
-            else if(event.kind==SCO_EV_VOICE && trace.count<SCO_TRACE_MAX)trace_strong(&event,b.words,b.count,usual);
+            else if(event.kind==SCO_EV_VOICE && trace.count<SCO_TRACE_MAX && !use_fast)trace_strong(&event,b.words,b.count,usual);
             if(checked && hdr.type==voice_type)usual=usual?(15*usual+16*event.head)/16:16*event.head;
             sco_trace_add(&trace,&event);
             if(hear_trial && stats_sco.received && !lm.removing && armed<=at+625*240){
@@ -1305,7 +1372,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             // Before voice, silence is often the headset's choice, but it hits all channels alike.
             if(adapted && !ack_slot && h.type==voice_type && !unsettled){
                 channel_seen(&channels,freq-2402,checked && hdr.lt_addr==target && (!ev_slot || hdr.arqn || !stats_sco.received));
-                channel_heard(&channels,freq-2402,event.noise);
+                if(!use_fast)channel_heard(&channels,freq-2402,event.noise);
                 if(ev_slot && stats_sco.received && checked && hdr.lt_addr==target && !hdr.arqn)channel_refused(&channels,freq-2402);
             }
         }
@@ -1465,6 +1532,8 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         }
         P("RAW HEAR step=%u polls=%u answers=%u frames=%u replies=%u\n",hear_steps[i],sum[0],sum[1],sum[2],sum[3]);
     }
+    if(fast.sent || fast.unready)P("RAW FAST sent=%u late=%u slow=%u unready=%u copied=%u staged=%u begun=%u\n",fast.sent,fast.late,
+        fast.slow,fast.unready,fast.copied,fast.staged,fast.begun);
     if(esco_n)P("RAW ESCO frames=%u acked=%u refused=%u no_answer=%u again=%u too_late=%u ready_peak=%u before_next=%u window=%u shift=%u polls=%u/%u %u/%u %u/%u\n",esco_n,esco_acked,
         esco_nacked,esco_n-esco_acked-esco_nacked,again.sent,again.late,again_peak,again_first,lm.voice_request[7],shift,places.answers[0],places.tries[0],
         places.answers[1],places.tries[1],places.answers[2],places.tries[2]);
@@ -1772,7 +1841,7 @@ static bool command(char **w,int n){
         return true;
     }
     if(n==1 && !strcmp(w[0],"filters") && ready && !used){lpf_trial=true;gain_trial=false;P("RAW filters\n");return true;}
-    if(n==1 && !strcmp(w[0],"esco") && ready && !used){esco_trial=true;P("RAW esco\n");return true;}
+    if(n==1 && !strcmp(w[0],"esco") && ready && !used){esco_trial=true;P("RAW esco fast=%d\n",fast_begin());return true;}
     if(n==1 && !strcmp(w[0],"short") && ready && !used && esco_trial){esco_window=2;P("RAW short\n");return true;}
     if(n==1 && !strcmp(w[0],"once") && ready && !used && esco_trial){esco_once=true;P("RAW once\n");return true;}
     if(n==1 && !strcmp(w[0],"pattern") && ready && !used){pattern=true;P("RAW pattern\n");return true;}
