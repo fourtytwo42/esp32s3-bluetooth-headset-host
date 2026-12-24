@@ -1500,11 +1500,12 @@ static void connect_trial(void) {
     if(esp_read_mac(a,ESP_MAC_BT)!=ESP_OK)return;
     esp_sdr_share_take();
     sdr_busy_wait_us(ESP_SDR_SHARE_GUARD_US);
-    if(scotest){
-        if((air || resume) && !refresh)gain=40;
+    const bool fresh=observed!=0;           // a search has just heard its clock and its level
+    if(scotest || persist){
+        if(!fresh)gain=40;
         else if(discovery_level<45 && gain<40)gain+=10;
         else if(discovery_level>300 && gain>20)gain-=10;
-    }else if((resume && !refresh) || gain>30)gain=20;
+    }else if(!fresh || gain>30)gain=20;
     if(esp_sdr_rx_set_gain(gain))return;
     P("RAW link_gain=%d fhs_level=%u tx_step=%d\n",gain,discovery_level,expected_step());
     struct bt_fhs local={.nap=(a[0]<<8)|a[1],.uap=a[2],.lap=(a[3]<<16)|(a[4]<<8)|a[5],
@@ -1517,8 +1518,8 @@ static void connect_trial(void) {
     struct br_central c;
     uint64_t start=sdr_cycles64()+1200*240;
     // Aimed, 7.7 s hold three windows of a peer that listens every 2.56 s.
-    const bool aimed=refresh && !sweep_only;
-    uint32_t estimated=(air || resume) && !refresh?0:((audio.clk27_2<<2)+(start-observed)/75000)&0xfffffff;
+    const bool aimed=fresh && !sweep_only;
+    uint32_t estimated=!fresh?0:((audio.clk27_2<<2)+(start-observed)/75000)&0xfffffff;
     if(!br_page(&c,&local,&audio,(start/300000*4)&0xfffffff,estimated,page_map?24000:aimed?12288:8192))return;
     c.raw_voice=air_raw();
     c.focus=aimed;
