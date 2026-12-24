@@ -207,7 +207,7 @@ static void rx_report(void){
           rx_count[i].plain,rx_count[i].both,rx_count[i].us/rx_count[i].n,rx_count[i].peak);
     memset(rx_count,0,sizeof rx_count);
 }
-static unsigned eir_late,eir_missed,eir_unheard,eir_header,eir_types[16];   // why names went unread
+static unsigned eir_late,eir_missed,eir_unheard,eir_header,eir_types[16],eir_bytes,eir_block;   // why names went unread
 static bool eir(uint64_t when,uint8_t seed,const char *wanted) {
     uint8_t bits[400];
     char name[28];
@@ -221,6 +221,13 @@ static bool eir(uint64_t when,uint8_t seed,const char *wanted) {
     bool ok=false;
     bt_decode_header(bits+72,seed,BT_DCI,&h,&ok,NULL);
     if(ok)eir_types[h.type&15]++;
+    if(ok && h.type>=10){
+        uint8_t start[32];
+        eir_bytes=long_eir_start(bits,400,seed,h.type,start,sizeof start);
+        uint8_t info[180];
+        eir_block=0;
+        for(int i=0;i<18;i++)if(bt_fec23_decode(bits+126+15*i,15,info+10*i,NULL))eir_block|=1u<<i;
+    }
     else eir_header++;
     return short_eir_name(bits,sizeof(bits),seed,name,sizeof(name)) && !strcasecmp(name,wanted);
 }
@@ -319,7 +326,7 @@ static void probe(uint32_t wanted_class,const char *wanted) {
     rx_report();
     if(wanted_class){
         P("RAW audio=%u extended=%u name_match=%d\n",audioHits,extended,named);
-        P("RAW EIR late=%u missed=%u unheard=%u header=%u types",eir_late,eir_missed,eir_unheard,eir_header);
+        P("RAW EIR late=%u missed=%u unheard=%u header=%u bytes=%u bad=%05x types",eir_late,eir_missed,eir_unheard,eir_header,eir_bytes,eir_block);
         for(unsigned i=0;i<16;i++)if(eir_types[i])P(" %u:%u",i,eir_types[i]);
         P("\n");
     }
