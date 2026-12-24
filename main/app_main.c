@@ -582,6 +582,7 @@ static struct {
     unsigned from,first,count,sample;
     bool done,average,hit;
     struct br_read read;
+    unsigned prep_n,prep_us,prep_peak,want,off,ends[5],delays[5],waits[5];
     unsigned sent,late,unready,slow,copied,staged,begun;        // the last three are the longest, in us from the frame
 } fast;
 extern void bt_tx_copy_symbols(uint32_t *to,const uint32_t **symbols,unsigned count);
@@ -599,7 +600,10 @@ static void fast_copy(const uint32_t *words,unsigned from){
 struct fast_frame { const struct sco_stats *stats; const struct acl_security *sec; uint32_t lap,clk; uint8_t uap,*bits; bool ready; };
 static void fast_prepare(void *arg){
     struct fast_frame *f=arg;
+    const uint64_t begin=sdr_cycles64();
     f->ready=esco_repeat(f->stats,f->sec,f->lap,f->uap,f->clk,true,f->bits) && !bt_tx_prepare(f->bits,382);
+    const unsigned us=(unsigned)((sdr_cycles64()-begin)/240);
+    fast.prep_n++;fast.prep_us+=us;if(us>fast.prep_peak)fast.prep_peak=us;
 }
 static void fast_read(void *arg){
     (void)arg;
@@ -1199,11 +1203,19 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         const unsigned wait=ready_at>listen?(unsigned)((ready_at-listen)/240)+1:0;
         const bool use_fast=want_fast && twice.ready && wait<=FAST_DELAY;
         fast.unready+=want_fast && !use_fast;
+        if(want_fast){
+            const unsigned end=(unsigned)((t.t_fire_return-at)/240);
+            fast.want++;
+            fast.ends[end<400?0:end<420?1:end<450?2:end<500?3:4]++;
+            fast.waits[!wait?0:wait<10?1:wait<20?2:wait<=40?3:4]++;
+        }
         fast.count=FAST_COUNT-16*wait;
         rc=esp_sdr_rx_capture_at(ESP_SDR_RATE_16MSPS,use_fast?fast.count:diagnostic?(long_trial && !talk_trial && h.type==voice_type?14400:8960):scan?8960:(width+22)*16,&b,
                                  at+(diagnostic?569:615)*240,650,&armed);
         fast.done=false;
         const unsigned delay_us=armed>listen?(unsigned)((armed-listen)/240):0;
+        if(want_fast)fast.delays[delay_us<4?0:delay_us<10?1:delay_us<20?2:delay_us<=40?3:4]++;
+        fast.off+=use_fast && !(delay_us<=wait+3 && delay_us+1>=wait && delay_us<=FAST_DELAY);
         if(use_fast && !rc && delay_us<=wait+3 && delay_us+1>=wait && delay_us<=FAST_DELAY){
             const uint64_t at2=at+ESCO_AGAIN_FAST*75000;
             const uint8_t *map2=esco_slot?channel_esco(&plan,&channels,tick+ESCO_AGAIN_FAST,true):map;
@@ -1546,6 +1558,10 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         }
         P("RAW HEAR step=%u polls=%u answers=%u frames=%u replies=%u\n",hear_steps[i],sum[0],sum[1],sum[2],sum[3]);
     }
+    if(fast.prep_n)P("RAW FASTTIME want=%u off=%u prep=%u/%u ends=%u/%u/%u/%u/%u waits=%u/%u/%u/%u/%u delays=%u/%u/%u/%u/%u\n",
+        fast.want,fast.off,fast.prep_us/fast.prep_n,fast.prep_peak,fast.ends[0],fast.ends[1],fast.ends[2],fast.ends[3],fast.ends[4],
+        fast.waits[0],fast.waits[1],fast.waits[2],fast.waits[3],fast.waits[4],
+        fast.delays[0],fast.delays[1],fast.delays[2],fast.delays[3],fast.delays[4]);
     if(fast.sent || fast.unready)P("RAW FAST sent=%u late=%u slow=%u unready=%u copied=%u staged=%u begun=%u\n",fast.sent,fast.late,
         fast.slow,fast.unready,fast.copied,fast.staged,fast.begun);
     if(esco_n)P("RAW ESCO frames=%u acked=%u refused=%u no_answer=%u again=%u too_late=%u ready_peak=%u before_next=%u window=%u shift=%u polls=%u/%u %u/%u %u/%u\n",esco_n,esco_acked,
