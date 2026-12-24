@@ -7,6 +7,7 @@
 #include "air_pattern.h"
 #include "echo.h"
 #include "voice_repair.h"
+#include "second_copy.h"
 enum { VOICE_ADDR=2 };
 // Core Vol 2 Part C 4.1.4. Basic hopping until the agreed instant.
 // AHS(79) preserves the central's hop. Only the response frequency changes.
@@ -63,6 +64,8 @@ struct sco_stats {
     uint8_t last[30];           // the outgoing EV3 frame, in case the peer missed it
     // Two-way check: frame clock since the first inbound HV3, block levels only.
     bool talk,mix,air;
+    bool second;                // damage some first copies on purpose, see second_copy.h
+    enum second_mode copy;      // how the latest frame went out
     unsigned air_frames,air_clean,air_bits,air_filler;   // compared, perfect, wrong bits, no pattern at all
     struct echo *echo;          // plays the microphone back instead of the test sounds
     const int16_t *clip;
@@ -87,6 +90,7 @@ static inline struct lmp_packet esco_short_setup(uint32_t clk){
 static inline bool sco_quiet(const struct sco_stats *a){
     if(!a->received || a->air)return true;
     unsigned frame=a->sent-a->first_rx;
+    if(a->second)return second_quiet(frame);
     if(a->echo)return echo_quiet(echo_time(a->echo,frame));
     return a->mix?mix_quiet(frame,a->clip,a->clip_length):talk_quiet(frame);
 }
@@ -106,7 +110,8 @@ static inline size_t sco_generate(struct sco_stats *a,const struct acl_security 
         for(unsigned i=0;a->received && i<samples;i++)
             pcm[i]=mix_sample((a->sent-a->first_rx)*samples+i,a->clip,a->clip_length);
     }
-    unsigned period=a->talk && !a->mix && !a->echo && a->received?talk_tone(a->sent-a->first_rx):0;
+    unsigned period=a->talk && !a->mix && !a->echo && a->received?
+        (a->second?second_tone(a->sent-a->first_rx):talk_tone(a->sent-a->first_rx)):0;
     if(a->talk){
         // -24 dBFS triangle. Keep the headset off your ears.
         for(unsigned i=0;period && i<samples;i++){
@@ -119,9 +124,12 @@ static inline size_t sco_generate(struct sco_stats *a,const struct acl_security 
     if(a->air)air_frame(a->sent%AIR_PERIOD,octets);
     else cvsd_encode(&a->tx,pcm,octets,samples);
     if(a->ev)memcpy(a->last,octets,30);
+    a->copy=a->second && a->ev && a->received?second_mode(a->sent-a->first_rx,a->air):SECOND_GOOD;
+    if(a->copy!=SECOND_GOOD)memset(octets,0x55,sizeof octets);
     for(unsigned i=0;i<samples*8;i++)bits[126+i]=(octets[i/8]>>(i%8))&1;
     unsigned width=samples*8+(a->ev?16:0);
     if(a->ev)bt_crc16(bits+126,samples*8,uap,bits+126+samples*8);
+    if(a->copy!=SECOND_GOOD)for(unsigned i=0;i<16;i++)bits[126+samples*8+i]^=1;
     if(!br_crypt_payload(sec->key,sec->addr,clk,bits+126,width))return 0;
     acl_whiten(bits+126,width,clk);
     if(a->hv2){

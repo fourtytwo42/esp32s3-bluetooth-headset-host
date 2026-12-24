@@ -91,6 +91,22 @@ static void sco_trial(void){
         assert(br_crypt_payload(sec.key,sec.addr,clk,first+126,256) && br_crypt_payload(sec.key,sec.addr,again,second+126,256));
         assert(!memcmp(first+126,second+126,256) && bt_crc16_check(second+126,240,second+366,42));
     }
+    // `second`: a damaged first copy fails its check and holds silence. The second copy is whole.
+    a=(struct sco_stats){.ev=true,.talk=true,.second=true,.received=1};
+    unsigned seen[3]={0};
+    for(unsigned i=0;i<3000;i++){
+        const uint32_t clk=(i*12)&0xfffffff,again=(clk+ESCO_AGAIN_FAST)&0xfffffff;
+        uint8_t first[400],second[400];
+        a.sequence=i;
+        assert(sco_generate(&a,&sec,0x123456,42,clk,&h,first)==382 && esco_repeat(&a,&sec,0x123456,42,again,true,second)==382);
+        acl_whiten(first+126,256,clk);acl_whiten(second+126,256,again);
+        assert(br_crypt_payload(sec.key,sec.addr,clk,first+126,256) && br_crypt_payload(sec.key,sec.addr,again,second+126,256));
+        assert(bt_crc16_check(first+126,240,first+366,42)==(a.copy==SECOND_GOOD) && bt_crc16_check(second+126,240,second+366,42));
+        for(unsigned j=0;a.copy!=SECOND_GOOD && j<240;j++)assert(first[126+j]==!(j&1));
+        assert(a.copy==SECOND_GOOD || second_tone(i)==16);
+        seen[a.copy]++;
+    }
+    assert(seen[SECOND_ONLY]==4*SECOND_BEEP && seen[SECOND_NONE]==SECOND_BEEP);
     // Control polls settle where the peer answers. A good first place is kept without trying others.
     for(unsigned good=0;good<ESCO_PLACES;good++){
         struct esco_polls polls={0};
