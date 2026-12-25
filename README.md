@@ -64,7 +64,7 @@ idf.py -p PORT flash monitor
 Put the headset in pairing mode and press the board's button. It pairs, beeps, and then plays your own voice back. The
 [starter's page](examples/starter/README.md) has the details and what to do if it doesn't work.
 
-The starter compiles but has not been tried on a board yet. The component it uses has made calls on real hardware.
+The starter has made calls on one board with one headset, with and without Wi-Fi.
 Please open an issue and say how it went for you.
 
 ## Use it in your project
