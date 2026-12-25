@@ -113,8 +113,16 @@ int main(void){
     assert(a.notes[0].kind==BR_HEADSET_SIGN_MIC && a.notes[0].value==3 && a.notes[1].kind==BR_HEADSET_SIGN_ANSWER);
     assert(a.notes[2].kind==BR_HEADSET_SIGN_OTHER && !strcmp(a.notes[2].name,"+XAPL"));
     assert(!strcmp(a.notes[3].name,"+CLCC") && !strcmp(a.notes[4].name,"+VGS"));
+    // A hang-up ends that call for the headset too, and the next one begins. Another tap meanwhile changes nothing.
+    a.noted=0;a.call_step=4;a.again=false;
+    assert(ag_feed(&a,taps,8,match,"\r\nOK\r\n\r\n+CIEV: 2,0\r\n") && a.again && !a.call_step && !a.hangup);
+    assert(ag_feed(&a,taps,8,match,"\r\nOK\r\n") && a.again && !a.call_step);
+    static const char *const begin[]={"\r\n+CIEV: 3,2\r\n","\r\n+CIEV: 3,3\r\n","\r\n+CIEV: 2,1\r\n","\r\n+CIEV: 3,0\r\n"};
+    for(unsigned i=0;i<4;i++)assert(a.again && ag_local_event(&a,false,match,(void *)begin[i]));
+    assert(!a.again && a.call_step==4);
     for(unsigned i=0;i<20;i++)assert(ag_feed(&a,taps,8,any,&a));
     assert(a.noted==AG_NOTES && !a.hangup);
+    a.call_step=4;a.again=false;
     a.stay=false;
     assert(ag_feed(&a,taps,8,any,&a) && a.hangup);
     printf("HFP narrowband SLC: %u split positions, security, codec, volume and framing tests passed\n",(unsigned)sizeof init);

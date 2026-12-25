@@ -44,7 +44,7 @@ bool ag_local_event(struct hfp_ag *a,bool end,ag_emit emit,void *ctx){
         a->call_step=0;
     }else{
         if(a->call_step>=4 || a->hangup || !emit(ctx,event[a->call_step]))return false;
-        a->call_step++;
+        if(++a->call_step==4)a->again=false;
     }
     return true;
 }
@@ -150,14 +150,22 @@ static const char *command(struct hfp_ag *a){
     }
     if(!strcmp(s,"AT+BVRA=0") || !strcmp(s,"AT+BVRA=1"))return a->assistant || a->local_call?OK:ERROR;
     if(a->local_call && a->call_step){
-        if(!strcmp(s,"AT+CHUP")){a->hangup=!a->stay;return OK;}
+        if(!strcmp(s,"AT+CHUP")){
+            if(a->stay && !a->again && a->call_step==4){
+                // Told nothing, a headset takes the call for over and stays silent.
+                a->again=true;a->call_step=0;
+                return OK "\r\n+CIEV: 2,0\r\n";
+            }
+            a->hangup=!a->stay;
+            return OK;
+        }
         if(!strcmp(s,"AT+CLCC")){
             if(a->call_step==1)return "\r\n+CLCC: 1,0,2,0,0\r\n" OK;
             if(a->call_step==2)return "\r\n+CLCC: 1,0,3,0,0\r\n" OK;
             return "\r\n+CLCC: 1,0,0,0,0\r\n" OK;
         }
     }
-    if(!strcmp(s,"AT+CLCC"))return OK;
+    if(!strcmp(s,"AT+CLCC") || (a->again && !strcmp(s,"AT+CHUP")))return OK;
     return ERROR;
 }
 bool ag_feed(struct hfp_ag *a,const uint8_t *p,size_t n,ag_emit emit,void *ctx){

@@ -18,7 +18,8 @@ struct hfp_ag {
     uint16_t codecs;            // what the headset offers: bit 0 for codec 1 (CVSD), bit 1 for codec 2 (mSBC)
     uint8_t speaker,mic,used;
     char line[96];
-    bool stay;                  // note a hang-up, but do not act on it
+    bool stay;                  // a hang-up ends that call only, and the next one begins on the same connection
+    bool again;                 // the next one is due: ag_local_event() until it is open
     uint8_t noted;              // for the caller to take, and set to 0
     struct br_headset_sign notes[AG_NOTES];
 };

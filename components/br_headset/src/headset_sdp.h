@@ -22,6 +22,7 @@ struct sdp_client {
     bool rf_requested,rf_conf,rf_req,closing,closed,verified_resume;
     struct rf_link rf;
     bool assistant,local_call,stay;
+    uint8_t again_wait;                     // polls until the next step of a new call
     bool echo;
     uint8_t list[256],parts;                // a service answer that came in pieces
     uint16_t listed;

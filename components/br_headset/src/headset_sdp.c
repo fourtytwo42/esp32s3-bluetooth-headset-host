@@ -73,7 +73,14 @@ bool sdp_poll(struct sdp_client *c){
         if(c->rf_req && c->rf_conf){
             if(!c->rf.step)return rf_open(c);
             if(!rf_drain(c))return false;
-            if(c->rf.step==RF_DATA && c->rf.ag.stage==AG_READY && !c->pending && !c->rf.used)music_poll(c);
+            if(c->rf.step==RF_DATA && c->rf.ag.stage==AG_READY && !c->pending && !c->rf.used){
+                if(!c->rf.ag.again)c->again_wait=0;
+                else if(++c->again_wait>=6){
+                    c->again_wait=0;
+                    if(!rf_local_event(c,false))c->rf.ag.again=false;        // it wants no news of calls
+                }
+                if(!c->rf.used)music_poll(c);
+            }
             return true;
         }
     }

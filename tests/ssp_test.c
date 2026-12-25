@@ -266,6 +266,11 @@ static void early_trial(void){
     assert(sdp_next(&c,&p)==2 && p.p[4]==3 && p.p[8]==0x41 && !p.p[12]);
     puts("SSP SIG: early questions answered, early channels held or refused");
 }
+static bool take_line(void *ctx,const char *s){
+    struct rf_link *r=ctx;
+    memcpy(r->buffer+r->used,s,strlen(s));r->used+=strlen(s);
+    return true;
+}
 // A headset that takes a music connection, as far as `until`. It answers what the board sent, in order.
 struct music_peer { unsigned until,opened,sets,opens,accepted,interim; bool refuse_all; uint8_t set[14],reply[32]; unsigned reply_n; };
 static void to_board(struct sdp_client *c,unsigned cid,const uint8_t *p,unsigned n){
@@ -412,6 +417,26 @@ static void music_trial(void){
     line[7]=255-sum;
     to_board(&c,0x42,line,8);
     assert(c.music.channel[MUSIC_CONTROL].theirs && c.music.channel[MUSIC_REMOTE].theirs);
+    // The headset hangs up, and the new call is announced step by step with time between, on the open connection.
+    c=music_client(BR_HEADSET_MUSIC_REFUSE);
+    c.rf.ag.events=c.rf.ag.local_call=c.rf.ag.stay=true;c.rf.ag.call_step=4;c.rf.credits=20;c.rf.mtu=96;c.rf.dlci=8;
+    unsigned lines=0,at[5]={0};
+    for(unsigned k=0;k<200;k++){
+        if(k==3){
+            const uint8_t tap[]="AT+CHUP\r";
+            assert(ag_feed(&c.rf.ag,tap,8,take_line,&c.rf));
+        }
+        assert(sdp_poll(&c) && !c.failed && !c.rf.ag.hangup);
+        bool sent=false;
+        while(sdp_next(&c,&p))sent=true;
+        if(sent && lines<5)at[lines++]=k;
+    }
+    assert(lines==5 && c.rf.ag.call_step==4 && !c.rf.ag.again);
+    for(unsigned i=1;i<5;i++)assert(at[i]-at[i-1]>=4 && at[i]-at[i-1]<=10);
+    // Without news of calls the connection stays as well.
+    c.rf.ag.again=true;c.rf.ag.call_step=0;c.rf.ag.events=false;
+    for(unsigned k=0;k<20;k++){assert(sdp_poll(&c) && !c.failed);while(sdp_next(&c,&p)){}}
+    assert(!c.rf.ag.again);
     // Damaged or hostile messages on its channels never end the call either.
     h=(struct music_peer){.until=9};
     c=music_client(BR_HEADSET_MUSIC_OPEN);

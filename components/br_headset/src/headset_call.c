@@ -876,7 +876,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             lm_queue(&lm,&out);
         }
         if(lm.sco_active && ack_slot && !lm.removing && lm.delivered && !lm.length && !done &&
-           (sd.pending || sd.rf.used || sd.music.how)){
+           (sd.pending || sd.rf.used || sd.music.how || sd.rf.ag.again)){
             struct lmp_packet out={0};
             if(!sdp_poll(&sd))sd.failed=true;
             lm.user_llid=sdp_next(&sd,&out);

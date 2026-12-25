@@ -109,7 +109,8 @@ void br_headset_disconnect(void);                       // also ends a search, o
 
 // The next sign of the headset, once it is ready, in order. False if there is none. Up to 16 wait for you.
 bool br_headset_sign(struct br_headset_sign *out);
-// Whether the call goes on when the headset hangs up. The sign comes either way. From the next call on. Off at first.
+// Whether the connection stays when the headset hangs up. If so, a new call begins on it at once. The sign comes either way.
+// From the next call on. Off at first.
 void br_headset_stay(bool on);
 // Beside a call, a music connection and remote control can be open too, as with a phone. No music is sent.
 enum br_headset_music {
