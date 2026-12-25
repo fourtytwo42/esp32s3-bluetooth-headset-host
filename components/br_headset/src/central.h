@@ -60,14 +60,14 @@ static inline bool br_page_pause(uint32_t elapsed){return (elapsed+(elapsed>>12)
 static inline bool br_page_rest(uint32_t elapsed,unsigned on,unsigned period,unsigned move){
     return (elapsed+(elapsed>>12)*move)%period>=on;
 }
-// A headset may not be there at all, and a conversation has to go on meanwhile. Two windows of most peers get the most
-// of the radio. After that Wi-Fi has half of it, in turns of about 22 ms.
-enum { BR_PAGE_KEEN=2*4096+512, BR_PAGE_ON=72, BR_PAGE_PERIOD=136, BR_PAGE_MOVE=108 };
+// Some headsets listen only every 5.12 s, so 20 s hold three or four windows. They get the most of the radio. In a longer
+// search Wi-Fi has half of it after that, in turns of about 22 ms. Stop the search for a conversation.
+enum { BR_PAGE_KEEN=20*3200, BR_PAGE_ON=72, BR_PAGE_PERIOD=136, BR_PAGE_MOVE=108 };
 static inline bool br_page_gentle(uint32_t elapsed,uint32_t aimed_at){
     return elapsed-aimed_at<BR_PAGE_KEEN?br_page_pause(elapsed):br_page_rest(elapsed,BR_PAGE_ON,BR_PAGE_PERIOD,BR_PAGE_MOVE);
 }
 // The move and the step were chosen together: with others some peers go unheard for much longer.
-enum { BR_PAGE_STEP=6 };
+enum { BR_PAGE_STEP=10 };
 // Paging without a clock is a search too: 1024 turns of 1.25 ms fill 1.28 s, and each 1.28 s covers other frequencies.
 static inline unsigned br_page_step(uint32_t elapsed){return ((elapsed>>2)+(elapsed>>12)*BR_PAGE_STEP)&31;}
 // A remembered clock gets every other turn for the first windows of a peer. The turns between, and all later ones,

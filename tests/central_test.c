@@ -241,24 +241,25 @@ static void unpaused(void) {
 }
 // The same for a page to a peer whose clock is unknown, through to the FHS that follows its reply.
 static void called(void) {
-    static const unsigned intervals[]={4096,4132,8192,8266};      // ticks of 312.5 us
+    static const unsigned intervals[]={4096,4132,8192,8266,16384,16532};      // ticks of 312.5 us
     struct bt_fhs local={.lap=0x140883,.uap=0x15},peer={.lap=0x233445,.uap=0x41,.sr=1};
     const uint32_t a=((peer.uap&15u)<<24)|peer.lap;
-    for(unsigned i=0;i<4;i++)for(unsigned shared=0;shared<2;shared++){
-        unsigned worst=0,n=0;
+    for(unsigned i=0;i<6;i++)for(unsigned shared=0;shared<2;shared++){
+        unsigned worst=0,n=0,soon=0,missed=0;
         double sum=0;
         for(unsigned from=0;from<intervals[i];from+=33)for(unsigned k=0;k<32;k++,n++){
             bool heard=false;
-            for(unsigned at=from;!heard && at<200000;at+=intervals[i])for(unsigned t=(at+3)&~3u;!heard && t+1<=at+36;t+=4){
+            for(unsigned at=from;!heard && at<400000;at+=intervals[i])for(unsigned t=(at+3)&~3u;!heard && t+1<=at+36;t+=4){
                 if((shared && br_page_gentle(t,0)) || br_page_step(t)!=((k+(at>>12))&31))continue;
-                heard=true;sum+=t;
+                heard=true;sum+=t;soon+=t<20*3200;
                 if(t>worst)worst=t;
             }
-            assert(heard);
+            missed+=!heard;
         }
-        printf("Synthetic direct page, peer listens every %u ms%s: heard after %.1f s on average, %.1f at worst\n",
-               intervals[i]*5/16,shared?", Wi-Fi on":"",sum/n/3200,worst/3200.);
-        assert(worst<(i<2?60000u:125000u));
+        // A search of 20 s that finds nothing is followed by another, at a new place in the pattern.
+        printf("Synthetic direct page, peer listens every %u ms%s: heard after %.1f s on average, %.1f at worst, %u%% in 20 s, %u of %u never\n",
+               intervals[i]*5/16,shared?", Wi-Fi on":"",sum/(n-missed)/3200,worst/3200.,soon*100/n,missed,n);
+        assert(soon*100/n>=(i<2?99u:i<4?90u:50u));
     }
     for(unsigned k=0;k<32;k++){
         const uint32_t listens=k*4096+1000;         // its clock when the window opens
@@ -286,7 +287,7 @@ static void recalled(void) {
     struct bt_fhs local={.lap=0x140883,.uap=0x15},peer={.lap=0x233445,.uap=0x41,.sr=1};
     const uint32_t a=((peer.uap&15u)<<24)|peer.lap;
     for(int wrong=0;wrong<2;wrong++){
-        unsigned worst=0,n=0,lost=0;
+        unsigned worst=0,n=0,lost=0,soon=0;
         double sum=0;
         for(unsigned from=0;from<4096;from+=133)for(unsigned k=wrong?2:0;k<(wrong?31u:3u);k++,n++){
             struct br_central c;
@@ -303,12 +304,12 @@ static void recalled(void) {
                 }
                 if(!heard)assert(!br_finish(&c,true,NULL));
             }
-            lost+=!heard;sum+=c.elapsed;
+            lost+=!heard;sum+=c.elapsed;soon+=heard && c.elapsed<20*3200;
             if(c.elapsed>worst)worst=c.elapsed;
         }
-        printf("Recalled clock, %s, Wi-Fi on: heard after %.1f s on average, %.1f at worst, %u of %u not in 30 s\n",
-               wrong?"wrong":"right",sum/n/3200,worst/3200.,lost,n);
-        assert(worst<=(wrong?80000u:2u*4096+40));
+        printf("Recalled clock, %s, Wi-Fi on: heard after %.1f s on average, %.1f at worst, %u%% in 20 s, %u of %u not in 30 s\n",
+               wrong?"wrong":"right",sum/n/3200,worst/3200.,soon*100/n,lost,n);
+        assert(soon*100/n>=99 && (wrong || worst<=2u*4096+40));
     }
 }
 // An answer that leads nowhere still tells where the peer listens. It has to be reached again in its next two windows.

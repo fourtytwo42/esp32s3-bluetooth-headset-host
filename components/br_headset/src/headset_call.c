@@ -1578,6 +1578,10 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
         if(rc)ESP_LOGW("br_headset","radio error %d in exchange %u",rc,sent);
         ESP_LOGI("br_headset","of %u exchanges: %u sent too late, %u heard too late, %u heard late, %u interrupted. Longest %u us, longest start %u us",
                  sent,late_tx,too_late,delayed,stumbles.total,worst,slowest_begin);
+        if(!stats_sco.received)
+            ESP_LOGI("br_headset","no sound yet: link %u, its reason 0x%02x, key %u, encryption %u, hands-free %u, polls %u, voice refused %u, asked %u, failed %u, lost %u",
+                     (unsigned)lm.step,lm.reason,(unsigned)proof->phase,(unsigned)sec->phase,(unsigned)sd.rf.ag.stage,finish_polls,
+                     (unsigned)lm.voice_refused,(unsigned)lm.sco_pending,(unsigned)sd.failed,(unsigned)lost);
         live->end=rc?BR_HEADSET_END_RADIO:stopped()?BR_HEADSET_END_US:lost?BR_HEADSET_END_LOST:
             sd.rf.ag.hangup?BR_HEADSET_END_PEER:stats_sco.received?BR_HEADSET_END_GONE:BR_HEADSET_END_REFUSED;
     }
