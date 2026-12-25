@@ -544,6 +544,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     sd.assistant=can_voice && !calltest;
     sd.local_call=can_voice && calltest;
     sd.stay=live && live->stay;
+    if(live)sd.music.how=live->music;
     unsigned asked=0;           // services the headset wanted
     unsigned call_events=0;
     unsigned call_ready=0,previous_gain=0,volume_step=0;
@@ -875,7 +876,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             lm_queue(&lm,&out);
         }
         if(lm.sco_active && ack_slot && !lm.removing && lm.delivered && !lm.length && !done &&
-           (sd.pending || sd.rf.used)){
+           (sd.pending || sd.rf.used || sd.music.how)){
             struct lmp_packet out={0};
             if(!sdp_poll(&sd))sd.failed=true;
             lm.user_llid=sdp_next(&sd,&out);

@@ -2,13 +2,15 @@
 #pragma once
 #include "ssp.h"
 #include "headset_rf.h"
+#include "music_link.h"
 // Bounded, encrypted L2CAP basic-mode channels for SDP and RFCOMM.
+enum { SDP_QUEUE=20 };
 struct sdp_client {
     bool started,local_ok,remote_ok,queried,failed;
     uint16_t cid,received,needed;
     uint8_t service,signal,reason,pending,head;
-    struct lmp_packet queue[12];
-    uint8_t llid[12],rx[676];
+    struct lmp_packet queue[SDP_QUEUE];
+    uint8_t llid[SDP_QUEUE],rx[676];
     unsigned frames;
     unsigned wait,features,attempt;
     uint16_t peer_psm[6];
@@ -23,11 +25,15 @@ struct sdp_client {
     bool echo;
     uint8_t list[256],parts;                // a service answer that came in pieces
     uint16_t listed;
+    struct music_link music;
     uint8_t early[12];                      // a connection request to answer once started
 };
 bool rf_local_event(struct sdp_client *c,bool end);
 bool rf_speaker(struct sdp_client *c,unsigned value);
 bool rf_send(struct sdp_client *c,const uint8_t *frame,unsigned n);
+// False if the queue has no room for it.
+bool sdp_send(struct sdp_client *c,unsigned cid,const uint8_t *p,unsigned n);
+bool sdp_signal(struct sdp_client *c,unsigned code,unsigned id,const uint8_t *p,unsigned n);
 bool sdp_start(struct sdp_client *c);
 bool sdp_poll(struct sdp_client *c);
 bool sdp_receive(struct sdp_client *c,unsigned llid,const uint8_t *data,size_t count);

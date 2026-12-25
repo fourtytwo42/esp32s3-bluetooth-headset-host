@@ -69,6 +69,7 @@ bool br_headset_search(unsigned seconds){return begin(LIVE_SEARCH,0,seconds,60);
 bool br_headset_listen(unsigned seconds){return begin(LIVE_LISTEN,0,seconds,60);}
 bool br_headset_sign(struct br_headset_sign *out){return live_sign_get(&live,out);}
 void br_headset_stay(bool on){live.stay=on;}
+void br_headset_music(enum br_headset_music how){live.music=how;}
 bool br_headset_pair(uint64_t address){return begin(LIVE_PAIR,address,1,1);}
 unsigned br_headset_found(struct br_headset_device *out,unsigned most){return idle()?headset_found(out,most):0;}
 unsigned br_headset_saved(struct br_headset_device *out,unsigned most){return atomic_load(&busy)?0:bond_list(out,most);}

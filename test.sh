@@ -48,7 +48,7 @@ echo '#define SOC_ECC_SUPPORTED 0' > "$work/soc/soc_caps.h"
 "${CC:-cc}" "${flags[@]}" -DBRLAB_SSP_TRIAL=1 -DuECC_SUPPORTS_secp192r1=1 \
   -I"$work" -I"$tc/port" -I"$tc/include" components/br_headset/src/{ssp,br_auth,br_cipher}.c tests/{ssp,br_auth}_test.c \
   "$tc"/src/{hmac,sha256,utils,ecc,ecc_dh,aes_encrypt,ccm_mode}.c "$bb/bt_bb.c" \
-  components/br_headset/src/{headset_sdp,headset_rf,hfp_ag,cvsd,msbc}.c -o "$work/security"
+  components/br_headset/src/{headset_sdp,headset_rf,music_link,hfp_ag,cvsd,msbc}.c -o "$work/security"
 "$work/security"
 "${CC:-cc}" "${flags[@]}" -D_GNU_SOURCE -DBRLAB_SSP_TRIAL=1 -Itests/idf -Icomponents/br_headset/lab \
   -I"$work" -I"$tc/port" -I"$tc/include" components/br_headset/src/{ssp,br_auth,br_cipher,bond_store}.c tests/bond_test.c \

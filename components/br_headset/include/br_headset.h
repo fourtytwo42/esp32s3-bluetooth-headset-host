@@ -82,6 +82,8 @@ enum br_headset_sign_kind {
     BR_HEADSET_SIGN_SPEAKER,    // value: its volume now, 0 to 15
     BR_HEADSET_SIGN_MIC,        // value: the gain of its microphone now, 0 to 15
     BR_HEADSET_SIGN_CHANNEL,    // it wants to open another service, which is refused. value: its number (PSM), 23 for remote control
+    BR_HEADSET_SIGN_KEY,        // of its remote control. value: 0x44 play, 0x46 pause, 0x4b next, 0x4c previous, 0x41 louder, 0x42 quieter
+    BR_HEADSET_SIGN_MUSIC,      // a part of the music connection is open. value: 0 its control, 1 its stream, 2 remote control
     BR_HEADSET_SIGN_OTHER,      // name: the command
 };
 struct br_headset_sign {
@@ -109,6 +111,13 @@ void br_headset_disconnect(void);                       // also ends a search, o
 bool br_headset_sign(struct br_headset_sign *out);
 // Whether the call goes on when the headset hangs up. The sign comes either way. From the next call on. Off at first.
 void br_headset_stay(bool on);
+// Beside a call, a music connection and remote control can be open too, as with a phone. No music is sent.
+enum br_headset_music {
+    BR_HEADSET_MUSIC_REFUSE,    // at first
+    BR_HEADSET_MUSIC_LOOK,      // connect and ask what the headset has, but set nothing up
+    BR_HEADSET_MUSIC_OPEN,
+};
+void br_headset_music(enum br_headset_music how);       // from the next call on
 // Waits for the chosen headset to call, as many do when they leave their case, and only notes it in br_headset_status.
 // Ends 3 s after its last try, or after that many seconds, 1 to 60, as BR_HEADSET_END_SILENT.
 bool br_headset_listen(unsigned seconds);

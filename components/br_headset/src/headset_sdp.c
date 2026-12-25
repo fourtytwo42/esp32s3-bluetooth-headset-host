@@ -8,10 +8,10 @@ static unsigned be(const uint8_t *p){return (p[0]<<8)|p[1];}
 static void put(uint8_t *p,unsigned n){p[0]=n;p[1]=n>>8;}
 static bool send_frame(struct sdp_client *c,unsigned cid,const uint8_t *p,unsigned n){
     uint8_t frame[112];
-    if(n>sizeof(frame)-4 || (n+20)/17+c->pending>12)return false;
+    if(n>sizeof(frame)-4 || (n+20)/17+c->pending>SDP_QUEUE)return false;
     put(frame,n);put(frame+2,cid);memcpy(frame+4,p,n);
     for(unsigned offset=0;offset<n+4;offset+=17){
-        unsigned i=(c->head+c->pending++)%12;
+        unsigned i=(c->head+c->pending++)%SDP_QUEUE;
         unsigned part=n+4-offset;
         if(part>17)part=17;
         memcpy(c->queue[i].p,frame+offset,part);
@@ -26,7 +26,7 @@ unsigned sdp_next(struct sdp_client *c,struct lmp_packet *packet){
     if(!c->pending || c->failed)return 0;
     unsigned i=c->head;
     *packet=c->queue[i];
-    c->head=(i+1)%12;c->pending--;
+    c->head=(i+1)%SDP_QUEUE;c->pending--;
     return c->llid[i];
 }
 static bool sig(struct sdp_client *c,unsigned code,unsigned id,const uint8_t *p,unsigned n){
@@ -35,6 +35,8 @@ static bool sig(struct sdp_client *c,unsigned code,unsigned id,const uint8_t *p,
     put(cmd+2,n);memcpy(cmd+4,p,n);
     return send_frame(c,1,cmd,n+4);
 }
+bool sdp_send(struct sdp_client *c,unsigned cid,const uint8_t *p,unsigned n){return send_frame(c,cid,p,n);}
+bool sdp_signal(struct sdp_client *c,unsigned code,unsigned id,const uint8_t *p,unsigned n){return sig(c,code,id,p,n);}
 static bool control(struct sdp_client *c,unsigned code,unsigned id,const uint8_t *p,unsigned n);
 bool sdp_start(struct sdp_client *c){
     if(c->started)return false;
@@ -70,7 +72,9 @@ bool sdp_poll(struct sdp_client *c){
         }
         if(c->rf_req && c->rf_conf){
             if(!c->rf.step)return rf_open(c);
-            return rf_drain(c);
+            if(!rf_drain(c))return false;
+            if(c->rf.step==RF_DATA && c->rf.ag.stage==AG_READY && !c->pending && !c->rf.used)music_poll(c);
+            return true;
         }
     }
     if(c->cid || c->attempt || c->pending)return true;
@@ -83,10 +87,11 @@ static bool control(struct sdp_client *c,unsigned code,unsigned id,const uint8_t
     c->signal=code;
     uint8_t b[12]={0};
     if(!id)return false;
+    if(code==2 && n==4 && c->incoming<sizeof c->peer_psm/sizeof *c->peer_psm)c->peer_psm[c->incoming++]=le(p);
+    if(music_control(c,code,id,p,n))return true;
     switch(code){
     case 2:
         if(n!=4)return false;
-        if(c->incoming<sizeof c->peer_psm/sizeof *c->peer_psm)c->peer_psm[c->incoming++]=le(p);
         if(le(p)==1 && !c->inbound && le(p+2)>=0x40 && le(p+2)!=c->cid){
             c->inbound=le(p+2);c->inbound_stage=1;
             c->inbound_conf=false;c->inbound_req=false;
@@ -234,14 +239,21 @@ static bool complete(struct sdp_client *c,unsigned cid,const uint8_t *p,size_t n
     if(cid==SERVER && c->inbound && c->inbound_conf && c->inbound_req){
         if(n<5 || be(p+3)!=n-5)return false;
         c->search_type=p[0];c->searches++;
-        // The board has no open RFCOMM listener yet. Return an empty
-        // service database, never advertise a channel we cannot accept.
+        // The board has no open RFCOMM listener yet. Never advertise a channel we cannot accept: only the music
+        // connection, if that is on offer.
+        if(p[0]==6 && c->music.how==BR_HEADSET_MUSIC_OPEN){
+            uint8_t b[108]={7,p[1],p[2]};
+            const unsigned size=music_records(p+5,n-5,b+9);
+            b[4]=size+5;b[6]=size+2;b[7]=0x35;b[8]=size;
+            if(size)return send_frame(c,c->inbound,b,size+10);
+        }
         if(p[0]==6)return send_frame(c,c->inbound,(uint8_t[]){7,p[1],p[2],0,5,0,2,0x35,0,0},10);
         if(p[0]==2)return send_frame(c,c->inbound,(uint8_t[]){3,p[1],p[2],0,5,0,0,0,0,0},10);
         return send_frame(c,c->inbound,(uint8_t[]){1,p[1],p[2],0,2,0,2},7);
     }
     if(cid==RFC && c->verified_resume && c->rf_conf && c->rf_req)return rf_input(c,p,n);
     if(cid==LOCAL && c->queried && !c->service)return descriptors(c,p,n);
+    if(music_data(c,cid,p,n))return true;
     if(cid!=1)return false;
     while(n){
         if(n<4)return false;

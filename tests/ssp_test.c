@@ -266,6 +266,177 @@ static void early_trial(void){
     assert(sdp_next(&c,&p)==2 && p.p[4]==3 && p.p[8]==0x41 && !p.p[12]);
     puts("SSP SIG: early questions answered, early channels held or refused");
 }
+// A headset that takes a music connection, as far as `until`. It answers what the board sent, in order.
+struct music_peer { unsigned until,opened,sets,opens,accepted,interim; bool refuse_all; uint8_t set[14],reply[32]; unsigned reply_n; };
+static void to_board(struct sdp_client *c,unsigned cid,const uint8_t *p,unsigned n){
+    uint8_t f[120]={(uint8_t)n,0,(uint8_t)cid,(uint8_t)(cid>>8)};
+    memcpy(f+4,p,n);
+    for(unsigned at=0;at<n+4;at+=17)assert(sdp_receive(c,at?1:2,f+at,n+4-at>17?17:n+4-at));
+}
+static void to_board_sig(struct sdp_client *c,unsigned code,unsigned id,const uint8_t *p,unsigned n){
+    uint8_t b[64]={(uint8_t)code,(uint8_t)id,(uint8_t)n,0};
+    memcpy(b+4,p,n);
+    to_board(c,1,b,n+4);
+}
+static void music_answer(struct sdp_client *c,struct music_peer *h,unsigned cid,const uint8_t *p,unsigned n){
+    if(cid==1){
+        if(p[0]==2){
+            assert(n==8 && (p[4]==25 || p[4]==23) && !p[5]);
+            const bool no=h->refuse_all;
+            to_board_sig(c,3,p[1],(uint8_t[]){no?0:p[6]+0x20,0,p[6],0,no?2:0,0,0,0},8);
+            if(no)return;
+            h->opened++;
+            // Its own settings, with a buffer size, a flush time and basic mode.
+            to_board_sig(c,4,9,(uint8_t[]){p[6],0,0,0,1,2,0xa0,2,2,2,0xff,0xff,4,9,0,0,0,0,0,0,0,0,0},23);
+        }else if(p[0]==4)to_board_sig(c,5,p[1],(uint8_t[]){p[4]-0x20,0,0,0,0,0},6);
+        return;
+    }
+    if(cid==MUSIC_CID+0x20 && !(p[0]&3)){
+        const uint8_t ok=(p[0]&0xf0)|2;
+        if(p[1]>h->until)return;
+        if(p[1]==1)to_board(c,MUSIC_CID,(uint8_t[]){ok,1, 3<<2,0x10, 1<<2|2,8, 5<<2,8, 6<<2,8},10);   // a video place, one in use, two free
+        else if(p[1]==2 && p[2]==5<<2)to_board(c,MUSIC_CID,(uint8_t[]){ok,2,1,0,7,8,0,2,0x80,1,1,0x80,0,0},14);         // AAC only
+        else if(p[1]==2)to_board(c,MUSIC_CID,(uint8_t[]){ok,2,1,0,7,6,0,0,0x3f,0xff,2,40,8,0},14);
+        else if(p[1]==3){h->sets++;assert(n==14);memcpy(h->set,p,n);to_board(c,MUSIC_CID,(uint8_t[]){ok,3},2);}
+        else if(p[1]==6){h->opens++;to_board(c,MUSIC_CID,(uint8_t[]){ok,6},2);}
+        return;
+    }
+    assert(n<=sizeof h->reply);
+    memcpy(h->reply,p,n);h->reply_n=n;
+}
+static void music_run(struct sdp_client *c,struct music_peer *h){
+    uint8_t f[128];
+    unsigned have=0;
+    for(unsigned idle=0;idle<12;idle++){
+        assert(sdp_poll(c));
+        struct lmp_packet p;
+        while(sdp_next(c,&p)){
+            memcpy(f+have,p.p,p.n);have+=p.n;idle=0;
+            if(have>=4 && have==f[0]+4u){have=0;music_answer(c,h,f[2],f+4,f[0]);}
+        }
+    }
+    assert(!have);
+}
+static struct sdp_client music_client(unsigned how){
+    struct sdp_client c={.started=true,.service=4,.verified_resume=true,.closing=true,.closed=true,.cid=0x90,.rf_requested=true,
+                         .rf_cid=72,.rf_req=true,.rf_conf=true,.rf={.step=RF_DATA,.granted=7,.ag={.stage=AG_READY}}};
+    c.music.how=how;
+    return c;
+}
+static void music_trial(void){
+    uint8_t set[4];
+    assert(music_choose((uint8_t[]){0xff,0xff,2,64},set) && !memcmp(set,(uint8_t[]){0x21,0x15,2,53},4));
+    assert(music_choose((uint8_t[]){0x18,0x8a,10,30},set) && !memcmp(set,(uint8_t[]){0x18,0x8a,10,30},4));
+    assert(!music_choose((uint8_t[]){0x0f,0xff,2,53},set) && !music_choose((uint8_t[]){0xff,0xff,60,20},set));
+    // Refused, as before.
+    struct music_peer h={.until=9};
+    struct sdp_client c=music_client(BR_HEADSET_MUSIC_REFUSE);
+    music_run(&c,&h);
+    assert(!h.opened && !c.rf.ag.noted);
+    to_board_sig(&c,2,7,(uint8_t[]){25,0,0x57,0},4);
+    struct lmp_packet p;
+    assert(sdp_next(&c,&p)==2 && p.p[4]==3 && p.p[12]==2 && p.p[10]==0x57);
+    // The whole way: the first free place that takes SBC, the stream open but never started, then remote control.
+    c=music_client(BR_HEADSET_MUSIC_OPEN);
+    music_run(&c,&h);
+    assert(c.music.step==MUSIC_READY && h.opened==3 && h.sets==1 && h.opens==1);
+    assert(!memcmp(h.set+2,(uint8_t[]){6<<2,1<<2,1,0,7,6,0,0,0x21,0x15,2,40},12));
+    assert(c.rf.ag.noted==3 && c.rf.ag.notes[2].kind==BR_HEADSET_SIGN_MUSIC && c.rf.ag.notes[2].value==MUSIC_REMOTE);
+    c.rf.ag.noted=0;
+    // Buttons: play pressed and let go. Accepted both times, noted once.
+    const uint8_t play[]={0x30,0x11,0x0e,0,0x48,0x7c,0x44,0},let_go[]={0x40,0x11,0x0e,0,0x48,0x7c,0xc4,0};
+    to_board(&c,MUSIC_CID+MUSIC_REMOTE,play,8);music_run(&c,&h);
+    assert(h.reply_n==8 && !memcmp(h.reply,(uint8_t[]){0x32,0x11,0x0e,9,0x48,0x7c,0x44,0},8));
+    to_board(&c,MUSIC_CID+MUSIC_REMOTE,let_go,8);music_run(&c,&h);
+    assert(h.reply[0]==0x42 && h.reply[3]==9 && h.reply[6]==0xc4);
+    assert(c.rf.ag.noted==1 && c.rf.ag.notes[0].kind==BR_HEADSET_SIGN_KEY && c.rf.ag.notes[0].value==0x44);
+    // What else a remote control asks before it sends any.
+    to_board(&c,MUSIC_CID+MUSIC_REMOTE,(uint8_t[]){0,0x11,0x0e,1,0xff,0x30,0xff,0xff,0xff,0xff,0xff},11);music_run(&c,&h);
+    assert(h.reply_n==11 && !memcmp(h.reply+3,(uint8_t[]){0xc,0xff,0x30,7,0x48,0xff,0xff,0xff},8));
+    to_board(&c,MUSIC_CID+MUSIC_REMOTE,(uint8_t[]){0,0x11,0x0e,1,0x48,0,0,0x19,0x58,0x10,0,0,1,3},14);music_run(&c,&h);
+    assert(h.reply_n==16 && h.reply[3]==0xc && !memcmp(h.reply+11,(uint8_t[]){0,3,3,1,1},5));
+    to_board(&c,MUSIC_CID+MUSIC_REMOTE,(uint8_t[]){0,0x11,0x0e,3,0x48,0,0,0x19,0x58,0x31,0,0,5,1,0,0,0,0},18);music_run(&c,&h);
+    assert(h.reply_n==15 && h.reply[3]==0xf && !memcmp(h.reply+11,(uint8_t[]){0,2,1,0},4));
+    to_board(&c,MUSIC_CID+MUSIC_REMOTE,(uint8_t[]){0,0x11,0x0e,0,0x48,0,0,0x19,0x58,0x50,0,0,1,9},14);music_run(&c,&h);
+    assert(h.reply_n==14 && h.reply[3]==8);
+    to_board(&c,MUSIC_CID+MUSIC_REMOTE,(uint8_t[]){0x50,0x12,0x34,0},4);music_run(&c,&h);
+    assert(h.reply_n==3 && h.reply[0]==0x53 && h.reply[1]==0x12);
+    // It wants to start the music: not now. The end of a channel is confirmed, and the call goes on.
+    to_board(&c,MUSIC_CID,(uint8_t[]){0x70,7,1<<2},3);music_run(&c,&h);
+    assert(!c.failed && c.rf.step==RF_DATA);
+    to_board_sig(&c,6,33,(uint8_t[]){MUSIC_CID,0,MUSIC_CID+0x20,0},4);
+    assert(sdp_next(&c,&p)==2 && p.p[4]==7 && p.p[5]==33 && !c.music.channel[0].remote);
+    // Only a look: what it has, and nothing set.
+    h=(struct music_peer){.until=9};
+    c=music_client(BR_HEADSET_MUSIC_LOOK);
+    music_run(&c,&h);
+    assert(h.opened==1 && !h.sets && c.music.step==MUSIC_READY);
+    // A headset that opens it by itself is served in the same way.
+    c=music_client(BR_HEADSET_MUSIC_OPEN);
+    c.rf.ag.stage=AG_EVENTS;                    // before the board gets to it
+    to_board_sig(&c,2,7,(uint8_t[]){25,0,0x57,0},4);
+    assert(sdp_next(&c,&p)==2 && p.p[4]==3 && p.p[8]==MUSIC_CID && !p.p[12] && c.music.channel[0].remote==0x57);
+    // It finds both services, and only those it looked for.
+    uint8_t found[100];
+    assert(music_records((uint8_t[]){0x35,3,0x19,0x11,0x0a,0,99},7,found)==44 && found[1]==42 && found[9]==0x0a && found[22]==25);
+    assert(!memcmp(found+31,(uint8_t[]){9,0,9,0x35,8,0x35,6,0x19,0x11,0x0d,9,1,3},13) && found[27]==0x19);
+    assert(music_records((uint8_t[]){0x35,3,0x19,0x11,0x0e},5,found)==44 && found[9]==0x0c && found[22]==23 && found[27]==0x17);
+    assert(music_records((uint8_t[]){0x35,3,0x19,1,0},5,found)==88 && !music_records((uint8_t[]){0x35,3,0x19,0x11,0x1f},5,found));
+    assert(!music_records((uint8_t[]){0x35,9,0x19,0x11,0x0a},5,found) && !music_records(found,1,found));
+    // Turned down, or no answer at some point: the call stays.
+    h=(struct music_peer){.refuse_all=true};
+    c=music_client(BR_HEADSET_MUSIC_OPEN);
+    music_run(&c,&h);
+    assert(!c.failed && !h.opened && c.music.step==MUSIC_GIVEN_UP);
+    for(unsigned until=0;until<7;until++){
+        h=(struct music_peer){.until=until};
+        c=music_client(BR_HEADSET_MUSIC_OPEN);
+        music_run(&c,&h);
+        assert(!c.failed);
+    }
+    // Everything a headset may ask in one go, before the board can send: it looks for both services, opens both channels
+    // and asks for the state of the hands-free line. That last answer must fit, or the call ends.
+    c=music_client(BR_HEADSET_MUSIC_OPEN);
+    c.inbound=0x55;c.inbound_conf=c.inbound_req=true;c.rf.dlci=8;c.rf.ag.stage=AG_EVENTS;
+    to_board(&c,0x41,(uint8_t[]){6,0,1,0,13,0x35,3,0x19,1,0,2,0,0x35,3,9,0,4,0},18);
+    for(unsigned i=0;i<2;i++){
+        to_board_sig(&c,2,7+i,(uint8_t[]){i?23:25,0,0x57+i,0},4);
+        to_board_sig(&c,4,9+i,(uint8_t[]){MUSIC_CID+(i?MUSIC_REMOTE:0),0,0,0},4);
+        to_board_sig(&c,5,(i?MUSIC_REMOTE:0)+0x74,(uint8_t[]){MUSIC_CID+(i?MUSIC_REMOTE:0),0,0,0,0,0},6);
+    }
+    const uint8_t msc[]={1,0xef,9,0xe3,5,0x23,0x8d,0};
+    uint8_t line[8];
+    memcpy(line,msc,8);
+    unsigned sum=255;
+    for(unsigned i=0;i<2;i++){sum^=line[i];for(unsigned b=0;b<8;b++)sum=(sum>>1)^((sum&1)?0xe0:0);}
+    line[7]=255-sum;
+    to_board(&c,0x42,line,8);
+    assert(c.music.channel[MUSIC_CONTROL].theirs && c.music.channel[MUSIC_REMOTE].theirs);
+    // Damaged or hostile messages on its channels never end the call either.
+    h=(struct music_peer){.until=9};
+    c=music_client(BR_HEADSET_MUSIC_OPEN);
+    music_run(&c,&h);
+    unsigned rnd=1;
+    for(unsigned k=0;k<200000;k++){
+        uint8_t b[40];
+        for(unsigned i=0;i<sizeof b;i++){rnd=rnd*1664525u+1013904223u;b[i]=rnd>>24;}
+        const unsigned which=b[39]%4,n=2+b[38]%34;
+        if(which==3){
+            static const uint8_t codes[]={3,4,5,7};
+            b[0]=MUSIC_CID+b[0]%3;b[1]=0;b[2]=MUSIC_CID+b[2]%3;b[3]=0;
+            to_board_sig(&c,codes[b[37]&3],0x71+b[36]%6,b,n);
+        }else{
+            if(b[37]&1)b[0]&=0xf0;
+            if(which==MUSIC_REMOTE){b[1]=0x11;b[2]=0x0e;}
+            to_board(&c,MUSIC_CID+which,b,n);
+        }
+        assert(!c.failed && c.rf.step==RF_DATA && c.pending<=SDP_QUEUE);
+        if(b[35]&1){while(sdp_next(&c,&p)){}}
+        assert(sdp_poll(&c));
+        c.rf.ag.noted=0;
+    }
+    puts("Music connection: opened, looked at, refused, stalled, buttons and 200000 damaged messages passed");
+}
 static void sdp_trial(void){
     struct sdp_client c={0};
     struct lmp_packet p;
@@ -618,6 +789,7 @@ int main(void){
     test_br_auth();
     encrypted_packets();
     sdp_trial();
+    music_trial();
     rf_trial();
     sco_trial();
     sig_agreement();
