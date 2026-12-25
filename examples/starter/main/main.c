@@ -2,6 +2,7 @@
 // A headset that beeps and then repeats what you say. Replace sound() with your own sound.
 //
 // Press the button to pair the first headset, and later to start or end a call. Hold it for 2 s to pair another one.
+// If the search finds several, press for the next one and hold to pair it.
 #include "br_headset.h"
 #include "driver/gpio.h"
 #include "esp_event.h"
@@ -95,17 +96,32 @@ static bool saved(void){
     struct br_headset_device d;
     return br_headset_saved(&d,1)>0;
 }
-// Only one headset may be in pairing mode, so nobody else's is taken by mistake.
-static bool pair_found(void){
-    struct br_headset_device found[8];
+// A neighbour's speaker or TV may be found too. If there is more than one, you choose, so nobody else's is taken by mistake.
+static struct br_headset_device found[8];
+static unsigned choices,choice;
+static int64_t asked;                           // when the choice was last shown
+
+static bool pair_with(const struct br_headset_device *d){
+    choices=0;
+    ESP_LOGI(TAG,"Pairing with %s",d->name[0]?d->name:"the one without a name");
+    return br_headset_pair(d->address);
+}
+static void show_choice(void){
+    const struct br_headset_device *d=&found[choice];
+    ESP_LOGI(TAG,"%u of %u: %s, address ending in %04x. Hold the button for 2 seconds to pair it, or press for the next.",
+             choice+1,choices,d->name[0]?d->name:"(no name)",(unsigned)(d->address&0xffff));
+    asked=esp_timer_get_time();
+}
+static bool pair_found(void){                   // true if there was only one, and pairing began
     const unsigned n=br_headset_found(found,8);
-    for(unsigned i=0;i<n;i++)ESP_LOGI(TAG,"Found: %s",found[i].name[0]?found[i].name:"(no name)");
-    if(n!=1){
-        ESP_LOGW(TAG,"%s. Put your headset in pairing mode and hold the button for 2 seconds.",n?"More than one. Switch the others off":"No headset found");
-        return false;
+    if(n==1)return pair_with(&found[0]);
+    if(!n)ESP_LOGW(TAG,"No headset found. Put it in pairing mode and hold the button for 2 seconds.");
+    else{
+        choices=n;
+        choice=0;
+        show_choice();
     }
-    ESP_LOGI(TAG,"Pairing");
-    return br_headset_pair(found[0].address);
+    return false;
 }
 void app_main(void){
     esp_err_t nvs=nvs_flash_init();             // keeps the paired headsets
@@ -135,11 +151,11 @@ void app_main(void){
                 talked=true;
                 ESP_LOGI(TAG,"Talking, %u samples a second",s.rate);
             }
-            if(press==SHORT)br_headset_disconnect();
+            if(press==SHORT)br_headset_disconnect();    // a search too: it goes on with what was found
             continue;
         }
         if(doing==BR_HEADSET_SEARCHING){
-            doing=s.end!=BR_HEADSET_END_US && pair_found()?BR_HEADSET_PAIRING:BR_HEADSET_IDLE;
+            doing=s.end==BR_HEADSET_END_NONE && pair_found()?BR_HEADSET_PAIRING:BR_HEADSET_IDLE;
             continue;
         }
         if(doing==BR_HEADSET_PAIRING){
@@ -156,6 +172,18 @@ void app_main(void){
             when=esp_timer_get_time()+pause*1000000LL;
         }
         doing=BR_HEADSET_IDLE;
+        if(choices){
+            if(press==LONG){
+                if(pair_with(&found[choice]))doing=BR_HEADSET_PAIRING;
+            }else if(press==SHORT){
+                choice=(choice+1)%choices;
+                show_choice();
+            }else if(esp_timer_get_time()-asked>60*1000000LL){
+                choices=0;
+                ESP_LOGI(TAG,"Nothing chosen");
+            }
+            continue;
+        }
         if(press==LONG || (press==SHORT && !saved())){
             ESP_LOGI(TAG,"Searching for 30 seconds");
             if(br_headset_search(30))doing=BR_HEADSET_SEARCHING;
