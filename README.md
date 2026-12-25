@@ -26,6 +26,8 @@ which brought Bluetooth Classic to this chip, and on
 | Find, pair, reconnect | Search lists headsets by name. Up to four are saved. Links are encrypted. |
 | Voice | Both ways. The microphone stays live while the headset plays. |
 | Sound quality | 16 kHz wideband (mSBC) where the headset supports it, 8 kHz (CVSD) otherwise |
+| Buttons and taps | Your application learns what the headset sends: play, next, hang up, assistant, volume |
+| Kinds of session | A phone call, a voice assistant, or plain sound. This decides what the buttons send |
 | Wi-Fi | Stays connected during a call, at reduced speed |
 | Use in an application | A component with one header, tried in a voice assistant with a display and a wake word |
 
@@ -37,8 +39,10 @@ other headsets are very welcome.
 
 **Limits**
 
-- Headset calls (Hands-Free Profile) only. No stereo music (A2DP),
-  keyboards, controllers or other devices.
+- Sound travels over the call channel (Hands-Free Profile). A music
+  connection (A2DP) and remote control (AVRCP) can be open beside it, for
+  the buttons and a faster start, but carry no music. Speakers without a
+  microphone, keyboards and controllers do not work.
 - ESP32-S3 only. A call takes all of core 1 and a reserved 64 KiB of
   internal memory. See [what it costs](docs/component.md#what-it-costs).
 - Headsets whose controller supports Secure Connections are refused.
@@ -72,7 +76,7 @@ dependencies:
   br_headset:
     git: https://github.com/fourtytwo42/esp32s3-bluetooth-headset-host.git
     path: components/br_headset
-    version: v0.1.0
+    version: v0.2.0
 ```
 
 ```c
@@ -83,6 +87,7 @@ br_headset_play(reply, count);
 count = br_headset_record(speech, 160);
 ```
 
+[Buttons and taps](docs/buttons.md) shows how a tap can start your assistant.
 [Use it in your project](docs/component.md) lists the settings and the cost. [Connect it to your app](docs/your-app.md)
 shows how to join it to an app that already has sound, such as a voice assistant.
 

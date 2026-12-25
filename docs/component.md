@@ -22,6 +22,22 @@ br_headset_disconnect();
 The [starter](../examples/starter) is a complete application in one file, with pairing and a button.
 [Connect it to your app](your-app.md) covers sound, a lost headset and a busy application.
 
+## Buttons, and a faster start
+
+Three settings apply from the next call on. Without them everything is as in version 0.1.0, with two small changes: the
+board tells headsets that it has a voice assistant, and accepts their assistant button.
+
+| Setting | What it does |
+| --- | --- |
+| `br_headset_as()` | What the headset takes the sound for: a call, an assistant, or nothing in particular |
+| `br_headset_music()` | Opens a music connection and remote control too, as a phone does. No music is sent |
+| `br_headset_stay()` | Keeps the connection when the headset hangs up, and begins again at once |
+
+`br_headset_sign()` then returns what the headset sends. See [Buttons and taps](buttons.md).
+
+`br_headset_status.step_ms` tells how long each step of the last call took, and `br_headset_listen()` counts the
+headset's own attempts to call the board, which it cannot answer yet.
+
 ## Two sound qualities
 
 A headset that offers wideband speech (mSBC) and takes voice packets of double size gets a call at 16000 samples a second,
@@ -49,7 +65,7 @@ over 262 bytes are split. The old value returns when the call ends.
      br_headset:
        git: https://github.com/fourtytwo42/esp32s3-bluetooth-headset-host.git
        path: components/br_headset
-       version: v0.1.0
+       version: v0.2.0
    ```
 
    Or copy `components/br_headset`, `bt_br`, `esp_sdr` and `sdr_os` into your project.
@@ -117,6 +133,9 @@ Measured beside Wi-Fi with traffic, with a pretend headset unless noted.
 - Over 30 calls, up to 8 in a row without a restart. Free memory did not shrink from call to call.
 - Two calls in a row with a T10 passed the wearer's voice back live. 99.7% of the microphone frames arrived, and the wearer
   said it sounded good. Sound started after 10.9 and 7.5 s, 4.4 s of which the headset took to open its audio.
+- The T10 opened its sound 5.4 to 6.2 s after the hands-free part was ready, in six calls. With
+  `br_headset_music(BR_HEADSET_MUSIC_OPEN)` it took 1.6 to 1.9 s, in seven. When the board only asked what the headset has
+  (`BR_HEADSET_MUSIC_LOOK`), the sound never opened, in three tries.
 - Double packets, ordinary ones and the original SCO link all carried sound both ways.
 - A wrong key ended the attempt in 0.3 s. A headset that vanished was given up after 6 s.
 - After a restart of the access point on another channel, the component refuses to call until the board restarts.

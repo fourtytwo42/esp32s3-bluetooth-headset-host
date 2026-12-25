@@ -2,4 +2,4 @@ dependencies:
   br_headset:
     git: https://github.com/fourtytwo42/esp32s3-bluetooth-headset-host.git
     path: components/br_headset
-    version: v0.1.0
+    version: v0.2.0

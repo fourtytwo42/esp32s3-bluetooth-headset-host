@@ -69,7 +69,7 @@ Whether to call again depends on `end`:
 
 | `end` | Meaning | What to do |
 | --- | --- | --- |
-| `BR_HEADSET_END_PEER` | The wearer pressed the button | Nothing, until they ask |
+| `BR_HEADSET_END_PEER` | The wearer pressed the button. Not with [`br_headset_stay(true)`](buttons.md) | Nothing, until they ask |
 | `BR_HEADSET_END_GONE` | Switched off, or back in its case | Try again |
 | `BR_HEADSET_END_LOST`, `SILENT`, `REFUSED` | Out of range, or busy with a phone | Try again, with growing pauses |
 | `BR_HEADSET_END_WIFI` | Wi-Fi went away or moved to another channel | Wait for Wi-Fi. If it is back, restart the board |
