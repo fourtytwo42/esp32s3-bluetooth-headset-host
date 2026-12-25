@@ -947,7 +947,7 @@ confirm which slots the headset used or whether it decoded the payload.
   setting. This agrees with the proposal here. The lab has no working
   retransmission scheduler yet.
 * Following [Core Vol 2 Part B §8.6.2](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/Core-60/out/en/br-edr-controller/baseband-specification.html),
-  [the earlier probe](https://github.com/fourtytwo42/esp32s3-classic-headset/tree/21911ffa0fcdf10a5734376000abf76902bbfc2f)
+  [the earlier probe](https://github.com/fourtytwo42/esp32s3-bluetooth-headset-host/tree/21911ffa0fcdf10a5734376000abf76902bbfc2f)
   compared replies after POLL to receive-only windows at all
   three slot-pair positions. A peripheral can send
   HV3 in a reserved slot even when the central is silent. A quiet window

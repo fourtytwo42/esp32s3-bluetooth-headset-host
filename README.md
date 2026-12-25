@@ -1,40 +1,101 @@
-# ESP32-S3 Classic headset lab
+# Bluetooth headsets on the ESP32-S3
 
-A standalone ESP-IDF experiment that uses the ESP32-S3 radio as a software
-Bluetooth Classic **Basic Rate central**. The board initiates a connection
-to a headset and implements the audio gateway side of Hands-Free Profile.
-USB carries console commands and counters. No PC Bluetooth stack, phone,
-cloud service, or companion application is required.
+Use an ordinary Bluetooth headset, microphone included, with an ESP32-S3.
+Espressif supports only Bluetooth LE on this chip, and most headsets need
+Bluetooth Classic for calls. This project runs the Classic side in software
+on the chip's own radio. The board acts as the host, like a phone: it finds
+the headset, pairs with it and opens a two-way voice call, while Wi-Fi stays
+connected. No extra hardware, phone or PC is needed.
 
-**Status.** Two-way voice packets flow between the board and one test
-headset, with Wi-Fi off and, in twenty calls so far, with Wi-Fi connected. The
-listener heard all five test tones **without static in one early call and with
-static in others**. Static follows the quality of the radio link, and the lab
-now drops bad channels before and during a call. Steady tones had a dip in
-two calls, which is unexplained. **In one call the listener understood
-a short spoken clip and repeated its four random digits correctly, with some
-static.** A [bench peer](docs/bench.md#a-bench-peer-that-counts-wrong-bits)
-shows that weak signal alone causes such static, and that the audio arrives clean at the top power step with Wi-Fi busy.
-Headset calls now start at that step. The first such call still had static. The next had none, with far fewer bursts from other 2.4 GHz transmitters. The lab now looks for quiet channels before the audio starts. The first headset call with that sounded good to the listener, with interference present. A channel filter for incoming voice brought 97% of the microphone frames from a bench peer with Wi-Fi traffic, up from 85 to 87%. In the first headset call with it, 82% arrived, against 53% in the call before. Two echo tests brought the wearer's voice back with heavy static. The receive filter was at its widest. The third used the narrowest and had much less static, with a bit of reverb. The fourth, with the intact part of damaged frames kept, sounded a lot better, with some static and a slight reverb left. The echo test also clipped loud speech. It now turns it down instead, and in the fifth the reverb was gone, with some static left. The receive gain now follows the level of the headset. The sixth, with that, had a cleaner signal and still popped. Playing one recording twice showed that these pops arise on the way to the headset, where HV3 cannot repeat a lost frame. Nobody has judged the microphone direction yet. This is a radio development project for a dedicated bench board.
+As far as we know, it is the first open project to make calls through
+ordinary Bluetooth headsets from an ESP32-S3, with pairing, encryption and
+Wi-Fi running. If you know of an earlier one, please open an issue. It
+stands on [yu1745/esp32s3-classic-bt](https://github.com/yu1745/esp32s3-classic-bt),
+which brought Bluetooth Classic to this chip, and on
+[NoModem](https://github.com/jonathanmuller/NoModem).
 
-| Layer | Bench observation |
+> **Experimental.** It drives the radio through undocumented hardware
+> interfaces. It is not qualified by the Bluetooth SIG or certified for radio
+> compliance. Use your own equipment where you are allowed to transmit. Keep
+> the headset off your ears while testing tones.
+
+## What works
+
+| | |
 | --- | --- |
-| Inquiry, paging and link setup | Discovered and connected to a T10 by name and class |
-| Pairing and reconnect | Secure Simple Pairing, mutual authentication and encrypted reconnect worked. The headset sometimes lost its bond after powering off. |
-| SDP and RFCOMM | Discovered the HFP channel dynamically and exchanged AT commands |
-| SCO voice (HV3) | 4,417 of 5,601 incoming packets (79%) over 21 s, starting about 6 s after setup. Tones audible with crackle. |
-| eSCO (EV3) | Works both ways with the bench peer, repeating lost outgoing frames, also beside Wi-Fi. One headset call had echo both ways. That headset allows only a two-slot window, which leaves no time for repeats. |
-| Wi-Fi sharing | Station stayed connected through a 28 s headset link. Voice reception was about 92% at first and fell when the signal weakened. Without a headset, bulk transfers fell to about 0.4 to 0.5 Mbit/s. |
-| Codec and payload tests | CVSD and encrypted voice frames pass synthetic loopback |
+| Find, pair, reconnect | Search lists headsets by name. Up to four are saved. Links are encrypted. |
+| Voice | Both ways. The microphone stays live while the headset plays. |
+| Sound quality | 16 kHz wideband (mSBC) where the headset supports it, 8 kHz (CVSD) otherwise |
+| Wi-Fi | Stays connected during a call, at reduced speed |
+| Use in an application | A component with one header, tried in a voice assistant with a display and a wake word |
 
-These observations came from the development hardware. The generic port
-removes board-specific power control and uses its own partition table.
-See [bench notes](docs/bench.md) for measurements and open questions.
-[Pretend headsets](docs/pretend-headsets.md) let a spare adapter stand in for many kinds of device.
-The [engineering handover](docs/agent-handoff.md) describes the next tests
-and the plan for hands-free and playback-only devices. To use the radio
-sharing in another project, start with [Wi-Fi and Bluetooth](docs/wifi-sharing.md). To add
-headset calls to an application, see [Use it in your project](docs/component.md).
+Tried with **two real headsets**: a T10, and one pair of true wireless
+earbuds. A PC adapter also stood in for
+[many other kinds](docs/pretend-headsets.md). In two calls with the T10
+beside Wi-Fi traffic, 99.7% of the microphone frames arrived. Reports about
+other headsets are very welcome.
+
+**Limits**
+
+- Headset calls (Hands-Free Profile) only. No stereo music (A2DP),
+  keyboards, controllers or other devices.
+- ESP32-S3 only. A call takes all of core 1 and a reserved 64 KiB of
+  internal memory. See [what it costs](docs/component.md#what-it-costs).
+- Headsets whose controller supports Secure Connections are refused.
+- Connecting takes from a few seconds to 40 seconds.
+- Weak signal and other 2.4 GHz traffic cause pops.
+
+## Try it
+
+You need a dual-core ESP32-S3 board with at least 4 MB of flash and native
+USB Serial/JTAG, ESP-IDF release/v6.1, and a headset. **Flashing replaces the
+bootloader, partition table and application of the board.** Use a spare one
+and back it up first. Substitute your serial port below.
+
+1. Flash the lab and save your Wi-Fi network. It is stored unencrypted on the
+   board and shown as you type. Names and passwords with spaces don't work.
+
+   ```sh
+   idf.py -p /dev/ttyACM0 flash monitor
+   ```
+
+   ```text
+   wifiset SSID PASSWORD
+   ```
+
+2. Flash the example application.
+
+   ```sh
+   idf.py -B build-example -D SDKCONFIG=build-example/sdkconfig \
+     -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.example" \
+     -p /dev/ttyACM0 flash monitor
+   ```
+
+3. Put the headset in pairing mode, then type these one at a time. Wait for
+   each to finish. `status` shows `state=idle` when it has.
+
+   ```text
+   wifi
+   search 30
+   found
+   pair 0
+   beep
+   connect
+   ```
+
+   `found` lists the headsets by number: use yours in place of 0. After
+   `connect` you should hear quiet beeps. `echo` instead of `beep` plays the
+   microphone back, and `disconnect` ends the call.
+
+To add it to your own firmware, follow [Use it in your project](docs/component.md).
+
+## More to read
+
+- [Use it in your project](docs/component.md): the interface, the steps and the cost.
+- [Wi-Fi and Bluetooth](docs/wifi-sharing.md): how the two share one radio.
+- [Bench notes](docs/bench.md): every measurement, including what failed.
+- [Pretend headsets](docs/pretend-headsets.md): a spare adapter imitates many kinds of device.
+- [Engineering handover](docs/agent-handoff.md): open questions and next tests.
 
 ## Build and test
 
@@ -69,7 +130,9 @@ skipped TinyCrypt-dependent suite. Building alone never starts the radio.
 The first configure creates an installation-specific key in
 `.local/private_wrap.h`. Keep that file and all binaries private.
 
-## Try a bench session
+## Lab console
+
+The lab build tests one step at a time and prints what the radio did.
 
 This example uses experimental PHY access. Use owned equipment in an
 appropriate RF test environment. Check the [partition layout](partitions.csv)
