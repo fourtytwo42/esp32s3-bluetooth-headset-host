@@ -19,13 +19,8 @@ if (s.state == BR_HEADSET_TALKING) {
 br_headset_disconnect();
 ```
 
-[example.c](../main/example.c) is a complete application. It replaces the lab's console trials when
-`CONFIG_BR_HEADSET_LAB` is off:
-
-```sh
-idf.py -B build-example -D SDKCONFIG=build-example/sdkconfig \
-  -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.example" build
-```
+The [starter](../examples/starter) is a complete application in one file, with pairing and a button.
+[Connect it to your app](your-app.md) covers sound, a lost headset and a busy application.
 
 ## Two sound qualities
 
@@ -47,9 +42,20 @@ over 262 bytes are split. The old value returns when the call ends.
 
 ## Steps
 
-1. Copy `components/br_headset`, `bt_br`, `esp_sdr` and `sdr_os`. `lab_wifi` is only for the lab.
-2. Take over the options of `sdkconfig.defaults` for the clock, the PHY and the task cores. The 64 KiB at
-   `0x3fcd0000` have to stay free. A linker check fails if they are not.
+1. Add this to `main/idf_component.yml`. The build then downloads the component and the three it needs.
+
+   ```yaml
+   dependencies:
+     br_headset:
+       git: https://github.com/fourtytwo42/esp32s3-bluetooth-headset-host.git
+       path: components/br_headset
+       version: v0.1.0
+   ```
+
+   Or copy `components/br_headset`, `bt_br`, `esp_sdr` and `sdr_os` into your project.
+2. Take over the settings in the starter's [sdkconfig.defaults](../examples/starter/sdkconfig.defaults). The build stops
+   and names the lines if a required one is missing. The 64 KiB at `0x3fcd0000` have to stay free. A linker check fails if
+   they are not.
 3. Keep everything of yours on core 0. A task of the component holds core 1 without a pause from
    `br_headset_connect()` until the call is over.
    This includes tasks that use floating point: they stay on the core where they first did so.
@@ -61,7 +67,8 @@ over 262 bytes are split. The old value returns when the call ends.
    Search for 30 seconds: 15 missed our test headset in 2 of 5 searches. Some headsets send no name, and speakers
    without a microphone are listed too. Always let the owner choose, never pair by name alone.
    The key is sealed with `.local/private_wrap.h` of the project that paired. An application needs the same file, and sets
-   its folder with `BR_HEADSET_KEY_DIR` in CMake.
+   its folder with `BR_HEADSET_KEY_DIR` in CMake. The build makes the file. Never commit or share it, or the binaries.
+6. Mind the license. AGPL-3.0 asks you to offer the source of your firmware to whoever gets it, or uses it over a network.
 
 ## What it costs
 

@@ -65,7 +65,7 @@ version. This lab has experimental HFP control. A2DP is future work.
 | Area | Entry points |
 | --- | --- |
 | Console, discovery and live radio loop | `components/br_headset/src/headset_call.c` functions `connect_trial`, `cadence`. Trials and `probe` in `components/br_headset/lab/lab_trials.h` |
-| Interface for applications | `components/br_headset/include/br_headset.h`, `main/example.c` |
+| Interface for applications | `components/br_headset/include/br_headset.h`, `examples/starter` |
 | Paging, clock, link control | `components/br_headset/src/central.c`, `components/br_headset/src/link_setup.h` |
 | RF timing, GFSK, header and payload coding | `components/esp_sdr/`, `components/bt_br/`, `components/br_headset/src/scheduled_rx.h` |
 | Authentication, bond persistence and encrypted ACL | `components/br_headset/src/ssp.c`, `components/br_headset/src/auth_link.h`, `components/br_headset/src/bond_store.c`, `components/br_headset/src/secure_acl.h` |

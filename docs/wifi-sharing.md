@@ -33,9 +33,7 @@ The access point does not know the board is away and relies on its retries.
 
 ## Add it to your project
 
-1. Copy `components/esp_sdr`, `components/bt_br`, `components/sdr_os` and
-   `third_party/esp-sdr`. Keep `third_party` beside `components`, or change
-   the path in the component's `CMakeLists.txt`.
+1. Copy `components/esp_sdr`, `components/bt_br` and `components/sdr_os`.
 2. Take the settings in [sdkconfig.defaults](../sdkconfig.defaults). The
    240 MHz clock, the certification-test PHY library, PLL tracking off, and
    Wi-Fi and lwIP on core 0 matter most.

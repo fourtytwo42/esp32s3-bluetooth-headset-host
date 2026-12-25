@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 set -euo pipefail
 cd "$(dirname "$0")"
+bash tests/versions.sh
 work="$(mktemp -d)"
 trap 'rm -f "$work"/{voice,central,hfp,security,sdkconfig.h,private_wrap.h,soc/soc_caps.h}; rmdir "$work/soc" "$work"' EXIT
 mkdir "$work/soc"

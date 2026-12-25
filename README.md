@@ -47,51 +47,44 @@ other headsets are very welcome.
 
 ## Try it
 
-You need a dual-core ESP32-S3 board with at least 4 MB of flash and native
-USB Serial/JTAG, ESP-IDF release/v6.1, and a headset. **Flashing replaces the
-bootloader, partition table and application of the board.** Use a spare one
-and back it up first. Substitute your serial port below.
+You need a dual-core ESP32-S3 board with at least 4 MB of flash, ESP-IDF
+release/v6.1, and a headset. **Flashing replaces the bootloader, partition
+table and application of the board.** Use a spare one, or back it up first.
 
-1. Flash the lab and save your Wi-Fi network. It is stored unencrypted on the
-   board and shown as you type. Names and passwords with spaces don't work.
+```sh
+cd examples/starter
+idf.py menuconfig      # Headset starter: your Wi-Fi network, and the button if it isn't BOOT
+idf.py -p PORT flash monitor
+```
 
-   ```sh
-   idf.py -p /dev/ttyACM0 flash monitor
-   ```
+Put the headset in pairing mode and press the board's button. It pairs, beeps, and then plays your own voice back. The
+[starter's page](examples/starter/README.md) has the details and what to do if it doesn't work.
 
-   ```text
-   wifiset SSID PASSWORD
-   ```
+## Use it in your project
 
-2. Flash the example application.
+Add this to `main/idf_component.yml`:
 
-   ```sh
-   idf.py -B build-example -D SDKCONFIG=build-example/sdkconfig \
-     -D "SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.example" \
-     -p /dev/ttyACM0 flash monitor
-   ```
+```yaml
+dependencies:
+  br_headset:
+    git: https://github.com/fourtytwo42/esp32s3-bluetooth-headset-host.git
+    path: components/br_headset
+    version: v0.1.0
+```
 
-3. Put the headset in pairing mode, then type these one at a time. Wait for
-   each to finish. `status` shows `state=idle` when it has.
+```c
+br_headset_start();
+br_headset_connect();                       // the saved headset
+// once br_headset_status() says BR_HEADSET_TALKING:
+br_headset_play(reply, count);
+count = br_headset_record(speech, 160);
+```
 
-   ```text
-   wifi
-   search 30
-   found
-   pair 0
-   beep
-   connect
-   ```
-
-   `found` lists the headsets by number: use yours in place of 0. After
-   `connect` you should hear quiet beeps. `echo` instead of `beep` plays the
-   microphone back, and `disconnect` ends the call.
-
-To add it to your own firmware, follow [Use it in your project](docs/component.md).
+[Use it in your project](docs/component.md) lists the settings and the cost. [Connect it to your app](docs/your-app.md)
+shows how to join it to an app that already has sound, such as a voice assistant.
 
 ## More to read
 
-- [Use it in your project](docs/component.md): the interface, the steps and the cost.
 - [Wi-Fi and Bluetooth](docs/wifi-sharing.md): how the two share one radio.
 - [Bench notes](docs/bench.md): every measurement, including what failed.
 - [Pretend headsets](docs/pretend-headsets.md): a spare adapter imitates many kinds of device.
@@ -243,7 +236,7 @@ prevents a rebuild from reading the previous record.
 
 ## Source map
 
-- [Application interface](components/br_headset/include/br_headset.h) and an [example](main/example.c) that uses it.
+- [Application interface](components/br_headset/include/br_headset.h) and a [starter](examples/starter) that uses it.
 - [Scheduler](components/br_headset/src/headset_call.c) coordinates timed radio exchanges. [Trials](components/br_headset/lab/lab_trials.h) are the console commands.
 - [Baseband](components/bt_br) and [SDR](components/esp_sdr) handle packet and radio operations.
 - [Link setup](components/br_headset/src/link_setup.h), [pairing](components/br_headset/src/ssp.c) and [bond storage](components/br_headset/src/bond_store.c) manage session state.

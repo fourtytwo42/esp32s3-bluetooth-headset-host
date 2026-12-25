@@ -68,7 +68,10 @@ enum { voice=1,calltest=1,scotest=1,long_trial=1,talk_trial=1 };
 static bool resume=true,persist;            // a call with the saved headset, or pairing with a new one
 // The switches below keep the value they start with.
 #endif
+#ifdef CONFIG_BR_HEADSET_LAB
 static bool refresh;
+static uint64_t wanted_peer;    // the address a search looks for
+#endif
 static bool air;            // bench peer with a known bit pattern. Its key is never stored.
 static int air_fixed;       // one transmit step for the whole run, or 0 to alternate
 #include "rx_gain.h"
@@ -86,7 +89,6 @@ static bool select_sco_power(void){
 }
 static struct bt_fhs audio;
 static uint64_t observed;
-static uint64_t wanted_peer;    // the address a search looks for
 static bool linked;             // the last page reached a connection
 // The peer's clock against the access point's, from an earlier call.
 static bool clock_recalled,clock_heard;
