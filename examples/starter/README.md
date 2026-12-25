@@ -2,6 +2,9 @@
 
 The headset beeps, then repeats what you say. All of the code is in [main.c](main/main.c).
 
+**Not yet tried on a board.** This example compiles, here and as a separate project. The headset component has made calls
+on real hardware, but in another application. If you try the starter, please open an issue and say how it went.
+
 You need a dual-core ESP32-S3 board with at least 4 MB of flash, ESP-IDF release/v6.1 and a Bluetooth headset with a
 microphone. **Flashing replaces the bootloader, partition table and application of the board.** Use a spare one, or back
 it up first.
