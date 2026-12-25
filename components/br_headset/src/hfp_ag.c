@@ -53,9 +53,26 @@ const char *ag_choose(struct hfp_ag *a,bool wideband){
     a->selecting=true;a->selected=false;
     return a->codec==2?"\r\n+BCS: 2\r\n":"\r\n+BCS: 1\r\n";
 }
+// What the headset asks for once it is ready. Never a dialled number, and of an unknown command only its name.
+static void note(struct hfp_ag *a){
+    const char *s=a->line;
+    struct br_headset_sign n={.kind=BR_HEADSET_SIGN_OTHER};
+    if(a->stage!=AG_READY || a->noted>=AG_NOTES || s[0]!='A' || s[1]!='T' || !s[2] ||
+       !strncmp(s,"AT+BCS=",7) || !strncmp(s,"AT+CMER=",8))return;
+    if(!strcmp(s,"AT+CHUP"))n.kind=BR_HEADSET_SIGN_HANGUP;
+    else if(!strcmp(s,"ATA"))n.kind=BR_HEADSET_SIGN_ANSWER;
+    else if(!strcmp(s,"AT+BLDN") || !strncmp(s,"ATD",3))n.kind=BR_HEADSET_SIGN_REDIAL;
+    else if(!strncmp(s,"AT+CKPD=",8))n.kind=BR_HEADSET_SIGN_BUTTON;
+    else if(!strncmp(s,"AT+BVRA=",8) && decimal(s+8,2,&n.value))n.kind=BR_HEADSET_SIGN_ASSISTANT;
+    else if(!strncmp(s,"AT+VGS=",7) && decimal(s+7,15,&n.value))n.kind=BR_HEADSET_SIGN_SPEAKER;
+    else if(!strncmp(s,"AT+VGM=",7) && decimal(s+7,15,&n.value))n.kind=BR_HEADSET_SIGN_MIC;
+    else for(unsigned i=0;i<sizeof n.name-1 && (s[2+i]=='+' || (s[2+i]>='A' && s[2+i]<='Z'));i++)n.name[i]=s[2+i];
+    a->notes[a->noted++]=n;
+}
 static const char *command(struct hfp_ag *a){
     const char *s=a->line;
     unsigned v;
+    note(a);
     // Only count known command classes after codec confirmation. No arguments or AT text in logs.
     if(a->selected){
         a->requests|=!strncmp(s,"AT+VGS=",7)?1:!strncmp(s,"AT+VGM=",7)?2:
@@ -69,8 +86,9 @@ static const char *command(struct hfp_ag *a){
         a->negotiate=(a->assistant || a->local_call) && (v&128);
         a->cvsd=a->selecting=a->selected=false;
         a->stage=AG_INDICATORS;
-        if(a->negotiate)return a->assistant?"\r\n+BRSF: 516\r\n" OK:"\r\n+BRSF: 512\r\n" OK;
-        return a->assistant?"\r\n+BRSF: 4\r\n" OK:"\r\n+BRSF: 0\r\n" OK;
+        // 4: a voice assistant, or many headsets would not send its button. 512: codec negotiation.
+        if(a->negotiate)return "\r\n+BRSF: 516\r\n" OK;
+        return a->assistant || a->local_call?"\r\n+BRSF: 4\r\n" OK:"\r\n+BRSF: 0\r\n" OK;
     }
     if(a->stage<AG_INDICATORS)return ERROR;
     if(a->negotiate && !strncmp(s,"AT+BAC=",7)){
@@ -130,8 +148,9 @@ static const char *command(struct hfp_ag *a){
     if(!strncmp(s,"AT+VGM=",7) && decimal(s+7,15,&v)){
         a->mic=v;return OK;
     }
+    if(!strcmp(s,"AT+BVRA=0") || !strcmp(s,"AT+BVRA=1"))return a->assistant || a->local_call?OK:ERROR;
     if(a->local_call && a->call_step){
-        if(!strcmp(s,"AT+CHUP")){a->hangup=true;return OK;}
+        if(!strcmp(s,"AT+CHUP")){a->hangup=!a->stay;return OK;}
         if(!strcmp(s,"AT+CLCC")){
             if(a->call_step==1)return "\r\n+CLCC: 1,0,2,0,0\r\n" OK;
             if(a->call_step==2)return "\r\n+CLCC: 1,0,3,0,0\r\n" OK;

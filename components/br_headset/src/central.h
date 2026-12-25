@@ -62,6 +62,10 @@ static inline bool br_page_rest(uint32_t elapsed,unsigned on,unsigned period,uns
 }
 // Some headsets listen only every 5.12 s, so 20 s hold three or four windows. They get the most of the radio. In a longer
 // search Wi-Fi has half of it after that, in turns of about 22 ms. Stop the search for a conversation.
+// Waiting for a call. The headset sends an ID on 16 of 32 channels in turn, on each every 10 ms, and changes to the other 16
+// every 1.28 s or later. The board listens for 22 ms on one channel, then on one of the other half.
+enum { BR_CALL_SLACK=144, BR_CALL_SAMPLES=(68+BR_CALL_SLACK+2)*16 };
+static inline unsigned br_call_step(unsigned turn){return (turn&1)<<4|(turn>>1&15);}
 enum { BR_PAGE_KEEN=20*3200, BR_PAGE_ON=72, BR_PAGE_PERIOD=136, BR_PAGE_MOVE=108 };
 static inline bool br_page_gentle(uint32_t elapsed,uint32_t aimed_at){
     return elapsed-aimed_at<BR_PAGE_KEEN?br_page_pause(elapsed):br_page_rest(elapsed,BR_PAGE_ON,BR_PAGE_PERIOD,BR_PAGE_MOVE);

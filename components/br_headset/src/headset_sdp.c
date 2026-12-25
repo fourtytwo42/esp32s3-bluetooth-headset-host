@@ -86,7 +86,7 @@ static bool control(struct sdp_client *c,unsigned code,unsigned id,const uint8_t
     switch(code){
     case 2:
         if(n!=4)return false;
-        if(c->incoming<3)c->peer_psm[c->incoming++]=le(p);
+        if(c->incoming<sizeof c->peer_psm/sizeof *c->peer_psm)c->peer_psm[c->incoming++]=le(p);
         if(le(p)==1 && !c->inbound && le(p+2)>=0x40 && le(p+2)!=c->cid){
             c->inbound=le(p+2);c->inbound_stage=1;
             c->inbound_conf=false;c->inbound_req=false;

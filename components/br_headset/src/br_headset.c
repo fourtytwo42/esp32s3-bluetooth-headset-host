@@ -3,6 +3,7 @@
 #include "headset_call.h"
 #include "bond_store.h"
 #include "esp_netif.h"
+#include "esp_timer.h"
 #include "esp_wifi.h"
 #include "sdr_os.h"
 #include <string.h>
@@ -52,6 +53,9 @@ static bool begin(enum live_job job,uint64_t address,unsigned seconds,unsigned m
     if(!idle())return false;
     live.job=job;live.address=address;
     live.missed=live.lost=live.sent=live.confirmed=live.due=live.heard=live.codecs=0;
+    memset(live.step_ms,0,sizeof live.step_ms);
+    live.calls=live.call_first=live.call_last=0;
+    live.began=esp_timer_get_time();
     live_rate(&live,8000);
     live.patience=seconds<1?1:seconds>most?most:seconds;
     atomic_store(&live.stop,false);
@@ -62,6 +66,9 @@ static bool begin(enum live_job job,uint64_t address,unsigned seconds,unsigned m
 }
 bool br_headset_connect_within(unsigned seconds){return begin(LIVE_CALL,0,seconds,40);}
 bool br_headset_search(unsigned seconds){return begin(LIVE_SEARCH,0,seconds,60);}
+bool br_headset_listen(unsigned seconds){return begin(LIVE_LISTEN,0,seconds,60);}
+bool br_headset_sign(struct br_headset_sign *out){return live_sign_get(&live,out);}
+void br_headset_stay(bool on){live.stay=on;}
 bool br_headset_pair(uint64_t address){return begin(LIVE_PAIR,address,1,1);}
 unsigned br_headset_found(struct br_headset_device *out,unsigned most){return idle()?headset_found(out,most):0;}
 unsigned br_headset_saved(struct br_headset_device *out,unsigned most){return atomic_load(&busy)?0:bond_list(out,most);}
@@ -79,5 +86,7 @@ void br_headset_status(struct br_headset_status *out){
         .state=!radio?BR_HEADSET_OFF:!on?BR_HEADSET_IDLE:live.job==LIVE_SEARCH?BR_HEADSET_SEARCHING:live.job==LIVE_PAIR?BR_HEADSET_PAIRING:
             atomic_load(&live.talking)?BR_HEADSET_TALKING:BR_HEADSET_CONNECTING,
         .end=on?BR_HEADSET_END_NONE:live.end,.sent=live.sent,.confirmed=live.confirmed,.due=live.due,.heard=live.heard,
-        .play_missed=live.missed,.record_lost=live.lost,.codecs=live.codecs,.rate=live.rate};
+        .play_missed=live.missed,.record_lost=live.lost,.codecs=live.codecs,.rate=live.rate,
+        .calls=live.calls,.call_first=live.call_first,.call_last=live.call_last};
+    memcpy(out->step_ms,live.step_ms,sizeof out->step_ms);
 }

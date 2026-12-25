@@ -103,6 +103,8 @@ static bool sweep_only;         // page without using the clock a search found
 static bool paged;
 static void connect_trial(void);
 static bool stopped(void){return live && atomic_load(&live->stop);}
+static unsigned live_ms(void){return (unsigned)((esp_timer_get_time()-live->began)/1000);}
+static void reach(enum br_headset_step step){if(live && !live->step_ms[step])live_reach(live,step,live_ms());}
 static uint64_t addr48(const struct bt_fhs *f){
     return ((uint64_t)f->nap<<32)|((uint64_t)f->uap<<24)|f->lap;
 }
@@ -541,6 +543,8 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     lm.extended_voice=stats_sco.ev=can_voice && ev;
     sd.assistant=can_voice && !calltest;
     sd.local_call=can_voice && calltest;
+    sd.stay=live && live->stay;
+    unsigned asked=0;           // services the headset wanted
     unsigned call_events=0;
     unsigned call_ready=0,previous_gain=0,volume_step=0;
     unsigned ctrl_n[4]={0},ctrl_ok[4]={0};
@@ -728,6 +732,13 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
             live->sent=stats_sco.sent;live->confirmed=(esco_acked+wide_log.again_acked)*(wide?2:1);
             live->due=stats_sco.received?stats_sco.sent-stats_sco.first_rx+1:0;live->heard=stats_sco.received;
             atomic_store(&live->talking,stats_sco.received && !lm.removing);
+            if(sec->phase==ENC_VERIFIED)reach(BR_HEADSET_STEP_SECURE);
+            if(sd.rf.ag.stage==AG_READY)reach(BR_HEADSET_STEP_READY);
+            if(stats_sco.received)reach(BR_HEADSET_STEP_SOUND);
+            for(unsigned i=0;i<sd.rf.ag.noted;i++)live_sign_put(live,&sd.rf.ag.notes[i]);
+            sd.rf.ag.noted=0;
+            for(;asked<sd.incoming;asked++)if(sd.peer_psm[asked]!=1)
+                live_sign_put(live,&(struct br_headset_sign){.kind=BR_HEADSET_SIGN_CHANNEL,.value=sd.peer_psm[asked]});
             if(stopped() && !lm.sco_active)done=true;
         }
         if(lm.voice_refused!=voice_refused){
@@ -1890,7 +1901,7 @@ static void connect_trial(void) {
             if(ok && h.type==BT_TYPE_NULL){response.length=126;nulls++;}
         }
         if(br_finish(&c,true,good?&response:NULL)){
-            if(page){first++;page_answer=response.tick-2-half;page_x=(c.frozen-1)&31;}
+            if(page){reach(BR_HEADSET_STEP_FOUND);first++;page_answer=response.tick-2-half;page_x=(c.frozen-1)&31;}
             else if(state==BR_FHS)second++;
             else replies++;
         }
@@ -1902,6 +1913,7 @@ static void connect_trial(void) {
         if(replies>=2 && c.state==BR_PAGE)break;
     }
     linked=c.response_ok || page_map;
+    if(c.response_ok)reach(BR_HEADSET_STEP_LINKED);
     for(unsigned i=0;i<answer_n;i++)
         P("RAW ANSWER ms=%u phase=%u channel=%u %s=%u k=%u\n",(unsigned)(answers[i].tick*5/16),
           (unsigned)((c.offset+c.start+answers[i].tick)%4096*5/16),answers[i].channel,page_map?"level":"fhs",answers[i].level,
@@ -1953,6 +1965,32 @@ static bool eir_name(uint64_t when,uint8_t seed,char *name,size_t cap) {
 #else
 #include "headset_find.h"
 bool headset_call_reserve(void){return sound_make();}
+// Only listens, and shares the radio with Wi-Fi half and half.
+static int listen_for_call(struct live_audio *l){
+    enum { ON_US=22000, OFF_US=22000, QUIET_MS=3000 };
+    static const uint8_t gains[]={30,20,40};
+    uint8_t mac[6],mine[68],bits[68];
+    if(esp_read_mac(mac,ESP_MAC_BT)!=ESP_OK)return -1;
+    const uint32_t lap=(mac[3]<<16)|(mac[4]<<8)|mac[5],addr=((mac[2]&15u)<<24)|lap;
+    bt_id_packet(lap,mine);
+    for(unsigned turn=0;!stopped() && live_ms()<l->patience*1000 && !live_calls_over(l,live_ms(),QUIET_MS);turn++){
+        esp_sdr_share_take();
+        sdr_busy_wait_us(ESP_SDR_SHARE_GUARD_US);
+        if(esp_sdr_rx_set_gain(gains[turn/2%3]) || esp_sdr_set_freq(2402+bt_hop_page_scan(addr,br_call_step(turn)<<12)))return -2;
+        const uint64_t until=sdr_cycles64()+ON_US*240;
+        while(sdr_cycles64()<until){
+            struct esp_sdr_rx_burst b;
+            uint64_t armed=0;
+            if(esp_sdr_rx_capture_at(ESP_SDR_RATE_16MSPS,BR_CALL_SAMPLES,&b,sdr_cycles64()+40*240,650,&armed))return -3;
+            if(br_channel_rx(b.words,b.count,BR_CALL_SLACK,mine,68,bits,sizeof bits,NULL,&rx_iq))live_called(l,live_ms());
+        }
+        if(esp_sdr_share_active()){
+            esp_sdr_share_give();
+            sdr_busy_wait_us(OFF_US);
+        }
+    }
+    return 0;
+}
 // One attempt, and the whole call if the headset answers. Or a search, or pairing. Runs on the radio's own core, and
 // returns when it is over.
 int headset_call(struct live_audio *l){
@@ -1960,7 +1998,7 @@ int headset_call(struct live_audio *l){
     static bool started;
     const uint32_t mhz=wifi_air_mhz();
     if(started && mhz!=home)return BR_HEADSET_END_WIFI;
-    const bool pair=l->job==LIVE_PAIR,search=l->job==LIVE_SEARCH;
+    const bool pair=l->job==LIVE_PAIR,search=l->job==LIVE_SEARCH,listen=l->job==LIVE_LISTEN;
     struct found *new=pair?found_get(l->address):NULL;
     if(pair && !new)return BR_HEADSET_END_UNKNOWN;
     if(!sound_make() || (pair?pairing_fresh():pairing_resume()))return BR_HEADSET_END_RADIO;
@@ -1981,7 +2019,7 @@ int headset_call(struct live_audio *l){
     memset(&fast,0,sizeof fast);
     esco_trial=true;
     persist=pair;resume=!pair;
-    wide_trial=!pair && !search && !bt_tx_edr_init(WIDE_TABLE,BT_TX_EDR_WORDS);        // the last call wiped it
+    wide_trial=!pair && !search && !listen && !bt_tx_edr_init(WIDE_TABLE,BT_TX_EDR_WORDS);        // the last call wiped it
     if(wide_trial)edr_init(&wide_filter);
     audio=(struct bt_fhs){.nap=peer>>32,.uap=peer>>24,.lap=peer&0xffffff,.sr=1};
     paged=true;
@@ -1991,7 +2029,8 @@ int headset_call(struct live_audio *l){
     else if(search){
         found_n=0;
         l->end=find(0,l->patience)?BR_HEADSET_END_RADIO:BR_HEADSET_END_NONE;
-    }else if(pair)find_and_pair(l);
+    }else if(listen){if(listen_for_call(l))l->end=BR_HEADSET_END_RADIO;}
+    else if(pair)find_and_pair(l);
     else connect_trial();
     persist=false;resume=true;
     ESP_LOGI("br_headset","%u lines of code were kept in the cache",code_lock_end());

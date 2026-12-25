@@ -3,7 +3,9 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
+#include "br_headset.h"
 enum ag_stage { AG_LOCKED,AG_FEATURES,AG_INDICATORS,AG_STATUS,AG_EVENTS,AG_READY };
+enum { AG_NOTES=8 };
 struct hfp_ag {
     enum ag_stage stage;
     bool events,discard,assistant;
@@ -16,6 +18,9 @@ struct hfp_ag {
     uint16_t codecs;            // what the headset offers: bit 0 for codec 1 (CVSD), bit 1 for codec 2 (mSBC)
     uint8_t speaker,mic,used;
     char line[96];
+    bool stay;                  // note a hang-up, but do not act on it
+    uint8_t noted;              // for the caller to take, and set to 0
+    struct br_headset_sign notes[AG_NOTES];
 };
 // Revoke before processing any more bytes on security loss or disconnect.
 void ag_close(struct hfp_ag *ag);

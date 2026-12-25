@@ -11,7 +11,7 @@ struct sdp_client {
     uint8_t llid[12],rx[676];
     unsigned frames;
     unsigned wait,features,attempt;
-    uint16_t peer_psm[3];
+    uint16_t peer_psm[6];
     unsigned incoming;
     uint16_t inbound;
     uint8_t inbound_stage,search_type,searches;
@@ -19,7 +19,7 @@ struct sdp_client {
     uint16_t rf_cid;
     bool rf_requested,rf_conf,rf_req,closing,closed,verified_resume;
     struct rf_link rf;
-    bool assistant,local_call;
+    bool assistant,local_call,stay;
     bool echo;
     uint8_t list[256],parts;                // a service answer that came in pieces
     uint16_t listed;

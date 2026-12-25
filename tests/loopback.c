@@ -233,6 +233,36 @@ static void channel_rx_test(void){
     }
     puts("Channel filter: every setup reply length read at 321 offsets");
 }
+// A call from a headset is an ID alone, at any time. It is found wherever it falls into a longer capture.
+static void page_heard_test(void){
+    static struct br_iq d;
+    const unsigned n=68,slack=BR_CALL_SLACK,words=BR_CALL_SAMPLES;
+    uint8_t id[68],wrong[68],decoded[68];
+    bt_id_packet(0x6b11cd,id);bt_id_packet(0x6b11ce,wrong);
+    render_test(id,n,dac);
+    for(unsigned start=0;start<=slack*16;start+=7){
+        for(unsigned k=0;k<words;k++){
+            int i=(int)(next_byte()%5)-2,q=(int)(next_byte()%5)-2;
+            if(k>=start && k<start+n*16){const unsigned j=(k-start)*5/2;i+=sample(dac[j])/16;q+=sample(dac[j]>>10)/16;}
+            adc[k]=((unsigned)i&1023)<<10|((unsigned)q&1023);
+        }
+        assert(br_channel_rx(adc,words,slack,id,n,decoded,sizeof decoded,NULL,&d));
+        assert(!br_channel_rx(adc,words,slack,wrong,n,decoded,sizeof decoded,NULL,&d));
+    }
+    for(unsigned t=0;t<3000;t++){
+        for(unsigned k=0;k<words;k++)adc[k]=(unsigned)next_byte()<<11|next_byte()<<1;
+        assert(!br_channel_rx(adc,words,slack,id,n,decoded,sizeof decoded,NULL,&d));
+    }
+    // One channel in 22 ms. Within a second all 32, and never the same half of them twice in a row.
+    unsigned seen=0;
+    for(unsigned turn=0;turn<32;turn++){
+        const unsigned x=br_call_step(turn);
+        assert(x<32 && ((x^br_call_step(turn+1))&16));
+        seen|=1u<<x;
+    }
+    assert(seen==0xffffffff);
+    puts("A headset's call: heard at every place, not in noise, on all channels");
+}
 // A burst over the access code or the header must not cost the sound, and only the hit part is dropped.
 static void partial_test(void){
     static struct br_iq d;
@@ -437,6 +467,7 @@ int main(void){
     scheduled_test();
     filtered_test();
     channel_rx_test();
+    page_heard_test();
     partial_test();
     collision_test();
     detector_test();

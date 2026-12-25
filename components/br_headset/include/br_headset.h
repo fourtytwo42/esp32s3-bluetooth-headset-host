@@ -49,6 +49,15 @@ enum br_headset_end {
     BR_HEADSET_END_PAIRED,      // the headset is saved, and chosen
     BR_HEADSET_END_FULL,        // BR_HEADSET_MOST are saved. Forget one first.
 };
+// What a call is made of, in order.
+enum br_headset_step {
+    BR_HEADSET_STEP_FOUND,      // the headset answered
+    BR_HEADSET_STEP_LINKED,     // and accepted the connection
+    BR_HEADSET_STEP_SECURE,     // it is the saved one, and the link is encrypted
+    BR_HEADSET_STEP_READY,      // its hands-free service has been set up
+    BR_HEADSET_STEP_SOUND,      // its microphone was heard: BR_HEADSET_TALKING
+    BR_HEADSET_STEPS,
+};
 struct br_headset_status {
     enum br_headset_state state;
     enum br_headset_end end;
@@ -59,6 +68,26 @@ struct br_headset_status {
     unsigned record_lost;       // samples thrown away, because br_headset_record() was late
     unsigned codecs;            // offered by the headset: 1 CVSD, 2 mSBC (wideband), 4 LC3-SWB, or 0 if it gave no list
     unsigned rate;              // samples a second in this call or the last one: 8000, or 16000 with wideband speech
+    unsigned step_ms[BR_HEADSET_STEPS];     // from br_headset_connect() to each step, or 0 if it was not reached
+    // By br_headset_listen(): how often the headset was heard calling, and when first and last, in ms from its start.
+    unsigned calls,call_first,call_last;
+};
+// What the headset asks for, mostly because its wearer pressed something. Headsets differ widely in what they send.
+enum br_headset_sign_kind {
+    BR_HEADSET_SIGN_HANGUP,     // most send this for a press during a call. See br_headset_stay().
+    BR_HEADSET_SIGN_ANSWER,
+    BR_HEADSET_SIGN_REDIAL,     // or a number, which is not kept
+    BR_HEADSET_SIGN_ASSISTANT,  // value: 1 to start a voice assistant, 0 to stop it
+    BR_HEADSET_SIGN_BUTTON,     // of a headset without a hands-free service
+    BR_HEADSET_SIGN_SPEAKER,    // value: its volume now, 0 to 15
+    BR_HEADSET_SIGN_MIC,        // value: the gain of its microphone now, 0 to 15
+    BR_HEADSET_SIGN_CHANNEL,    // it wants to open another service, which is refused. value: its number (PSM), 23 for remote control
+    BR_HEADSET_SIGN_OTHER,      // name: the command
+};
+struct br_headset_sign {
+    enum br_headset_sign_kind kind;
+    unsigned value;
+    char name[8];
 };
 
 enum { BR_HEADSET_MOST=4 };     // that can be saved
@@ -75,6 +104,14 @@ bool br_headset_start(void);
 bool br_headset_connect(void);
 bool br_headset_connect_within(unsigned seconds);     // to find it, 1 to 40
 void br_headset_disconnect(void);                       // also ends a search, or pairing
+
+// The next sign of the headset, once it is ready, in order. False if there is none. Up to 16 wait for you.
+bool br_headset_sign(struct br_headset_sign *out);
+// Whether the call goes on when the headset hangs up. The sign comes either way. From the next call on. Off at first.
+void br_headset_stay(bool on);
+// Waits for the chosen headset to call, as many do when they leave their case, and only notes it in br_headset_status.
+// Ends 3 s after its last try, or after that many seconds, 1 to 60, as BR_HEADSET_END_SILENT.
+bool br_headset_listen(unsigned seconds);
 
 // The rest is for managing headsets, only while idle: false, or none, at any other time.
 // Lists headsets, headphones and speakers in pairing mode. Takes all the time it gets, 1 to 60 s.

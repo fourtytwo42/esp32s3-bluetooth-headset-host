@@ -5,6 +5,7 @@
 #include <string.h>
 struct counts {unsigned ok,error,status,features,indicators;};
 static bool match(void *ctx,const char *s){return ctx && !strcmp(s,ctx);}
+static bool any(void *ctx,const char *s){return ctx && s;}
 static bool collect(void *ctx,const char *p){
     if(!ctx)return false;
     struct counts *c=ctx;
@@ -92,5 +93,29 @@ int main(void){
     assert(ag_feed(&a,(const uint8_t *)"AT+CHUP\r",8,match,"\r\nOK\r\n") && a.hangup);
     assert(ag_local_event(&a,true,match,"\r\n+CIEV: 2,0\r\n"));
     assert(!ag_local_event(&a,false,match,NULL) && !a.call_step);
+    // What the wearer does is noted, without numbers that were dialled, and only once the headset is ready.
+    ag_close(&a);
+    assert(ag_open(&a,true,true,true));
+    a.local_call=true;a.stay=true;
+    const uint8_t slc[]="AT+BRSF=191\r";
+    assert(ag_feed(&a,slc,sizeof slc-1,match,"\r\n+BRSF: 516\r\n\r\nOK\r\n"));      // it may ask for the assistant
+    assert(ag_feed(&a,init+12,sizeof init-13,any,&a) && a.stage==AG_READY && !a.noted);
+    a.call_step=4;
+    const uint8_t taps[]="AT+CHUP\rAT+BVRA=1\rAT+BVRA=0\rAT+BLDN\rATD5551234;\rAT+CKPD=200\rAT+VGS=11\r";
+    assert(ag_feed(&a,taps,sizeof taps-1,any,&a) && !a.hangup && a.noted==7);
+    static const struct { uint8_t kind,value; } want[]={{BR_HEADSET_SIGN_HANGUP,0},{BR_HEADSET_SIGN_ASSISTANT,1},
+        {BR_HEADSET_SIGN_ASSISTANT,0},{BR_HEADSET_SIGN_REDIAL,0},{BR_HEADSET_SIGN_REDIAL,0},{BR_HEADSET_SIGN_BUTTON,0},
+        {BR_HEADSET_SIGN_SPEAKER,11}};
+    for(unsigned i=0;i<7;i++)assert(a.notes[i].kind==want[i].kind && a.notes[i].value==want[i].value && !a.notes[i].name[0]);
+    a.noted=0;
+    const uint8_t rest[]="AT+VGM=3\rATA\rAT+XAPL=05AC-1234,7\rAT+CLCC\rAT+VGS=99\rAT\r";
+    assert(ag_feed(&a,rest,sizeof rest-1,any,&a) && a.noted==5);
+    assert(a.notes[0].kind==BR_HEADSET_SIGN_MIC && a.notes[0].value==3 && a.notes[1].kind==BR_HEADSET_SIGN_ANSWER);
+    assert(a.notes[2].kind==BR_HEADSET_SIGN_OTHER && !strcmp(a.notes[2].name,"+XAPL"));
+    assert(!strcmp(a.notes[3].name,"+CLCC") && !strcmp(a.notes[4].name,"+VGS"));
+    for(unsigned i=0;i<20;i++)assert(ag_feed(&a,taps,8,any,&a));
+    assert(a.noted==AG_NOTES && !a.hangup);
+    a.stay=false;
+    assert(ag_feed(&a,taps,8,any,&a) && a.hangup);
     printf("HFP narrowband SLC: %u split positions, security, codec, volume and framing tests passed\n",(unsigned)sizeof init);
 }
