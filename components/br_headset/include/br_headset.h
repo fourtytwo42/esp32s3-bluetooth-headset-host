@@ -119,6 +119,13 @@ enum br_headset_music {
     BR_HEADSET_MUSIC_OPEN,
 };
 void br_headset_music(enum br_headset_music how);       // from the next call on
+// What the headset takes the sound for. That decides what its buttons send, if anything.
+enum br_headset_as {
+    BR_HEADSET_AS_CALL,         // at first. The most headsets take this
+    BR_HEADSET_AS_ASSISTANT,    // a session of the phone's voice assistant
+    BR_HEADSET_AS_SOUND,        // nothing is announced
+};
+void br_headset_as(enum br_headset_as what);            // from the next call on
 // Waits for the chosen headset to call, as many do when they leave their case, and only notes it in br_headset_status.
 // Ends 3 s after its last try, or after that many seconds, 1 to 60, as BR_HEADSET_END_SILENT.
 bool br_headset_listen(unsigned seconds);

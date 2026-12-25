@@ -38,7 +38,13 @@ bool ag_set_speaker(struct hfp_ag *a,unsigned value,ag_emit emit,void *ctx){
 bool ag_local_event(struct hfp_ag *a,bool end,ag_emit emit,void *ctx){
     static const char *const event[]={"\r\n+CIEV: 3,2\r\n","\r\n+CIEV: 3,3\r\n",
                                      "\r\n+CIEV: 2,1\r\n","\r\n+CIEV: 3,0\r\n"};
-    if(a->stage!=AG_READY || !a->events || !a->local_call || !emit)return false;
+    if(a->stage!=AG_READY || !a->local_call || !emit)return false;
+    if(a->as){
+        if(end || a->as!=BR_HEADSET_AS_ASSISTANT || !emit(ctx,"\r\n+BVRA: 1\r\n"))return false;
+        a->again=false;
+        return true;
+    }
+    if(!a->events)return false;
     if(end){
         if(a->call_step!=4 || !emit(ctx,"\r\n+CIEV: 2,0\r\n"))return false;
         a->call_step=0;
@@ -147,6 +153,11 @@ static const char *command(struct hfp_ag *a){
     }
     if(!strncmp(s,"AT+VGM=",7) && decimal(s+7,15,&v)){
         a->mic=v;return OK;
+    }
+    if(a->local_call && a->as && (!strcmp(s,"AT+CHUP") || !strcmp(s,"AT+BVRA=0"))){
+        if(a->stay)a->again=a->as==BR_HEADSET_AS_ASSISTANT;
+        else a->hangup=true;
+        return OK;
     }
     if(!strcmp(s,"AT+BVRA=0") || !strcmp(s,"AT+BVRA=1"))return a->assistant || a->local_call?OK:ERROR;
     if(a->local_call && a->call_step){

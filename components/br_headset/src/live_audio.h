@@ -28,6 +28,7 @@ struct live_audio {
     unsigned calls,call_first,call_last;        // heard by LIVE_LISTEN
     bool stay;                          // when the headset hangs up
     enum br_headset_music music;
+    enum br_headset_as as;
     atomic_uint sign_in,sign_out;
     struct br_headset_sign signs[LIVE_SIGNS];
 };

@@ -19,6 +19,7 @@ struct hfp_ag {
     uint8_t speaker,mic,used;
     char line[96];
     bool stay;                  // a hang-up ends that call only, and the next one begins on the same connection
+    uint8_t as;                 // enum br_headset_as
     bool again;                 // the next one is due: ag_local_event() until it is open
     uint8_t noted;              // for the caller to take, and set to 0
     struct br_headset_sign notes[AG_NOTES];

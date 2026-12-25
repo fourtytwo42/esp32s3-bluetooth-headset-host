@@ -545,6 +545,7 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
     sd.local_call=can_voice && calltest;
     sd.stay=live && live->stay;
     if(live)sd.music.how=live->music;
+    if(live)sd.as=live->as;
     unsigned asked=0;           // services the headset wanted
     unsigned call_events=0;
     unsigned call_ready=0,previous_gain=0,volume_step=0;
@@ -820,7 +821,10 @@ static void cadence(const struct br_central *c,uint64_t start,const uint8_t *ac)
                         if(max_trial && !call_ready && ag->stage==AG_READY)call_ready=tick+6400;
                         if(sd.local_call && ag->stage==AG_READY && !sd.pending && !sd.rf.used &&
                            call_events<4 && finish_polls>=16+4*call_events){
-                            if(rf_local_event(&sd,false))call_events++;
+                            if(sd.as){                          // at most one thing to say
+                                if(sd.as==BR_HEADSET_AS_ASSISTANT && (ag->hf_features&8))rf_local_event(&sd,false);
+                                call_events=4;
+                            }else if(rf_local_event(&sd,false))call_events++;
                             else sd.failed=true;
                         }
                         if(ag->hangup)sd.failed=true;

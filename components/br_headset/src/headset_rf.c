@@ -95,6 +95,7 @@ bool rf_input(struct sdp_client *c,const uint8_t *p,unsigned n){
             r->ag.assistant=c->assistant;
             r->ag.local_call=c->local_call;
             r->ag.stay=c->stay;
+            r->ag.as=c->as;
             return frame(c,0,UIH,(uint8_t[]){MSC,5,(d<<2)|3,0x8d},4,0);
         }
         return false;

@@ -125,5 +125,18 @@ int main(void){
     a.call_step=4;a.again=false;
     a.stay=false;
     assert(ag_feed(&a,taps,8,any,&a) && a.hangup);
+    // As an assistant: no call is announced, and a press that ends the session begins the next one.
+    a.stay=true;a.hangup=a.again=false;a.call_step=0;a.noted=0;a.as=BR_HEADSET_AS_ASSISTANT;
+    const uint8_t off[]="AT+BVRA=0\r",on[]="AT+BVRA=1\r";
+    assert(ag_local_event(&a,false,match,"\r\n+BVRA: 1\r\n") && !a.again && !a.call_step);
+    assert(ag_feed(&a,off,sizeof off-1,match,"\r\nOK\r\n") && a.again);
+    assert(ag_local_event(&a,false,match,"\r\n+BVRA: 1\r\n") && !a.again);
+    assert(ag_feed(&a,on,sizeof on-1,match,"\r\nOK\r\n") && !a.again);
+    assert(ag_feed(&a,taps,8,match,"\r\nOK\r\n") && a.again && !a.hangup && a.noted==3);
+    // Only as sound: nothing is announced, ever.
+    a.as=BR_HEADSET_AS_SOUND;a.again=false;
+    assert(ag_feed(&a,taps,8,match,"\r\nOK\r\n") && !a.again && !a.hangup && !ag_local_event(&a,false,match,""));
+    a.stay=false;
+    assert(ag_feed(&a,taps,8,any,&a) && a.hangup);
     printf("HFP narrowband SLC: %u split positions, security, codec, volume and framing tests passed\n",(unsigned)sizeof init);
 }
