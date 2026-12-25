@@ -1,0 +1,28 @@
+# Stops the build when a setting would break calls. The component's Kconfig selects the options that it can.
+function(br_headset_settings)
+    set(wrong "")
+    macro(must_be_on name)
+        if(NOT CONFIG_${name})
+            string(APPEND wrong "  CONFIG_${name}=y\n")
+        endif()
+    endmacro()
+    macro(must_be_off name)
+        if(CONFIG_${name})
+            string(APPEND wrong "  CONFIG_${name}=n\n")
+        endif()
+    endmacro()
+    must_be_on(ESP_DEFAULT_CPU_FREQ_MHZ_240)            # the radio code counts processor cycles
+    if(NOT CONFIG_FREERTOS_HZ EQUAL 1000)
+        string(APPEND wrong "  CONFIG_FREERTOS_HZ=1000\n")
+    endif()
+    must_be_off(FREERTOS_UNICORE)
+    must_be_off(PM_ENABLE)                              # the clock may not change
+    must_be_off(ESP_PHY_CALIBRATION_AND_DATA_STORAGE)
+    must_be_off(ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1)      # a call holds core 1 without a pause
+    must_be_on(ESP_WIFI_TASK_PINNED_TO_CORE_0)
+    must_be_on(LWIP_TCPIP_TASK_AFFINITY_CPU0)
+    must_be_on(ESP_TIMER_TASK_AFFINITY_CPU0)
+    if(wrong)
+        message(FATAL_ERROR "br_headset needs other settings. Add these lines to sdkconfig.defaults, delete sdkconfig and build again:\n${wrong}")
+    endif()
+endfunction()

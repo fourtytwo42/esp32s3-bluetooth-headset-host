@@ -1,0 +1,16 @@
+menu "Headset starter"
+    config STARTER_WIFI_SSID
+        string "Wi-Fi network"
+        default ""
+        help
+            Leave this empty to try the headset without Wi-Fi.
+    config STARTER_WIFI_PASSWORD
+        string "Wi-Fi password"
+        default ""
+    config STARTER_BUTTON
+        int "GPIO of the button, which connects to ground"
+        range 0 48
+        default 0
+        help
+            The BOOT button of most boards is GPIO 0.
+endmenu

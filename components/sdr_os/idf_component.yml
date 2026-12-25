@@ -1,0 +1,7 @@
+version: "0.1.0"
+description: Operating system layer of the radio driver
+url: https://github.com/fourtytwo42/esp32s3-bluetooth-headset-host
+license: AGPL-3.0-or-later
+targets: [esp32s3]
+dependencies:
+  idf: ">=6.1"

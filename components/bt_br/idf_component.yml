@@ -1,0 +1,15 @@
+version: "0.1.0"
+description: Bluetooth Basic Rate baseband and modem in software
+url: https://github.com/fourtytwo42/esp32s3-bluetooth-headset-host
+license: AGPL-3.0-or-later
+targets: [esp32s3]
+dependencies:
+  idf: ">=6.1"
+  esp_sdr:
+    git: https://github.com/fourtytwo42/esp32s3-bluetooth-headset-host.git
+    path: components/esp_sdr
+    version: v0.1.0
+  sdr_os:
+    git: https://github.com/fourtytwo42/esp32s3-bluetooth-headset-host.git
+    path: components/sdr_os
+    version: v0.1.0

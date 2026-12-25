@@ -1,0 +1,19 @@
+version: "0.1.0"
+description: Two-way voice calls with ordinary Bluetooth headsets on the ESP32-S3, beside Wi-Fi
+url: https://github.com/fourtytwo42/esp32s3-bluetooth-headset-host
+license: AGPL-3.0-or-later
+targets: [esp32s3]
+dependencies:
+  idf: ">=6.1"
+  bt_br:
+    git: https://github.com/fourtytwo42/esp32s3-bluetooth-headset-host.git
+    path: components/bt_br
+    version: v0.1.0
+  esp_sdr:
+    git: https://github.com/fourtytwo42/esp32s3-bluetooth-headset-host.git
+    path: components/esp_sdr
+    version: v0.1.0
+  sdr_os:
+    git: https://github.com/fourtytwo42/esp32s3-bluetooth-headset-host.git
+    path: components/sdr_os
+    version: v0.1.0

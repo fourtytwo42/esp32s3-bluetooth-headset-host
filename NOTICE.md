@@ -14,8 +14,8 @@ defaults were adapted for the standalone example on 2026-12-23.
 The radio driver retains its GPL-3.0-or-later notices. It builds on
 [ESPARGOS/esp-sdr](https://github.com/ESPARGOS/esp-sdr) via
 [esp-sdr-zephyr](https://github.com/cyber-murmel/esp-sdr-zephyr).
-The tuning tables retain their [upstream attribution](third_party/esp-sdr/UPSTREAM.txt)
-and [GPL-3.0 license](third_party/esp-sdr/LICENSE).
+The tuning tables retain their [upstream attribution](components/esp_sdr/third_party/esp-sdr/UPSTREAM.txt)
+and [GPL-3.0 license](components/esp_sdr/third_party/esp-sdr/LICENSE).
 
 ESP-IDF and its TinyCrypt sources are supplied separately by the build
 environment. The host tests include public

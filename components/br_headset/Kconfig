@@ -1,3 +1,11 @@
+# The radio driver needs functions of the PHY library that are off by default.
+config BR_HEADSET_PHY
+    bool
+    default y
+    select ESP_PHY_ENABLE_CERT_TEST
+    select ESP_PHY_DEBUG
+    select ESP_PHY_DISABLE_PLL_TRACK
+
 menu "Bluetooth headset"
     config BR_HEADSET_LAB
         bool "Console trials instead of the controls in br_headset.h"

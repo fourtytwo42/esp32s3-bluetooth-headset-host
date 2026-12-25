@@ -6,6 +6,8 @@ idf_component_register(SRCS "src/headset_call.c" "src/br_headset.c" "src/wifi_ai
                        PRIV_INCLUDE_DIRS "src"
                        PRIV_REQUIRES bootloader_support nvs_flash esp_sdr sdr_os esp_timer bt_br esp_wifi esp_netif
                        LDFRAGMENTS linker.lf)
+include("${CMAKE_CURRENT_LIST_DIR}/settings.cmake")
+br_headset_settings()
 # A voice frame leaves 3.75 ms for everything.
 set_source_files_properties(src/headset_call.c src/br_cipher.c src/cvsd.c src/msbc.c PROPERTIES COMPILE_OPTIONS "-O2")
 

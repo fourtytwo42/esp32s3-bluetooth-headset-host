@@ -5,7 +5,10 @@ import secrets
 import sys
 
 directory = Path(sys.argv[1])
-directory.mkdir(mode=0o700, exist_ok=True)
+if not directory.exists():
+    # In someone else's project, Git would otherwise offer the key for the next commit.
+    directory.mkdir(mode=0o700)
+    (directory / ".gitignore").write_text("*\n", encoding="ascii")
 key = directory / "private_wrap.h"
 if directory.is_symlink() or key.is_symlink():
     raise SystemExit("Refusing a symlinked key or directory")
